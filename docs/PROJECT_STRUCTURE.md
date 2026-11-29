@@ -148,6 +148,7 @@ Load the project-manager skill.
 - Nothing outside the scope in docs/PROJECT.md; ideas go to docs/BACKLOG.md.
 - Before a commit: unit tests pass, Ruff is clean, review by the reviewer agent.
 - From phase 1 on: work on one branch per phase (e.g. phase-1-scene-collision); never commit directly to main and never push.
+- Never merge into main. At the end of a phase: commit on the phase branch and tell the owner; the owner pushes the branch, opens a pull request on GitHub and merges it after CI is green.
 - Datasets only through scripts/generate_dataset.py, experiments only through scripts/, outputs only to data/ and runs/.
 - Never overwrite an existing dataset or run.
 

@@ -38,7 +38,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | Task | motion from a random configuration A to B |
 | Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation); development starts with 1 obstacle |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
-| Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits) |
+| Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits); elbow limited to ±180°, see `docs/DECISIONS.md` |
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 

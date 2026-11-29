@@ -9,7 +9,7 @@ Phase 0 – Setup (all items delivered; waiting for the first green CI run)
 |---|---|---|
 | 0. Setup | in progress | skeleton committed and reviewed; done once CI is green after the first push |
 | 1. Scene and collision checker | pending | |
-| 2. Expert, dataset and benchmark | pending | |
+| 2. Expert, dataset and benchmark | pending | requirement: every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | |
@@ -30,12 +30,12 @@ Phase 0 – Setup (all items delivered; waiting for the first green CI run)
 - `scripts/make_support_chat.py`, CI workflow (Ruff + unit tests on ubuntu-latest and macos-latest), skills project-manager and movefree-code-review, reviewer agent.
 - Reviewer pass over the whole skeleton; its findings are fixed (YAML 1.2 number parsing, download retries, stricter `model_source` validation, tests for the scripts).
 - Documents renamed to the names the docs refer to: `docs/PROJECT.md`, `docs/PROJECT_STRUCTURE.md`.
-- Follow-up before phase 1: `toppra` pinned to 0.6.3, review skill renamed to movefree-code-review, limits wording in `docs/PROJECT.md` corrected, branch rule added to `CLAUDE.md`.
+- Follow-up before phase 1: `toppra` pinned to 0.6.3, review skill renamed to movefree-code-review, limits wording in `docs/PROJECT.md` corrected, branch and pull-request rules added to `CLAUDE.md`.
 
 ## Next step
 - Owner pushes `main`; once CI is green on both runners, mark phase 0 as done.
-- Phase 1 on the branch `phase-1-scene-collision`, starting with 1 obstacle: scene config schema and `configs/scenes/train.yaml`, robot loading from the config (`movefree.robots`), then the shared collision checker on a separate `MjData` with fixtures of known collision outcomes, then the random scene generator and the scene encoding.
+- Phase 1 on the branch `phase-1-scene-collision` (merged by the owner through a pull request), starting with 1 obstacle: scene config schema and `configs/scenes/train.yaml`, robot loading from the config (`movefree.robots`), then the shared collision checker on a separate `MjData` with fixtures of known collision outcomes, then the random scene generator and the scene encoding.
 
 ## Known issues
 - CI has not run yet; the workflow was checked only by running its steps locally on macOS arm64. On Linux `toppra` 0.6.3 is compiled from source for the first time there.
-- Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings, 3-waypoint paths, UR5e limits) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points. These were throwaway checks without a stored script; phase 2 must measure the limits on the timed trajectory instead of assuming them.
+- Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings, 3-waypoint paths, UR5e limits) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points. These were throwaway checks without a stored script; in toppra 0.6.3 the acceleration constraint already uses the interpolation discretization by default, so the gridpoint count and the margin are the settings to look at. The resulting requirement is in the phase 2 row of the phase table.

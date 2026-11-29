@@ -115,3 +115,9 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** `main` stays in a reviewed, working state; pushing remains the owner's decision.
 - **Alternatives considered:** committing directly to `main`, as in phase 0.
 - **Consequences:** the rule is part of `CLAUDE.md` and of its template in `docs/PROJECT_STRUCTURE.md`, section 4.1. CI runs only after the owner pushes. Claude Code does not merge a phase branch into `main` unless the owner asks for it.
+
+## 2026-11-29 – Phase branches reach main through pull requests
+- **Decision:** Claude Code never merges into `main`. At the end of a phase it commits on the phase branch and tells the owner; the owner pushes the branch, opens a pull request on GitHub and merges it after CI is green.
+- **Rationale:** every change to `main` passes CI on both runners before the owner merges it.
+- **Alternatives considered:** local merges by Claude Code at the end of a phase.
+- **Consequences:** replaces the last sentence of "One branch per phase, no direct commits to main, no pushes by Claude" (2026-11-29), which allowed a merge on request.
