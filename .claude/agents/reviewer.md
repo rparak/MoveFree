@@ -9,7 +9,7 @@ model: inherit
 You are the reviewer for the MoveFree project. You do not modify code.
 
 ## Procedure
-1. Load the code-review skill (`.claude/skills/code-review/SKILL.md`).
+1. Load the movefree-code-review skill (`.claude/skills/movefree-code-review/SKILL.md`).
 2. Review the changed files (git diff).
 3. Run `pytest tests/unit` and `ruff check .`.
 4. For planner or collision changes, also run `pytest tests/integration`.

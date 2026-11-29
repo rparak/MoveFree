@@ -25,7 +25,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | Task | motion from a random configuration A to B |
 | Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation); development starts with 1 obstacle |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
-| Limits | joint velocities and accelerations per the UR5e datasheet |
+| Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits) |
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
@@ -57,15 +57,13 @@ Phase 0 – Setup (all items delivered; waiting for the first green CI run)
 
 ### Next step
 
-- Push and confirm that CI is green on both runners; then mark phase 0 as done.
-- Phase 1, starting with 1 obstacle: scene config schema and `configs/scenes/train.yaml`, robot loading from the config (`movefree.robots`), then the shared collision checker on a separate `MjData` with fixtures of known collision outcomes, then the random scene generator and the scene encoding.
+- Owner pushes `main`; once CI is green on both runners, mark phase 0 as done.
+- Phase 1 on the branch `phase-1-scene-collision`, starting with 1 obstacle: scene config schema and `configs/scenes/train.yaml`, robot loading from the config (`movefree.robots`), then the shared collision checker on a separate `MjData` with fixtures of known collision outcomes, then the random scene generator and the scene encoding.
 
 ### Known issues
 
-- CI has not run yet; the workflow was checked only by running its steps locally on macOS arm64.
-- `docs/PROJECT.md` states that velocity and acceleration limits follow the UR5e datasheet, but the datasheet has no acceleration limits; the value in use is recorded in `docs/DECISIONS.md`.
-- The project skills were created mid-session and were not yet listed by Claude Code; at the start of the next session check that `project-manager` is discovered and which `code-review` is loaded (a built-in skill has the same name).
-- `toppra` resolves to 0.6.3 on macOS arm64 (built from source; later releases ship no macOS wheel and no sdist) and to 0.6.11 on Linux. Decide before phase 2 whether to pin one version for both platforms.
+- CI has not run yet; the workflow was checked only by running its steps locally on macOS arm64. On Linux `toppra` 0.6.3 is compiled from source for the first time there.
+- Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings, 3-waypoint paths, UR5e limits) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points. These were throwaway checks without a stored script; phase 2 must measure the limits on the timed trajectory instead of assuming them.
 
 ## Decisions
 
@@ -87,3 +85,6 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-29 – Elbow joint limited to ±180°
 - 2026-11-29 – UR5e model pinned to a Menagerie commit
 - 2026-11-29 – English for all communication
+- 2026-11-29 – toppra pinned to 0.6.3 on all platforms
+- 2026-11-29 – Project review skill named movefree-code-review
+- 2026-11-29 – One branch per phase, no direct commits to main, no pushes by Claude

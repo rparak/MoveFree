@@ -38,7 +38,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | Task | motion from a random configuration A to B |
 | Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation); development starts with 1 obstacle |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
-| Limits | joint velocities and accelerations per the UR5e datasheet |
+| Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits) |
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
@@ -177,7 +177,7 @@ The project has six phases, roughly 10–15 working days in total at full time w
 
 | Phase | Content | Output | Time |
 | --- | --- | --- | --- |
-| 0. Setup | repository, `LICENSE`, CI, YAML config loader, `CLAUDE.md`, `docs/`, project-manager, code-review, reviewer | working skeleton with green CI | 0.5–1 day |
+| 0. Setup | repository, `LICENSE`, CI, YAML config loader, `CLAUDE.md`, `docs/`, project-manager, movefree-code-review, reviewer | working skeleton with green CI | 0.5–1 day |
 | 1. Scene and collision checker | UR5e from Menagerie, random scene generator (1 obstacle first, then 1–3), scene encoding, collision checker | valid scenes, configuration and segment checks | 1–2 days |
 | 2. Expert, dataset and benchmark | RRT-Connect, shortcut/prune, homotopy labels, parallel dataset generation with manifest, spline + TOPP-RA, benchmark script | versioned dataset, timed trajectories, baseline metrics | 2–3 days |
 | 3. IL models | MSE baseline, CVAE, training and tuning (small dataset first, then full) | trained CVAE, visualization of the MSE problem | 3–4 days |

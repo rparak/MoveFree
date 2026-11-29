@@ -40,7 +40,7 @@ movefree/
 ├── .claude/
 │   ├── skills/
 │   │   ├── project-manager/SKILL.md
-│   │   ├── code-review/SKILL.md
+│   │   ├── movefree-code-review/SKILL.md
 │   │   └── experiments/SKILL.md  # from phase 2
 │   └── agents/
 │       ├── reviewer.md
@@ -147,6 +147,7 @@ Load the project-manager skill.
 ## Rules
 - Nothing outside the scope in docs/PROJECT.md; ideas go to docs/BACKLOG.md.
 - Before a commit: unit tests pass, Ruff is clean, review by the reviewer agent.
+- From phase 1 on: work on one branch per phase (e.g. phase-1-scene-collision); never commit directly to main and never push.
 - Datasets only through scripts/generate_dataset.py, experiments only through scripts/, outputs only to data/ and runs/.
 - Never overwrite an existing dataset or run.
 
@@ -225,7 +226,7 @@ Skills describe **procedures**, not conventions (those live in `CLAUDE.md`). The
 |---|---|---|
 | python-project-template *(available)* | setting up the project | 0 |
 | **project-manager** | session start and end, decisions, scope changes | 0 |
-| **code-review** | review before commit (used by the reviewer agent) | 0 |
+| **movefree-code-review** | review before commit (used by the reviewer agent) | 0 |
 | **experiments** | dataset generation, training, evaluation, ablations | 2 |
 | dataviz *(available)* | result plots | 5 |
 | skill-creator *(available)* | creating and testing custom skills | 0 |
@@ -238,7 +239,7 @@ Replaced by code instead of skills: collision testing → fixtures + CI; benchma
 - Record out-of-scope items in `BACKLOG.md` and decisions in `DECISIONS.md`.
 - Session end: update `PROGRESS.md`, run `scripts/make_support_chat.py`.
 
-**code-review**
+**movefree-code-review**
 - Check against the conventions in `CLAUDE.md`.
 - Tests for new code, type hints, docstrings, Ruff, no dead code.
 - Robotics checks: joint limits, units, seeds, vectorization, no parameters outside `configs/`.
@@ -277,7 +278,7 @@ model: <model alias>   # check the values supported by your Claude Code version
 You are the reviewer for the MoveFree project. You do not modify code.
 
 ## Procedure
-1. Load the code-review skill.
+1. Load the movefree-code-review skill.
 2. Review the changed files (git diff).
 3. Run `pytest tests/unit` and `ruff check .`.
 4. For planner or collision changes, also run `pytest tests/integration`.
@@ -313,7 +314,7 @@ End          → project-manager: PROGRESS.md, DECISIONS.md, make_support_chat.p
 
 | When | What to introduce |
 |---|---|
-| Phase 0 | python-project-template, `LICENSE`, `NOTICE`, `CLAUDE.md`, `docs/`, CI, YAML config loader, project-manager, code-review, reviewer, `make_support_chat.py` |
+| Phase 0 | python-project-template, `LICENSE`, `NOTICE`, `CLAUDE.md`, `docs/`, CI, YAML config loader, project-manager, movefree-code-review, reviewer, `make_support_chat.py` |
 | Phase 2 | experiments skill, dataset manifest, benchmark script, optional experiment-runner |
 | Phase 5 | dataviz |
 | First release | `CHANGELOG.md`, `CONTRIBUTING.md`, version tag |

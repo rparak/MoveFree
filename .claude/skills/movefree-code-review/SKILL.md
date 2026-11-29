@@ -1,5 +1,5 @@
 ---
-name: code-review
+name: movefree-code-review
 description: Review procedure for MoveFree code changes before a commit. Use whenever changes are about to be committed or the user asks for a review of the diff; the reviewer agent follows it. Checks the changes against the conventions in CLAUDE.md, the tests, and robotics-specific pitfalls (joint limits, units, seeds, vectorization, parameters outside configs/).
 ---
 

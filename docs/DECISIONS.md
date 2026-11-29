@@ -78,7 +78,7 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Decision:** use 5.0 rad/s² as the acceleration limit of all six joints in `configs/robots/ur5e.yaml`.
 - **Rationale:** the UR5e datasheet states working ranges and maximum speeds but no acceleration limits (the robot is limited by joint torque). 5.0 rad/s² is the conservative value Universal Robots uses for time parametrization in the `ur_moveit_config` of its ROS 2 driver.
 - **Alternatives considered:** 1.4 rad/s² (URScript `movej` default); 40 rad/s² (recalled as the maximum that can be set for MoveJ in PolyScope; not verified against a source).
-- **Consequences:** `docs/PROJECT.md` says the limits follow the datasheet; this holds for velocity only. Trajectory durations after TOPP-RA depend on this value, so it must stay the same for all compared methods.
+- **Consequences:** the scope table in `docs/PROJECT.md` names both sources. Trajectory durations after TOPP-RA depend on this value, so it must stay the same for all compared methods.
 
 ## 2026-11-29 – Elbow joint limited to ±180°
 - **Decision:** limit `elbow_joint` to ±π rad in `configs/robots/ur5e.yaml`; the other five joints keep the datasheet range of ±2π rad.
@@ -97,3 +97,21 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** one language for the session and the repository; the project is open source.
 - **Alternatives considered:** communication in Czech with English code and docs.
 - **Consequences:** the rule is part of the conventions in `CLAUDE.md` and of its template in `docs/PROJECT_STRUCTURE.md`, section 4.1.
+
+## 2026-11-29 – toppra pinned to 0.6.3 on all platforms
+- **Decision:** depend on `toppra==0.6.3` in `pyproject.toml`.
+- **Rationale:** reproducibility (C5). With an open range, macOS arm64 resolves to 0.6.3 and Linux x86_64 to 0.6.11, so trajectory durations could differ between machines. 0.6.3 is the newest release that installs on macOS arm64: later releases ship Linux x86_64 wheels only, without a source distribution.
+- **Alternatives considered:** the open range `>=0.6,<1` with the version recorded per run; building a newer release from the upstream repository.
+- **Consequences:** 0.6.3 is published as a source distribution only, so every platform compiles its Cython extensions at install time and needs a C compiler. Its build requirements (setuptools, Cython, NumPy) are not pinned upstream, so the pin fixes the source, not the compiled binary. Moving to a newer release requires one that installs on all supported platforms.
+
+## 2026-11-29 – Project review skill named movefree-code-review
+- **Decision:** the project skill for reviews is `movefree-code-review`, not `code-review`.
+- **Rationale:** Claude Code has a built-in skill named `code-review`; with the same name it is ambiguous which one is loaded.
+- **Alternatives considered:** keeping the name and relying on the project skill taking precedence.
+- **Consequences:** replaces the skill name in "Lean process and single source of truth" (2026-11-27). The reviewer agent and `docs/PROJECT_STRUCTURE.md` refer to the new name.
+
+## 2026-11-29 – One branch per phase, no direct commits to main, no pushes by Claude
+- **Decision:** from phase 1 on, each phase is developed on its own branch (e.g. `phase-1-scene-collision`); Claude Code never commits directly to `main` and never pushes.
+- **Rationale:** `main` stays in a reviewed, working state; pushing remains the owner's decision.
+- **Alternatives considered:** committing directly to `main`, as in phase 0.
+- **Consequences:** the rule is part of `CLAUDE.md` and of its template in `docs/PROJECT_STRUCTURE.md`, section 4.1. CI runs only after the owner pushes. Claude Code does not merge a phase branch into `main` unless the owner asks for it.
