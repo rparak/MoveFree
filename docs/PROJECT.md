@@ -1,0 +1,211 @@
+# MoveFree – Project Description
+
+November 27, 2026 · License: Apache 2.0
+
+> Single source of truth for scope, methods, success criteria, evaluation protocol and phases.
+> Code structure and engineering standards: `docs/PROJECT_STRUCTURE.md`. Decisions and their rationale: `docs/DECISIONS.md`.
+
+## Project Goal
+
+MoveFree is a collision-free motion planner for a robotic arm, moving from configuration A to configuration B, that learns from demonstrations of a classical planner (imitation learning). The project compares three approaches: classical RRT-Connect, pure imitation learning, and a hybrid that checks the learned path and repairs it locally.
+
+**Main question:** how much faster does a learned model plan a path compared to RRT-Connect, and what success rate does it maintain? The expected result is that IL-Hybrid matches the success rate of RRT-Connect with a planning time close to pure IL.
+
+**Learning objective:** gain hands-on experience with imitation learning, in particular the multimodality problem (regression averaging paths through an obstacle) and its solution with a generative model (CVAE).
+
+The deliverable is an open-source Python library, `movefree`, for MuJoCo with a reproducible benchmark, released under the Apache 2.0 license.
+
+## Success Criteria
+
+The project is successful when the following targets are met on the in-distribution test set. Results that miss a target are still reported, with an analysis of why. Other documents refer to the criteria by their ID.
+
+| ID | Criterion | Target |
+| --- | --- | --- |
+| C1 | IL-Hybrid success rate | ≥ 99 % of the RRT-Connect success rate |
+| C2 | IL-Hybrid planning time | median ≥ 5× lower than RRT-Connect |
+| C3 | Pure IL success rate | ≥ 80 % collision-free paths that reach the goal |
+| C4 | CVAE vs. MSE | CVAE has a higher success rate and covers more homotopy classes |
+| C5 | Reproducibility | every reported number can be regenerated from a stored config, seed and dataset version |
+
+## Scope
+
+The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in a static scene.
+
+| Item | Choice |
+| --- | --- |
+| Robot | UR5e (6 DOF), model from MuJoCo Menagerie |
+| Simulator | MuJoCo 4.x |
+| Task | motion from a random configuration A to B |
+| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation); development starts with 1 obstacle |
+| Scene state | read directly from MuJoCo (ground truth), no camera or perception |
+| Limits | joint velocities and accelerations per the UR5e datasheet |
+
+**Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
+
+## Compared Methods
+
+All three methods are tested on the same scenes, with the same planning time limit, and go through the same post-processing to ensure a fair comparison.
+
+| Method | What it does | Fails when | Expectation |
+| --- | --- | --- | --- |
+| **RRT-Connect** | classical planner from A to B, no learning | no path found within the time limit | highest success rate, slowest, variable planning time |
+| **IL** | CVAE generates the whole path at once; the path is only checked | path collides | fastest, lower success rate, especially out of distribution |
+| **IL-Hybrid** | IL path → check → local RRT repair of colliding segments → full RRT fallback if needed | even the fallback finds no path within the limit | success rate on par with RRT-Connect, planning time close to IL |
+
+**Planning time limit:** 5 s per query for every method. For IL-Hybrid the limit covers the whole pipeline (sampling, check, repair and fallback).
+
+IL generates the whole path at once (K waypoints in a single forward pass), not step by step in closed loop. This is simpler, fast, and directly comparable to RRT-Connect, which also returns a whole path.
+
+## Expert Pipeline and Dataset
+
+The expert is the same code as the RRT-Connect baseline. It is used in two modes:
+
+- **Dataset generation** (fast): steps 1–3 only.
+- **Planning and evaluation** (full): steps 1–5, the same post-processing for all three methods.
+
+1. **Scene generator:** random A, B and obstacles. Scenes where A or B is in collision are discarded.
+2. **RRT-Connect** in joint space finds a collision-free path. It is seeded, so results are reproducible.
+3. **Shortcut and prune** remove detours and redundant waypoints; every segment is checked in steps of at most 0.5° per joint.
+4. **A cubic spline** is fitted through the waypoints and rechecked in steps of at most 0.5° per joint. Where it comes too close to an obstacle, a waypoint is inserted and the spline is refitted.
+5. **TOPP-RA** times the spline within the UR5e velocity and acceleration limits. The result is time-optimal **along the given geometric path**, not globally time-optimal.
+
+The model learns waypoints after step 3, so splines and time parametrization are not needed for the dataset. This makes data generation several times faster.
+
+**The collision checker** is a single shared component used by the expert, the spline recheck, IL and IL-Hybrid. It runs on a separate `MjData`, never on the data of the running simulation, checks configurations and the segments between them, and measures obstacle clearance (`mj_geomDistance`).
+
+**Model input.** The network needs a fixed-size input, while a scene has 1–3 obstacles. Each scene is encoded as:
+
+- configuration A and configuration B (6 joint angles each),
+- exactly 3 obstacle slots, each with position (3), size (3), orientation (yaw, as sin/cos) and a presence flag,
+- unused slots are filled with zeros and marked absent by the flag (mask).
+
+Obstacles are sorted in a fixed order (by distance from the robot base), so the same scene always gives the same input.
+
+**Homotopy class (operational definition).** For each obstacle, the path of the tool center point (TCP) is classified by how it passes the obstacle relative to the A → B direction: **left**, **right** or **over**. The homotopy class of a path is the tuple of these labels over all obstacles. It is used to measure the diversity of the dataset and the coverage of CVAE samples.
+
+**Dataset:**
+
+| Item | Content |
+| --- | --- |
+| Model input | configurations A and B, 3 obstacle slots with mask |
+| Model target | waypoints after shortcut/prune, resampled to a fixed count K |
+| Labels | homotopy class of every path |
+| Diversity | several RRT seeds per scene → different homotopy classes |
+| Size | development: ~5,000 paths; final: tens of thousands |
+| Split | training, validation, test and OOD sets, split **by scene** |
+| Versioning | each dataset has a manifest (content hash, generator config, git commit); every run records the dataset version it used |
+
+**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`. Starting values:
+
+| Parameter | Training, validation, test | OOD |
+| --- | --- | --- |
+| Number of obstacles | 1–3 | 1–3 |
+| Plate size (width × height) | 0.20–0.50 m × 0.20–0.50 m | 0.50–0.70 m × 0.50–0.70 m |
+| Obstacle distance from base | 0.35–0.60 m | 0.25–0.35 m or 0.60–0.70 m |
+| Obstacle yaw | ±30° | ±30°–60° |
+
+The values will be refined in phase 1 so that most scenes remain solvable by RRT-Connect.
+
+## IL Models
+
+The main model is a CVAE; MSE regression serves as a baseline that exposes the path-averaging problem.
+
+**MSE (baseline).** A network `y = f(x)` is trained to minimize the mean squared error to the expert path. It is deterministic. When the expert passes an obstacle on the left in one scene and on the right in a similar one, the model returns the average of both paths, which goes through the obstacle. It demonstrates the problem and justifies the generative model.
+
+**CVAE (main model).** Adds a latent variable `z` that encodes which of the possible paths to take.
+
+- **Training:** the encoder maps the scene and the expert path to `z`; the decoder reconstructs the path from `x` and `z`. Loss = reconstruction error + β · KL divergence.
+- **Inference:** the encoder is discarded, `z` is sampled from a standard normal distribution, and the decoder returns a path. Different `z` values yield different homotopy classes.
+- **Risk:** posterior collapse (the decoder ignores `z` and all samples are identical). Mitigated by tuning β.
+
+**Training:** PyTorch, Adam, normalized joint angles, fixed number of waypoints K. Validation tracks not only the loss but, above all, the fraction of collision-free paths, distance to the goal, and coverage of homotopy classes. The model is selected by validation success rate, not by loss.
+
+**Tuning:** network size, learning rate, batch size, number of waypoints K, dimension of `z`, weight β, dataset size.
+
+## IL-Hybrid
+
+IL-Hybrid uses the learned path as a starting point and repairs colliding segments with a classical planner, combining the speed of IL with the reliability of RRT.
+
+1. **Sampling:** the CVAE generates N candidate paths (different `z`).
+2. **Check:** each path is checked densely (steps ≤ 0.5° per joint). The shortest collision-free candidate is used directly.
+3. **Local repair:** otherwise, for each colliding segment, the last free waypoint before it and the first free waypoint after it are found, and RRT-Connect is run between them with a small time budget.
+4. **Fallback:** if the repair fails, or the start or end of a segment is in collision, full RRT-Connect from A to B is run within the remaining time limit.
+5. **Post-processing:** spline → TOPP-RA, as for the other methods.
+
+Pure IL is the result of step 2 without repair (collision = failure), so evaluating both variants requires no extra work.
+
+## Evaluation
+
+The benchmark script is written together with the expert in phase 2 and reused for all methods. All methods are measured on the same scene sets and with the same time limits.
+
+| Scene set | Size | Use |
+| --- | --- | --- |
+| Development test set | 200 scenes | fast iteration during development |
+| Final test set | ~1,000 scenes | final results and success criteria |
+| OOD set | ~1,000 scenes | generalization |
+
+| Metric | RRT-Connect | IL | IL-Hybrid |
+| --- | --- | --- | --- |
+| Success rate (collision-free, goal reached) | ✓ | ✓ | ✓ |
+| Planning time (mean, median, 95th percentile) | ✓ | ✓ | ✓ |
+| Path length in joint space | ✓ | ✓ | ✓ |
+| Trajectory duration after TOPP-RA | ✓ | ✓ | ✓ |
+| Minimum obstacle clearance | ✓ | ✓ | ✓ |
+| Success rate on OOD scenes | ✓ | ✓ | ✓ |
+| Coverage of homotopy classes | | ✓ | ✓ |
+| Frequency of local repairs and full fallbacks | | | ✓ |
+| Fraction of the path repaired | | | ✓ |
+
+**Timing protocol:**
+
+- The CPU and GPU model, RAM, OS, and library versions are recorded with every evaluation run.
+- RRT-Connect and the collision checks run single-threaded.
+- IL inference is reported separately on CPU and on GPU; IL-Hybrid is reported on CPU, so it is directly comparable to RRT-Connect.
+- The first queries (warm-up) are excluded from timing; times are wall-clock per query.
+
+**Ablations:**
+
+- MSE vs. CVAE (demonstrating averaging through obstacles),
+- dataset size (e.g. 1,000 / 10,000 / 50,000 paths),
+- number of candidates N in IL-Hybrid.
+
+**Statistics:** multiple training seeds, confidence intervals. Outputs are tables, plots, and video from MuJoCo. The final report states pass or fail for each criterion C1–C5.
+
+## Phases and Time Estimate
+
+The project has six phases, roughly 10–15 working days in total at full time with Claude Code (about 2–3 weeks; 4–6 weeks at half time). Each phase delivers a self-contained working result. Long runs (data generation, training, ablations) run overnight on all CPU cores.
+
+| Phase | Content | Output | Time |
+| --- | --- | --- | --- |
+| 0. Setup | repository, `LICENSE`, CI, YAML config loader, `CLAUDE.md`, `docs/`, project-manager, code-review, reviewer | working skeleton with green CI | 0.5–1 day |
+| 1. Scene and collision checker | UR5e from Menagerie, random scene generator (1 obstacle first, then 1–3), scene encoding, collision checker | valid scenes, configuration and segment checks | 1–2 days |
+| 2. Expert, dataset and benchmark | RRT-Connect, shortcut/prune, homotopy labels, parallel dataset generation with manifest, spline + TOPP-RA, benchmark script | versioned dataset, timed trajectories, baseline metrics | 2–3 days |
+| 3. IL models | MSE baseline, CVAE, training and tuning (small dataset first, then full) | trained CVAE, visualization of the MSE problem | 3–4 days |
+| 4. IL-Hybrid | check, local RRT repair, full fallback | planner with the same interface as RRT | 2 days |
+| 5. Evaluation | final runs of the three methods, ablations, plots, video, pass/fail against C1–C5 | results and demonstration | 2–3 days |
+
+The main uncertainty is CVAE tuning (posterior collapse, coverage of homotopy classes), which can add 2–4 days. A buffer of about 20 % is recommended.
+
+**Status as of this document:** the environment is set up (MuJoCo 4.0.1; the UR5e model from MuJoCo Menagerie loads). The next step is phase 0.
+
+## Tech Stack and Interface
+
+- **Simulation:** `mujoco` (pinned to `>=4.0,<5`), UR5e model from MuJoCo Menagerie
+- **Time parametrization:** `toppra`
+- **Learning:** PyTorch
+- **Configuration:** YAML (`PyYAML`) loaded into typed dataclasses
+- **Numerics and visualization:** NumPy, SciPy, matplotlib, MuJoCo viewer
+- **Quality:** Ruff, pytest, GitHub Actions CI
+
+All three methods share the same interface:
+
+```python
+result = planner.plan(q_start, q_goal, scene, time_budget=5.0)
+# result.trajectory, result.status, result.planning_time,
+# result.duration, result.min_clearance
+```
+
+## Licensing
+
+- **MoveFree code:** Apache 2.0 (`LICENSE` and `NOTICE` in the repository root).
+- **UR5e model:** BSD-style license (copyright ROS Industrial Consortium), kept in `third_party/` with its original `LICENSE` file and downloaded by a script rather than bundled into the repository.

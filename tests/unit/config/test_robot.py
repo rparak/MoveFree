@@ -1,0 +1,132 @@
+"""Tests of the robot config schema and of the shipped UR5e config."""
+
+from __future__ import annotations
+
+import copy
+import math
+from pathlib import Path
+
+import pytest
+
+from movefree.config import ConfigError, RobotConfig, from_dict, load_config
+
+VALID_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+UR5E_JOINT_NAMES = (
+    "shoulder_pan_joint",
+    "shoulder_lift_joint",
+    "elbow_joint",
+    "wrist_1_joint",
+    "wrist_2_joint",
+    "wrist_3_joint",
+)
+
+
+def valid_robot() -> dict:
+    return {
+        "name": "arm",
+        "mjcf_path": "third_party/models/arm/arm.xml",
+        "model_source": {
+            "repository": "owner/models",
+            "commit": VALID_COMMIT,
+            "directory": "arm",
+        },
+        "end_effector_site": "tool",
+        "joints": [
+            {
+                "name": "joint_1",
+                "position_min": -1.0,
+                "position_max": 1.0,
+                "velocity_max": 2.0,
+                "acceleration_max": 4.0,
+            },
+            {
+                "name": "joint_2",
+                "position_min": -2.0,
+                "position_max": 2.0,
+                "velocity_max": 2.0,
+                "acceleration_max": 4.0,
+            },
+        ],
+    }
+
+
+def with_value(path: tuple[str | int, ...], value: object) -> dict:
+    """Returns a valid robot mapping with one nested entry replaced."""
+    data = copy.deepcopy(valid_robot())
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    return data
+
+
+def test_valid_robot_is_loaded() -> None:
+    robot = from_dict(RobotConfig, valid_robot())
+
+    assert robot.name == "arm"
+    assert robot.mjcf_path == Path("third_party/models/arm/arm.xml")
+    assert robot.model_source.commit == VALID_COMMIT
+    assert robot.joint_names == ("joint_1", "joint_2")
+    assert robot.joints[1].position_max == 2.0
+
+
+def test_nested_model_directory_is_accepted() -> None:
+    robot = from_dict(RobotConfig, with_value(("model_source", "directory"), "robots/arm_v2.1"))
+
+    assert robot.model_source.directory == "robots/arm_v2.1"
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        (("name",), "", "name must not be empty"),
+        (("mjcf_path",), "/abs/arm.xml", "mjcf_path must be relative"),
+        (("mjcf_path",), "../arm.xml", "mjcf_path must be relative"),
+        (("end_effector_site",), "", "end_effector_site must not be empty"),
+        (("joints",), [], "joints must list at least one joint"),
+        (("joints", 1, "name"), "joint_1", "joint names must be unique, duplicated: joint_1"),
+        (("joints", 0, "name"), "", r"joints\[0\]: name must not be empty"),
+        (("joints", 0, "position_min"), 1.0, r"joints\[0\]: position_min .* must be lower"),
+        (("joints", 0, "position_min"), 1.5, r"joints\[0\]: position_min .* must be lower"),
+        (("joints", 1, "velocity_max"), 0.0, r"joints\[1\]: velocity_max must be positive"),
+        (("joints", 1, "velocity_max"), -2.0, r"joints\[1\]: velocity_max must be positive"),
+        (("joints", 1, "acceleration_max"), 0.0, r"joints\[1\]: acceleration_max must be"),
+        (("joints", 1, "acceleration_max"), -4.0, r"joints\[1\]: acceleration_max must be"),
+        (("model_source", "repository"), "no-slash", "repository must look like"),
+        (("model_source", "repository"), "a/b/c", "repository must look like"),
+        (("model_source", "repository"), "owner/..", "repository must look like"),
+        (("model_source", "repository"), "./models", "repository must look like"),
+        (("model_source", "repository"), "owner/models\n", "repository must look like"),
+        (("model_source", "commit"), "main", "commit must be a full 40-character"),
+        (("model_source", "commit"), VALID_COMMIT.upper(), "commit must be a full 40-character"),
+        (("model_source", "commit"), VALID_COMMIT + "0", "commit must be a full 40-character"),
+        (("model_source", "directory"), "", "directory must be a normalized relative path"),
+        (("model_source", "directory"), "/etc", "directory must be a normalized relative path"),
+        (("model_source", "directory"), "arm/../..", "directory must be a normalized relative"),
+        (("model_source", "directory"), ".", "directory must be a normalized relative path"),
+        (("model_source", "directory"), "./arm", "directory must be a normalized relative path"),
+        (("model_source", "directory"), "arm/", "directory must be a normalized relative path"),
+        (("model_source", "directory"), "arm//x", "directory must be a normalized relative path"),
+        (("model_source", "directory"), " ", "directory must be a normalized relative path"),
+        (("model_source", "directory"), "arm\n", "directory must be a normalized relative path"),
+    ],
+)
+def test_invalid_robot_value_is_rejected(
+    path: tuple[str | int, ...], value: object, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(RobotConfig, with_value(path, value))
+
+
+def test_shipped_ur5e_config_matches_the_documented_limits(repo_root: Path) -> None:
+    robot = load_config(repo_root / "configs" / "robots" / "ur5e.yaml", RobotConfig)
+
+    assert robot.name == "ur5e"
+    assert robot.joint_names == UR5E_JOINT_NAMES
+    for joint in robot.joints:
+        range_deg = 180.0 if joint.name == "elbow_joint" else 360.0
+        assert joint.position_min == pytest.approx(-math.radians(range_deg))
+        assert joint.position_max == pytest.approx(math.radians(range_deg))
+        assert joint.velocity_max == pytest.approx(math.radians(180.0))
+        assert joint.acceleration_max == pytest.approx(5.0)

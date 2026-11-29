@@ -1,0 +1,19 @@
+MoveFree
+Copyright 2026 Roman Parak
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+--------------------------------------------------------------------------------
+Third-party components
+--------------------------------------------------------------------------------
+
+The following component is NOT distributed with MoveFree. It is downloaded by
+scripts/fetch_models.py into third_party/ and keeps its own license file there.
+
+Universal Robots UR5e model (MJCF)
+  Source:    MuJoCo Menagerie, directory universal_robots_ur5e
+             https://github.com/google-deepmind/mujoco_menagerie
+  License:   BSD 3-Clause
+  Copyright: Copyright 2018 ROS Industrial Consortium
+  Local license file after download:
+             third_party/mujoco_menagerie/universal_robots_ur5e/LICENSE

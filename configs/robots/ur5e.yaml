@@ -1,0 +1,65 @@
+# Universal Robots UR5e (6 DOF), model from MuJoCo Menagerie.
+# Schema: movefree.config.RobotConfig. Units: rad, rad/s, rad/s^2.
+#
+# Sources of the limits:
+#   [1] Universal Robots, "UR5e Technical specification" (datasheet), updated
+#       November 2026, table "Axis movement":
+#       https://www.universal-robots.com/manuals/latest/en/datasheets/ur5e/
+#       Working range +-360 deg and maximum speed +-180 deg/s for all six joints.
+#   [2] Universal_Robots_ROS2_Description, config/ur5e/joint_limits.yaml:
+#       https://github.com/UniversalRobots/Universal_Robots_ROS2_Description
+#   [3] Universal_Robots_ROS2_Driver, ur_moveit_config/config/joint_limits.yaml:
+#       https://github.com/UniversalRobots/Universal_Robots_ROS2_Driver
+#
+# Position and velocity limits follow [1], with one exception: the elbow is
+# limited to +-180 deg as in [2] and in the Menagerie MJCF, because the upper
+# arm physically blocks a wider range and the full range would split the
+# planning space into two disconnected parts.
+#
+# The datasheet [1] states no acceleration limits (the robot is limited by joint
+# torque). 5.0 rad/s^2 is the conservative value Universal Robots uses for time
+# parametrization in [3]. See docs/DECISIONS.md.
+
+name: ur5e
+
+# Downloaded by scripts/fetch_models.py; path relative to the repository root.
+mjcf_path: third_party/mujoco_menagerie/universal_robots_ur5e/ur5e.xml
+
+model_source:
+  repository: google-deepmind/mujoco_menagerie
+  commit: fb36886b3023db08c198264e1e9956ab202c3e3b
+  directory: universal_robots_ur5e
+
+end_effector_site: attachment_site
+
+joints:
+  - name: shoulder_pan_joint
+    position_min: -6.283185307179586 # -360 deg [1]
+    position_max: 6.283185307179586 # 360 deg [1]
+    velocity_max: 3.141592653589793 # 180 deg/s [1]
+    acceleration_max: 5.0 # [3]
+  - name: shoulder_lift_joint
+    position_min: -6.283185307179586 # -360 deg [1]
+    position_max: 6.283185307179586 # 360 deg [1]
+    velocity_max: 3.141592653589793 # 180 deg/s [1]
+    acceleration_max: 5.0 # [3]
+  - name: elbow_joint
+    position_min: -3.141592653589793 # -180 deg [2], datasheet: -360 deg
+    position_max: 3.141592653589793 # 180 deg [2], datasheet: 360 deg
+    velocity_max: 3.141592653589793 # 180 deg/s [1]
+    acceleration_max: 5.0 # [3]
+  - name: wrist_1_joint
+    position_min: -6.283185307179586 # -360 deg [1]
+    position_max: 6.283185307179586 # 360 deg [1]
+    velocity_max: 3.141592653589793 # 180 deg/s [1]
+    acceleration_max: 5.0 # [3]
+  - name: wrist_2_joint
+    position_min: -6.283185307179586 # -360 deg [1]
+    position_max: 6.283185307179586 # 360 deg [1]
+    velocity_max: 3.141592653589793 # 180 deg/s [1]
+    acceleration_max: 5.0 # [3]
+  - name: wrist_3_joint
+    position_min: -6.283185307179586 # -360 deg [1]
+    position_max: 6.283185307179586 # 360 deg [1]
+    velocity_max: 3.141592653589793 # 180 deg/s [1]
+    acceleration_max: 5.0 # [3]
