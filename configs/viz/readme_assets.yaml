@@ -1,0 +1,13 @@
+# The stored runs that the figures of the README are made from.
+# Schema: movefree.config.ReadmeAssetsConfig. Read by scripts/make_readme_assets.py,
+# which writes the assets to docs/assets/ and records there, for every asset,
+# these runs and the git commit each was made with.
+# Runs are folders under runs/, which is not in git: to regenerate an asset on
+# another machine, make its runs again from the commit that docs/assets/assets.json
+# names, and enter their folder names here.
+
+# Scene surveys of the training and the OOD scenes (scripts/survey_scenes.py),
+# 1,000 scenes with 5 planner seeds each.
+survey_plots:
+  train_run: 2026-11-30_2030_survey_train
+  ood_run: 2026-11-30_2031_survey_ood

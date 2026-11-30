@@ -12,6 +12,7 @@ import pytest
 from movefree.config import (
     ConfigError,
     PlaybackConfig,
+    ReadmeAssetsConfig,
     RenderConfig,
     from_dict,
     hex_to_rgb,
@@ -103,6 +104,23 @@ def test_hex_colours_become_channels_between_zero_and_one() -> None:
 def test_malformed_colours_are_rejected(color: str) -> None:
     with pytest.raises(ValueError, match="expected a colour of the form #rrggbb"):
         hex_to_rgb(color)
+
+
+def test_readme_assets_config_names_run_folders(repo_root: Path) -> None:
+    config = load_config(repo_root / "configs" / "viz" / "readme_assets.yaml", ReadmeAssetsConfig)
+
+    assert config.survey_plots.train_run.endswith("_survey_train")
+    assert config.survey_plots.ood_run.endswith("_survey_ood")
+
+
+@pytest.mark.parametrize(
+    "run", ["survey_train", "runs/2026-11-30_2030_survey_train", "2026-11-30_survey", ""]
+)
+def test_run_that_is_not_a_run_folder_name_is_rejected(run: str) -> None:
+    data = {"survey_plots": {"train_run": run, "ood_run": "2026-11-30_2031_survey_ood"}}
+
+    with pytest.raises(ConfigError, match="train_run must be the name of a run folder"):
+        from_dict(ReadmeAssetsConfig, data)
 
 
 def test_shipped_render_config_is_valid(repo_root: Path) -> None:

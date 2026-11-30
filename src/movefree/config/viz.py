@@ -1,8 +1,10 @@
-"""Configuration schema of scene rendering and replay (``configs/viz/render.yaml``).
+"""Configuration schemas of visualization (``configs/viz/``).
 
-One file holds everything that decides how a rendered scene looks: the image,
-the camera, the lights, the colour palette, the path overlay and the playback.
-Plots take the colours of the homotopy classes from the same palette.
+``render.yaml`` (``RenderConfig``) holds everything that decides how a rendered
+scene looks: the image, the camera, the lights, the colour palette, the path
+overlay and the playback. Plots take the colours of the homotopy classes from
+the same palette. ``readme_assets.yaml`` (``ReadmeAssetsConfig``) names the
+stored runs that the figures of the README are made from.
 
 Units: angles in radians, lengths in meters, time in seconds. Colours are hex
 strings ``#rrggbb``; opacities and light intensities lie within [0, 1].
@@ -293,3 +295,39 @@ class RenderConfig:
     palette: PaletteConfig
     overlay: OverlayConfig
     playback: PlaybackConfig
+
+
+_RUN_FOLDER = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}_[a-z0-9]+(_[a-z0-9]+)*")
+
+
+@dataclass(frozen=True)
+class SurveyPlotsConfig:
+    """The scene surveys that the survey plots of the README show.
+
+    Attributes:
+        train_run: Name of the run folder of the survey of the training scenes.
+        ood_run: Name of the run folder of the survey of the OOD scenes.
+    """
+
+    train_run: str
+    ood_run: str
+
+    def __post_init__(self) -> None:
+        for name in ("train_run", "ood_run"):
+            run = getattr(self, name)
+            if not _RUN_FOLDER.fullmatch(run):
+                raise ValueError(
+                    f"{name} must be the name of a run folder, "
+                    f"<YYYY-MM-DD_HHMM>_<name>, got {run!r}"
+                )
+
+
+@dataclass(frozen=True)
+class ReadmeAssetsConfig:
+    """The stored runs that the assets of the README are made from.
+
+    Attributes:
+        survey_plots: Runs of the survey plots.
+    """
+
+    survey_plots: SurveyPlotsConfig

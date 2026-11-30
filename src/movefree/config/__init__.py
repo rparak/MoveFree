@@ -19,7 +19,9 @@ from movefree.config.viz import (
     PaletteConfig,
     PassageColors,
     PlaybackConfig,
+    ReadmeAssetsConfig,
     RenderConfig,
+    SurveyPlotsConfig,
     hex_to_rgb,
 )
 
@@ -41,11 +43,13 @@ __all__ = [
     "RobotCollisionConfig",
     "RRTConnectConfig",
     "RRTConnectPlannerConfig",
+    "ReadmeAssetsConfig",
     "RenderConfig",
     "RobotConfig",
     "RobotReachabilityConfig",
     "SceneConfig",
     "ShortcutConfig",
+    "SurveyPlotsConfig",
     "from_dict",
     "hex_to_rgb",
     "load_config",

@@ -41,6 +41,9 @@ Repository = "https://github.com/rparak/MoveFree"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+movefree = ["viz/*.mplstyle"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"
