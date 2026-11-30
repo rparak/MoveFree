@@ -1,0 +1,20 @@
+# RRT-Connect planner: the expert of the dataset and the classical baseline.
+# Schema: movefree.config.RRTConnectPlannerConfig. Units: rad, s.
+# Shortcut, spline and time parametrization add their sections in phase 2.
+
+# Planning time limit per query, the same for every compared method
+# (docs/PROJECT.md, "Compared Methods").
+time_limit: 5.0
+
+rrt_connect:
+  # Largest joint-space length of one tree extension (Euclidean norm over all
+  # joints). Every extension is checked by the shared collision checker in steps
+  # of configs/collision/checker.yaml.
+  max_extension: 0.2
+
+  # The search gives up after this many samples. Dataset generation and scene
+  # surveys run without a time limit, so this limit ends their searches at the
+  # same point on every machine. It is set high enough that the time limit ends
+  # a benchmark query first: an unsolved UR5e query uses about 2,500 samples per
+  # second on the development machine, 12,700 in 5 s.
+  max_iterations: 20000

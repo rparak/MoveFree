@@ -110,8 +110,9 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/scenes/train.yaml` | in-distribution scene ranges: obstacle count, size, distance, direction and yaw |
 | `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
 | `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
+| `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit |
 
-Configs for planners and training are added in the phases that need them.
+Configs for the other planners and for training are added in the phases that need them.
 
 The PyTorch device will be a value in the training config (`cpu`, `mps` or `cuda`), never a hard-coded choice. There is no CUDA on Apple Silicon; use `cpu` or `mps` there.
 

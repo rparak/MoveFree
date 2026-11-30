@@ -105,3 +105,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-30 – Collision cylinders of the robot are checked as capsules
 - 2026-11-30 – Reviews in small increments
 - 2026-11-30 – Integration tests in CI on pull requests to main
+- 2026-11-30 – RRT-Connect samples the joint limits and has an iteration limit
