@@ -9,12 +9,14 @@ writes ``metrics.json`` last; a run without it did not finish.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import platform
 import re
 import subprocess
 from collections.abc import Mapping
+from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,9 @@ _LIBRARIES = ("movefree", "mujoco", "numpy", "scipy", "toppra", "torch", "PyYAML
 _RUN_NAME = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
 _LINUX_CPU_INFO = Path("/proc/cpuinfo")
 _BYTES_PER_GIB = 2**30
+_WORK_TREE_CLEAN = "work tree clean"
+_WORK_TREE_MODIFIED = "work tree differs from the commit"
+_DIGEST_PREFIX = "digest of the differences: "
 
 
 class RunError(RuntimeError):
@@ -47,7 +52,8 @@ def create_run(
     """Creates the folder of a new run and stores what is needed to repeat it.
 
     The folder holds the configuration, the git commit with a note whether the
-    work tree differed from it, and the environment. Everything is read before
+    work tree differed from it (and then a hash of the differences), and the
+    environment. Everything is read before
     the folder is created, so a failure leaves nothing behind.
 
     Args:
@@ -69,8 +75,10 @@ def create_run(
         raise RunError(
             f"run name must consist of lowercase letters, digits and underscores, got {name!r}"
         )
-    commit, modified = git_commit(repo_root)
-    state = "work tree differs from the commit" if modified else "work tree clean"
+    code = git_state(repo_root)
+    commit_text = f"{code.commit}\n{_WORK_TREE_CLEAN}\n"
+    if code.modified:
+        commit_text = f"{code.commit}\n{_WORK_TREE_MODIFIED}\n{_DIGEST_PREFIX}{code.digest}\n"
     config_text = yaml.safe_dump(dict(config), sort_keys=False)
     described = environment()
 
@@ -80,26 +88,75 @@ def create_run(
     except FileExistsError as err:
         raise RunError(f"run {run_dir} already exists; runs are never overwritten") from err
     _write_new(run_dir / CONFIG_FILE, config_text)
-    _write_new(run_dir / GIT_COMMIT_FILE, f"{commit}\n{state}\n")
+    _write_new(run_dir / GIT_COMMIT_FILE, commit_text)
     write_json(run_dir / ENVIRONMENT_FILE, described)
     return run_dir
 
 
-def git_commit(repo_root: Path) -> tuple[str, bool]:
-    """Reads the commit of a repository and whether its work tree differs from it.
+@dataclass(frozen=True)
+class GitState:
+    """The code a run was made with.
+
+    Attributes:
+        commit: Full hash of the checked-out commit.
+        modified: True if tracked files are modified or untracked files exist,
+            so that the commit alone does not describe the code.
+        digest: Hash of those modifications, which tells two modified work
+            trees apart; ``None`` for a clean work tree, and for a modified
+            one of a run that was made before digests were stored.
+    """
+
+    commit: str
+    modified: bool
+    digest: str | None
+
+
+def git_state(repo_root: Path) -> GitState:
+    """Reads the commit of a repository and how its work tree differs from it.
 
     Args:
         repo_root: Root directory of the repository.
 
     Returns:
-        The full commit hash, and True if tracked files are modified or
-        untracked files exist, so that the commit alone does not describe the
-        code.
+        The state of the code.
 
     Raises:
         RunError: If git is not available or the directory is not a repository.
     """
-    return _git(repo_root, "rev-parse", "HEAD"), bool(_git(repo_root, "status", "--porcelain"))
+    commit = _git(repo_root, "rev-parse", "HEAD").decode().strip()
+    if not _git(repo_root, "status", "--porcelain"):
+        return GitState(commit=commit, modified=False, digest=None)
+    digest = hashlib.sha256(_git(repo_root, "diff", "HEAD", "--binary"))
+    untracked = _git(repo_root, "ls-files", "--others", "--exclude-standard", "-z")
+    for name in sorted(filter(None, untracked.split(b"\0"))):
+        digest.update(name + b"\0")
+        digest.update(hashlib.sha256((Path(repo_root) / os.fsdecode(name)).read_bytes()).digest())
+    return GitState(commit=commit, modified=True, digest=digest.hexdigest())
+
+
+def stored_git_state(run_dir: Path) -> GitState:
+    """Reads the state of the code a run was started from.
+
+    Args:
+        run_dir: Folder of the run.
+
+    Returns:
+        The state that ``git_state`` reported when the run was created.
+
+    Raises:
+        RunError: If the run has no readable commit file.
+    """
+    path = Path(run_dir) / GIT_COMMIT_FILE
+    try:
+        commit, state, *rest = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError) as err:
+        raise RunError(f"cannot read the git commit of the run from {path}: {err}") from err
+    digest = rest[0].removeprefix(_DIGEST_PREFIX) if rest else None
+    known_state = state in (_WORK_TREE_CLEAN, _WORK_TREE_MODIFIED)
+    well_formed = len(rest) <= 1 and (not rest or rest[0].startswith(_DIGEST_PREFIX))
+    if not (known_state and well_formed) or (digest and state == _WORK_TREE_CLEAN):
+        raise RunError(f"{path}: not the commit file of a run")
+    return GitState(commit=commit, modified=state == _WORK_TREE_MODIFIED, digest=digest)
 
 
 def environment() -> dict[str, Any]:
@@ -144,19 +201,17 @@ def _write_new(path: Path, text: str) -> None:
         file.write(text)
 
 
-def _git(repo_root: Path, *arguments: str) -> str:
+def _git(repo_root: Path, *arguments: str) -> bytes:
     """Runs a git command in a repository and returns its output."""
     try:
         completed = subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            capture_output=True,
-            text=True,
-            check=True,
+            ["git", "-C", str(repo_root), *arguments], capture_output=True, check=True
         )
     except (OSError, subprocess.CalledProcessError) as err:
-        detail = err.stderr.strip() if isinstance(err, subprocess.CalledProcessError) else err
+        failed = isinstance(err, subprocess.CalledProcessError)
+        detail = err.stderr.decode(errors="replace").strip() if failed else err
         raise RunError(f"git {' '.join(arguments)} failed in {repo_root}: {detail}") from err
-    return completed.stdout.strip()
+    return completed.stdout
 
 
 def _version(library: str) -> str | None:

@@ -77,7 +77,7 @@ movefree/
 │
 ├── scripts/
 │   ├── fetch_models.py           # downloads the UR5e model into third_party/
-│   ├── survey_scenes.py          # solvability and homotopy classes of a scene config, writes a run
+│   ├── survey_scenes.py          # solvability and homotopy classes of a scene config, writes a run; --resume continues one
 │   ├── generate_dataset.py       # parallel, writes dataset + manifest
 │   ├── train.py
 │   ├── evaluate.py               # benchmark for all methods, pass/fail against C1–C5

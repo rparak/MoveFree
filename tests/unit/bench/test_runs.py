@@ -10,7 +10,15 @@ from pathlib import Path
 import pytest
 import yaml
 
-from movefree.bench.runs import RunError, create_run, environment, git_commit, write_json
+from movefree.bench.runs import (
+    GitState,
+    RunError,
+    create_run,
+    environment,
+    git_state,
+    stored_git_state,
+    write_json,
+)
 
 NOW = datetime.datetime(2026, 11, 30, 9, 5, 59)
 
@@ -70,7 +78,48 @@ def test_run_marks_a_modified_work_tree(repository: Path, tmp_path: Path) -> Non
     run_dir = create_run(tmp_path / "runs", "test", NOW, {}, repository)
 
     lines = (run_dir / "git_commit.txt").read_text(encoding="utf-8").splitlines()
-    assert lines == [git(repository, "rev-parse", "HEAD"), "work tree differs from the commit"]
+    assert lines[:2] == [git(repository, "rev-parse", "HEAD"), "work tree differs from the commit"]
+    assert lines[2] == f"digest of the differences: {git_state(repository).digest}"
+    assert len(lines) == 3
+
+
+def test_state_of_a_run_is_read_back_as_git_reported_it(repository: Path, tmp_path: Path) -> None:
+    clean = create_run(tmp_path / "runs", "clean", NOW, {}, repository)
+    (repository / "file.txt").write_text("changed\n", encoding="utf-8")
+    modified = create_run(tmp_path / "runs", "modified", NOW, {}, repository)
+    head = git(repository, "rev-parse", "HEAD")
+
+    assert stored_git_state(clean) == GitState(commit=head, modified=False, digest=None)
+    assert stored_git_state(modified) == git_state(repository)
+    assert stored_git_state(modified).modified
+
+
+def test_run_made_before_digests_were_stored_has_none(tmp_path: Path) -> None:
+    (tmp_path / "git_commit.txt").write_text(
+        "abc\nwork tree differs from the commit\n", encoding="utf-8"
+    )
+
+    assert stored_git_state(tmp_path) == GitState(commit="abc", modified=True, digest=None)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "",
+        "abc\n",
+        "abc\nsomething else\n",
+        "abc\nwork tree clean\nextra\n",
+        "abc\nwork tree clean\ndigest of the differences: 12\n",
+        "abc\nwork tree differs from the commit\ndigest of the differences: 12\nmore\n",
+    ],
+)
+def test_unreadable_commit_of_a_run_is_an_error(tmp_path: Path, content: str | None) -> None:
+    if content is not None:
+        (tmp_path / "git_commit.txt").write_text(content, encoding="utf-8")
+
+    with pytest.raises(RunError, match="git commit of the run|not the commit file of a run"):
+        stored_git_state(tmp_path)
 
 
 def test_existing_run_is_never_reused(repository: Path, tmp_path: Path) -> None:
@@ -100,22 +149,42 @@ def test_run_outside_a_repository_leaves_nothing_behind(tmp_path: Path) -> None:
     assert not runs_dir.exists()
 
 
-def test_git_commit_of_a_clean_and_of_a_modified_work_tree(repository: Path) -> None:
+def test_git_state_of_a_clean_and_of_a_modified_work_tree(repository: Path) -> None:
     head = git(repository, "rev-parse", "HEAD")
 
-    assert git_commit(repository) == (head, False)
+    assert git_state(repository) == GitState(commit=head, modified=False, digest=None)
 
     (repository / "file.txt").write_text("changed\n", encoding="utf-8")
-    assert git_commit(repository) == (head, True)
+    changed = git_state(repository)
+    assert (changed.commit, changed.modified) == (head, True)
+    assert len(changed.digest) == 64
 
     git(repository, "checkout", "--quiet", "file.txt")
     (repository / "new.txt").write_text("untracked\n", encoding="utf-8")
-    assert git_commit(repository) == (head, True)
+    untracked = git_state(repository)
+    assert (untracked.commit, untracked.modified) == (head, True)
+    assert untracked.digest != changed.digest
 
 
-def test_git_commit_outside_a_repository_is_an_error(tmp_path: Path) -> None:
+def test_digest_tells_two_modified_work_trees_apart(repository: Path) -> None:
+    digests = []
+    for content in ("one\n", "two\n", "one\n"):
+        (repository / "file.txt").write_text(content, encoding="utf-8")
+        digests.append(git_state(repository).digest)
+    (repository / "new.txt").write_text("a\n", encoding="utf-8")
+    digests.append(git_state(repository).digest)
+    (repository / "new.txt").write_text("b\n", encoding="utf-8")
+    digests.append(git_state(repository).digest)
+
+    # The same changes give the same digest; other content of a tracked or of an
+    # untracked file gives another one.
+    assert digests[0] == digests[2]
+    assert len(set(digests)) == 4
+
+
+def test_git_state_outside_a_repository_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(RunError, match="git rev-parse HEAD failed"):
-        git_commit(tmp_path)
+        git_state(tmp_path)
 
 
 def test_environment_names_machine_and_libraries() -> None:
