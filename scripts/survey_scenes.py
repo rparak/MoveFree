@@ -31,13 +31,8 @@ from __future__ import annotations
 import argparse
 import datetime
 import logging
-import multiprocessing
 import os
-import queue
-import signal
 import sys
-import traceback
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -56,12 +51,13 @@ from movefree.bench.runs import (
 from movefree.bench.survey import (
     NO_SCENE,
     QueryLog,
-    QueryRecord,
     SceneSurveyor,
     pending_queries,
     read_queries,
     summarize,
+    survey_worker,
 )
+from movefree.bench.workers import WorkerError, run_queries
 from movefree.config import (
     CollisionConfig,
     RobotConfig,
@@ -95,143 +91,13 @@ NEW_RUN_ARGUMENTS = (
     "max_iterations",
     *FRESH_SURVEY_ARGUMENTS,
 )
-# The progress is logged about this many times per survey.
-PROGRESS_REPORTS = 10
-# How long the survey waits for a finished query before it looks for a failed worker [s].
-POLL_INTERVAL_S = 0.5
-
 logger = logging.getLogger("survey_scenes")
 
 Configs = tuple[RobotConfig, SceneConfig, CollisionConfig, RRTConnectPlannerConfig]
-Scene = tuple[int, tuple[int, ...]]
 
 
 class SurveyError(RuntimeError):
     """Raised when a survey cannot be started, resumed or finished."""
-
-
-def survey_scenes(
-    surveyor: SceneSurveyor,
-    next_scene: Callable[[], Scene | None],
-    hand_over: Callable[[QueryRecord | str], None],
-    parent_is_alive: Callable[[], bool],
-) -> None:
-    """The work of one worker: surveys scenes until there are none left.
-
-    Args:
-        surveyor: The surveyor of the worker.
-        next_scene: Gives the next scene seed with its planner seeds, or
-            ``None`` when the work is done.
-        hand_over: Takes every finished query at once. If the worker fails, it
-            takes the traceback as text instead, so the main process can stop.
-        parent_is_alive: Tells whether the main process still exists; without
-            it the worker stops after the query it is planning.
-    """
-
-    def finish(record: QueryRecord) -> None:
-        if not parent_is_alive():
-            raise SystemExit(1)
-        hand_over(record)
-
-    try:
-        while (scene := next_scene()) is not None:
-            surveyor.survey(*scene, on_query=finish)
-    except Exception:
-        hand_over(traceback.format_exc())
-        raise
-
-
-def _work(configs: Configs, scenes: multiprocessing.Queue, finished: multiprocessing.Queue) -> None:
-    """Entry point of a worker process."""
-    # Ctrl-C reaches every process of the terminal; the main process decides what happens.
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-    parent = multiprocessing.parent_process()
-    survey_scenes(
-        SceneSurveyor(*configs, REPO_ROOT),
-        scenes.get,
-        finished.put,
-        lambda: parent is not None and parent.is_alive(),
-    )
-
-
-def _survey_all(pending: list[Scene], log: QueryLog, workers: int, configs: Configs) -> None:
-    """Plans the pending queries in worker processes and logs each one when it has finished.
-
-    Whatever ends the survey early (a failed or killed worker, Ctrl-C), the
-    workers are stopped at once; queries that have finished by then are kept.
-
-    Raises:
-        SurveyError: If a worker failed or died.
-    """
-    context = multiprocessing.get_context("spawn")
-    scenes: multiprocessing.Queue = context.Queue()
-    finished: multiprocessing.Queue = context.Queue()
-    workers = min(workers, len(pending))
-    for scene in pending:
-        scenes.put(scene)
-    for _ in range(workers):
-        scenes.put(None)
-    processes = [
-        context.Process(target=_work, args=(configs, scenes, finished), daemon=True)
-        for _ in range(workers)
-    ]
-    total = sum(len(planner_seeds) for _, planner_seeds in pending)
-    report_every = max(1, total // PROGRESS_REPORTS)
-    written = 0
-
-    def write(item: QueryRecord | str) -> None:
-        nonlocal written
-        if isinstance(item, str):
-            raise SurveyError(f"a worker failed:\n{item}")
-        log.append(item)
-        written += 1
-        if written % report_every == 0:
-            logger.info("%d of %d queries", written, total)
-
-    def write_what_has_arrived() -> None:
-        while True:
-            try:
-                write(finished.get_nowait())
-            except queue.Empty:
-                return
-
-    # Ctrl-C only sets a flag, which the loop below reads between two queries; an
-    # exception at an arbitrary point could leave a queue half read.
-    interrupted = False
-
-    def interrupt(*_: object) -> None:
-        nonlocal interrupted
-        interrupted = True
-
-    previous_handler = signal.signal(signal.SIGINT, interrupt)
-    try:
-        for process in processes:
-            process.start()
-        while written < total and not interrupted:
-            try:
-                write(finished.get(timeout=POLL_INTERVAL_S))
-            except queue.Empty:
-                if not any(process.is_alive() for process in processes):
-                    raise SurveyError("all workers ended before the survey was finished") from None
-            died = [process.exitcode for process in processes if process.exitcode]
-            if died:
-                # A worker that failed has sent its traceback; writing it raises the error.
-                write_what_has_arrived()
-                raise SurveyError(f"a worker died with exit code {died[0]}")
-        if interrupted:
-            # Keep what has finished already and has not been read yet.
-            write_what_has_arrived()
-            raise KeyboardInterrupt
-    finally:
-        signal.signal(signal.SIGINT, previous_handler)
-        started = [process for process in processes if process.pid is not None]
-        for process in started:
-            process.terminate()
-        for process in started:
-            process.join()
-        # Nothing is read from the queues any more; do not wait for them at exit.
-        scenes.cancel_join_thread()
-        finished.cancel_join_thread()
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -439,8 +305,8 @@ def main(argv: list[str] | None = None) -> int:
             logger.info(
                 "%d of %d queries are finished, planning %d", total - missing, total, missing
             )
-            _survey_all(pending, log, args.workers, configs)
-        except (SurveyError, ValueError) as err:
+            run_queries(pending, log, args.workers, survey_worker, (*configs, REPO_ROOT), logger)
+        except (SurveyError, ValueError, WorkerError) as err:
             logger.error("error: %s", err)
             if not (run_dir / METRICS_FILE).exists():
                 logger.error(resume_hint)

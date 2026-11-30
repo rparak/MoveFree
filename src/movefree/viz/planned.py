@@ -1,10 +1,10 @@
-"""Plans a path in a scene for display: search, shortcut and prune, labels, tool paths.
+"""Plans a path in a scene for display: the planner, homotopy labels, tool paths.
 
-This is the expert pipeline in its dataset mode (docs/PROJECT.md, steps 2 and
-3) for one scene and one planner seed, without a time limit, so that the
-content of a picture is a pure function of its seeds. It gathers what a picture
-needs. When the planner with the shared interface exists, it takes the place
-of the two calls here.
+The path comes from the RRT-Connect planner with the shared interface
+(``movefree.planning.RRTConnectPlanner``), run without a time limit, so that
+the content of a picture is a pure function of its seeds. This module gathers
+what a picture needs of the result: the tool paths and the homotopy labels of
+the raw search path and of the path after shortcut and prune.
 
 Units: angles in radians, lengths in meters.
 """
@@ -18,11 +18,9 @@ from pathlib import Path
 import numpy as np
 
 from movefree.bench.homotopy import Passage, homotopy_class, tool_path
-from movefree.collision import CollisionChecker
 from movefree.config import CollisionConfig, RobotConfig, RRTConnectPlannerConfig
-from movefree.planning import PlanStatus, path_length, rrt_connect, shortcut_and_prune
-from movefree.robots import RobotModel
-from movefree.scenes import Scene, build_scene_model
+from movefree.planning import PlanStatus, RRTConnectPlanner, path_length
+from movefree.scenes import Scene
 
 
 @dataclass(frozen=True, eq=False)
@@ -76,7 +74,7 @@ def plan_for_display(
     *,
     planner_seed: int,
 ) -> PlannedScene:
-    """Searches a path in a scene and shortens it, without a time limit.
+    """Plans a path in a scene, without a time limit, and gathers what a picture needs.
 
     Args:
         robot_config: Robot config.
@@ -91,39 +89,30 @@ def plan_for_display(
         The scene with its raw and its shortened path, or without paths if
         the search did not succeed.
     """
-    model = build_scene_model(robot_config, scene.obstacles, root)
-    robot = RobotModel.from_model(model, robot_config)
-    checker = CollisionChecker(model, robot, collision)
+    planner_of_scene = RRTConnectPlanner(robot_config, collision, planner, root)
+    prepared = planner_of_scene.prepare(scene)
 
     def display(waypoints: np.ndarray) -> DisplayPath:
-        tool_positions = tool_path(model, robot, checker.path_configurations(waypoints))
+        dense = prepared.checker.path_configurations(waypoints)
+        tool_positions = tool_path(prepared.model, prepared.robot, dense)
         return DisplayPath(
             waypoints=waypoints,
             length=path_length(waypoints),
             tool_positions=tool_positions,
-            waypoint_positions=tool_path(model, robot, waypoints),
+            waypoint_positions=tool_path(prepared.model, prepared.robot, waypoints),
             passages=homotopy_class(tool_positions, scene.obstacles),
         )
 
-    result = rrt_connect(
-        checker,
-        robot,
-        np.array(scene.q_start),
-        np.array(scene.q_goal),
-        planner.rrt_connect,
-        seed=planner_seed,
-        time_budget=math.inf,
+    result = planner_of_scene.plan(
+        np.array(scene.q_start), np.array(scene.q_goal), scene, math.inf, seed=planner_seed
     )
-    if result.path is None:
+    if result.path is None or result.raw_path is None:
         return PlannedScene(scene, planner_seed, result.status, result.iterations, None, None)
-    shortened = shortcut_and_prune(
-        checker, result.path, planner.shortcut, seed=planner_seed, time_budget=math.inf
-    )
     return PlannedScene(
         scene=scene,
         planner_seed=planner_seed,
         status=result.status,
         iterations=result.iterations,
-        raw=display(result.path),
-        shortened=display(shortened),
+        raw=display(result.raw_path),
+        shortened=display(result.path),
     )

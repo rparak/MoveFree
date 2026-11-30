@@ -1,14 +1,14 @@
-"""Tests of the worker of scripts/survey_scenes.py, on the analytic test arm."""
+"""Tests of the work of one worker process (movefree.bench.workers), on the analytic test arm."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
 from movefree.bench.survey import QueryRecord, SceneSurveyor
+from movefree.bench.workers import work_through
 from movefree.config import (
     CollisionConfig,
     RobotConfig,
@@ -18,11 +18,6 @@ from movefree.config import (
     ShortcutConfig,
     from_dict,
 )
-
-
-@pytest.fixture(scope="module")
-def script(load_script: Callable[[str], ModuleType]) -> ModuleType:
-    return load_script("survey_scenes")
 
 
 @pytest.fixture(scope="module")
@@ -43,12 +38,12 @@ def surveyor(
 
 
 def test_worker_surveys_scenes_until_none_is_left(
-    script: ModuleType, surveyor: SceneSurveyor
+    surveyor: SceneSurveyor,
 ) -> None:
     scenes = iter([(0, (0, 1)), (3, (1,)), None, (4, (0,))])
     handed_over = []
 
-    script.survey_scenes(surveyor, lambda: next(scenes), handed_over.append, lambda: True)
+    work_through(surveyor.survey, lambda: next(scenes), handed_over.append, lambda: True)
 
     assert all(isinstance(record, QueryRecord) for record in handed_over)
     assert [(record.scene_seed, record.planner_seed) for record in handed_over] == [
@@ -61,14 +56,14 @@ def test_worker_surveys_scenes_until_none_is_left(
 
 
 def test_failing_worker_hands_over_its_traceback(
-    script: ModuleType, surveyor: SceneSurveyor
+    surveyor: SceneSurveyor,
 ) -> None:
     # A negative scene seed is refused by the scene generator.
     scenes = iter([(0, (0,)), (-1, (0,)), (1, (0,))])
     handed_over = []
 
     with pytest.raises(ValueError, match="seed must be a non-negative integer"):
-        script.survey_scenes(surveyor, lambda: next(scenes), handed_over.append, lambda: True)
+        work_through(surveyor.survey, lambda: next(scenes), handed_over.append, lambda: True)
 
     assert isinstance(handed_over[0], QueryRecord)
     assert isinstance(handed_over[1], str)
@@ -77,7 +72,7 @@ def test_failing_worker_hands_over_its_traceback(
 
 
 def test_worker_stops_when_the_main_process_is_gone(
-    script: ModuleType, surveyor: SceneSurveyor
+    surveyor: SceneSurveyor,
 ) -> None:
     scenes = iter([(0, (0, 1, 2)), (1, (0,))])
     handed_over = []
@@ -86,7 +81,7 @@ def test_worker_stops_when_the_main_process_is_gone(
         return len(handed_over) < 1
 
     with pytest.raises(SystemExit):
-        script.survey_scenes(surveyor, lambda: next(scenes), handed_over.append, main_process_lives)
+        work_through(surveyor.survey, lambda: next(scenes), handed_over.append, main_process_lives)
 
     # The query that finished after the main process had gone is not handed over, and no
     # further one is planned.

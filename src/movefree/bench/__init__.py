@@ -19,7 +19,9 @@ from movefree.bench.survey import (
     pending_queries,
     read_queries,
     summarize,
+    survey_worker,
 )
+from movefree.bench.workers import WorkerError, run_queries, work_through
 
 __all__ = [
     "NO_SCENE",
@@ -30,6 +32,7 @@ __all__ = [
     "QueryRecord",
     "RunError",
     "SceneSurveyor",
+    "WorkerError",
     "classify_passage",
     "create_run",
     "environment",
@@ -37,8 +40,11 @@ __all__ = [
     "homotopy_class",
     "pending_queries",
     "read_queries",
+    "run_queries",
     "stored_git_state",
     "summarize",
+    "survey_worker",
     "tool_path",
+    "work_through",
     "write_json",
 ]

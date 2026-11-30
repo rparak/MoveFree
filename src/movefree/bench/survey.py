@@ -96,6 +96,10 @@ class QueryRecord:
 class QueryLog:
     """File of finished queries, one JSON object per line, that only grows.
 
+    A query is a dataclass with a ``scene_seed`` and a ``planner_seed``, which
+    together identify it: a ``QueryRecord`` of a survey, or the record type of
+    another job, which is then named when the log is opened.
+
     A line is written and synced to disk as a whole when its query has
     finished. If a survey is killed while it writes, the last line can be
     incomplete; such a line is cut off when the log is opened, and its query
@@ -105,17 +109,19 @@ class QueryLog:
     write to the same run. Use it as a context manager, or close it.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, record_type: type | None = None) -> None:
         """Opens a log for writing, creating the file if it does not exist.
 
         Args:
             path: File of the log.
+            record_type: Dataclass of the records; ``QueryRecord`` by default.
 
         Raises:
             QueryLogError: If another open log, of this or of another process,
                 holds the file.
         """
         self._path = Path(path)
+        self._record_type = QueryRecord if record_type is None else record_type
         self._file = self._path.open("ab")
         try:
             try:
@@ -140,7 +146,7 @@ class QueryLog:
         """Closes the file and gives up the lock."""
         self._file.close()
 
-    def read(self) -> list[QueryRecord]:
+    def read(self) -> list[Any]:
         """Reads all finished queries.
 
         Returns:
@@ -149,9 +155,9 @@ class QueryLog:
         Raises:
             QueryLogError: If a line is not a query record, or a query occurs twice.
         """
-        return read_queries(self._path)
+        return read_queries(self._path, self._record_type)
 
-    def append(self, record: QueryRecord) -> None:
+    def append(self, record: object) -> None:
         """Adds a finished query and makes sure it is on disk.
 
         Args:
@@ -163,11 +169,12 @@ class QueryLog:
         os.fsync(self._file.fileno())
 
 
-def read_queries(path: Path) -> list[QueryRecord]:
+def read_queries(path: Path, record_type: type | None = None) -> list[Any]:
     """Reads the finished queries of a query log without opening it for writing.
 
     Args:
         path: File of the log.
+        record_type: Dataclass of the records; ``QueryRecord`` by default.
 
     Returns:
         The records in the order in which they were written.
@@ -180,11 +187,12 @@ def read_queries(path: Path) -> list[QueryRecord]:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as err:
         raise QueryLogError(f"cannot read {path}: {err}") from err
+    record_type = QueryRecord if record_type is None else record_type
     records = []
     seen = set()
     for number, line in enumerate(lines, start=1):
         try:
-            record = from_dict(QueryRecord, json.loads(line), source=str(path))
+            record = from_dict(record_type, json.loads(line), source=str(path))
         except (json.JSONDecodeError, ConfigError) as err:
             raise QueryLogError(f"{path}: line {number} is not a query: {err}") from err
         key = (record.scene_seed, record.planner_seed)
@@ -199,7 +207,7 @@ def read_queries(path: Path) -> list[QueryRecord]:
 
 
 def pending_queries(
-    scene_seeds: Iterable[int], planner_seeds: Sequence[int], finished: Iterable[QueryRecord]
+    scene_seeds: Iterable[int], planner_seeds: Sequence[int], finished: Iterable[Any]
 ) -> list[tuple[int, tuple[int, ...]]]:
     """Lists the queries of a survey that are not finished yet.
 
@@ -341,6 +349,28 @@ class SceneSurveyor:
                 )
             )
         return records
+
+
+def survey_worker(
+    robot: RobotConfig,
+    scenes: SceneConfig,
+    collision: CollisionConfig,
+    planner: RRTConnectPlannerConfig,
+    root: Path,
+) -> Callable[..., list[QueryRecord]]:
+    """Makes the function with which a worker process surveys one scene.
+
+    Args:
+        robot: Robot config.
+        scenes: Distribution of the scenes.
+        collision: Parameters of the shared collision checker.
+        planner: Parameters of the planner.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+
+    Returns:
+        ``SceneSurveyor.survey`` of a new surveyor, for ``movefree.bench.workers``.
+    """
+    return SceneSurveyor(robot, scenes, collision, planner, root).survey
 
 
 def summarize(records: Iterable[QueryRecord]) -> dict[str, Any]:
