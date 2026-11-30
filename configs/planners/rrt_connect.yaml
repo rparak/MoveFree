@@ -1,6 +1,6 @@
 # RRT-Connect planner: the expert of the dataset and the classical baseline.
 # Schema: movefree.config.RRTConnectPlannerConfig. Units: rad, s.
-# Shortcut, spline and time parametrization add their sections in phase 2.
+# Spline and time parametrization add their sections in phase 2.
 
 # Planning time limit per query, the same for every compared method
 # (docs/PROJECT.md, "Compared Methods").
@@ -18,3 +18,10 @@ rrt_connect:
   # a benchmark query first: an unsolved UR5e query uses about 2,500 samples per
   # second on the development machine, 12,700 in 5 s.
   max_iterations: 20000
+
+shortcut:
+  # A path is pruned, shortened by this many random shortcuts, and pruned again.
+  # Measured on 60 scenes with 1-3 obstacles (docs/DECISIONS.md): 50 shortcuts
+  # leave a median path 3 % longer than the straight line, and cost several
+  # times the search itself; twice as many gain less than 1 %.
+  max_iterations: 50

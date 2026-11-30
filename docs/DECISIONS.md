@@ -211,3 +211,19 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** the scene ranges are starting values that have to be judged before a dataset is generated from them, and every reported number must be traceable to a run (C5). Without a time limit the statuses and labels of a survey do not depend on the machine or on how many queries run in parallel.
 - **Alternatives considered:** reading the distribution off a generated dataset (needs the full dataset pipeline first); a time limit per query as in the benchmark.
 - **Consequences:** a survey labels the raw paths of the search, before shortcut and prune; the dataset holds shortened paths, whose classes can differ, so the distribution is measured again on the dataset. Planning times of a survey are taken under parallel load and are not benchmark timings. The benchmark and the training runs use the same run folders.
+
+## 2026-11-30 – Shortcut and prune: prune, 50 random shortcuts, prune
+- **Decision:** step 3 of the expert pipeline is `movefree.planning.shortcut_and_prune`: prune (from each kept waypoint continue to the farthest later waypoint that a collision-free segment reaches), then `shortcut.max_iterations` random shortcuts between two points anywhere on the path (50), then prune again. Every segment of the result has passed the collision checker as exactly that segment; the two pieces that a shortcut leaves of the segments it starts and ends on are checked again.
+- **Rationale:** measured on 60 in-distribution scenes with 1–3 obstacles, one search each (throwaway measurement on the development machine under load, not a stored run). Length of the result relative to the straight joint-space distance from start to goal, and time of the step:
+
+  | Random shortcuts | Median | Mean | 95th percentile | Median time |
+  |---|---|---|---|---|
+  | 0 (prune only) | 1.058 | 1.203 | 2.227 | 0.08 s |
+  | 25 | 1.038 | 1.139 | 1.815 | 0.17 s |
+  | 50 | 1.030 | 1.118 | 1.589 | 0.28 s |
+  | 100 | 1.027 | 1.112 | 1.542 | 0.44 s |
+  | 200 | 1.023 | 1.101 | 1.491 | 0.75 s |
+
+  Pruning first removes most of the detours of a search result (median 1.40 before) for a few segment checks; shortcuts without it needed 100 iterations for a median of 1.064. Beyond 50 iterations the gain is below 1 % per doubling.
+- **Alternatives considered:** shortcut then prune, as the pipeline description names them; prune only (fast, but the long tail of detours stays); shortcuts between waypoints only.
+- **Consequences:** a shortened path has 3–4 waypoints at the median. The step costs several times the search (median about 0.04 s), so it dominates the planning time of the RRT-Connect baseline; the number of iterations therefore moves C2 and must be fixed before the benchmark. The dataset target is this path resampled to K waypoints.

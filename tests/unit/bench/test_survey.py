@@ -24,13 +24,16 @@ from movefree.config import (
     RRTConnectConfig,
     RRTConnectPlannerConfig,
     SceneConfig,
+    ShortcutConfig,
     from_dict,
 )
 from movefree.scenes import SceneGenerator
 
 COLLISION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
 PLANNER = RRTConnectPlannerConfig(
-    time_limit=20.0, rrt_connect=RRTConnectConfig(max_extension=0.2, max_iterations=2000)
+    time_limit=20.0,
+    rrt_connect=RRTConnectConfig(max_extension=0.2, max_iterations=2000),
+    shortcut=ShortcutConfig(max_iterations=10),
 )
 SCENE_DATA = {
     "obstacle_count": {"min": 1, "max": 2},

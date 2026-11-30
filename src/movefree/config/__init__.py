@@ -2,7 +2,7 @@
 
 from movefree.config.collision import CollisionConfig
 from movefree.config.loader import ConfigError, from_dict, load_config, load_yaml, to_data
-from movefree.config.planner import RRTConnectConfig, RRTConnectPlannerConfig
+from movefree.config.planner import RRTConnectConfig, RRTConnectPlannerConfig, ShortcutConfig
 from movefree.config.robot import (
     JointConfig,
     ModelSourceConfig,
@@ -31,6 +31,7 @@ __all__ = [
     "RRTConnectPlannerConfig",
     "RobotConfig",
     "SceneConfig",
+    "ShortcutConfig",
     "from_dict",
     "load_config",
     "load_yaml",

@@ -1,7 +1,7 @@
 """Configuration schema of the RRT-Connect planner (``configs/planners/rrt_connect.yaml``).
 
 The planner is the expert of the dataset and the classical baseline of the
-benchmark. Its config grows with the pipeline: shortcut, spline and time
+benchmark. Its config grows with the pipeline: spline and time
 parametrization add their own sections.
 
 Units: angles in radians, time in seconds.
@@ -36,16 +36,34 @@ class RRTConnectConfig:
 
 
 @dataclass(frozen=True)
+class ShortcutConfig:
+    """Parameters of the random shortcut.
+
+    Attributes:
+        max_iterations: Number of random shortcuts that are tried on a path,
+            between the two prune steps.
+    """
+
+    max_iterations: int
+
+    def __post_init__(self) -> None:
+        if self.max_iterations < 0:
+            raise ValueError(f"max_iterations must not be negative, got {self.max_iterations}")
+
+
+@dataclass(frozen=True)
 class RRTConnectPlannerConfig:
     """Parameters of the RRT-Connect planner.
 
     Attributes:
         time_limit: Planning time limit per query of the benchmark [s].
         rrt_connect: Parameters of the search.
+        shortcut: Parameters of the random shortcut that follows the search.
     """
 
     time_limit: float
     rrt_connect: RRTConnectConfig
+    shortcut: ShortcutConfig
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.time_limit) and self.time_limit > 0.0):
