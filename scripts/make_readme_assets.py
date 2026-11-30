@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         assets = load_config(args.config, ReadmeAssetsConfig)
-        palette = load_config(args.render, RenderConfig).palette
+        palette = load_config(args.render, RenderConfig).plots
         shares, classes, sources = [], [], []
         for title, run in (
             (TRAIN_TITLE, assets.survey_plots.train_run),

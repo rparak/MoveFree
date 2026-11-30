@@ -4,9 +4,17 @@ For every scene seed the scene is generated from the scene config, a path is
 searched with RRT-Connect and shortened by shortcut and prune (both without a
 time limit, so what a picture shows is a pure function of its seeds), and the scene is
 drawn: the robot at the start, a see-through ghost of the robot at the goal,
-the box, the floor, the tool path of the shortened path as a line in the
-colour of its homotopy label, and its waypoints as markers. ``--raw-path``
-adds the raw search path as a thin grey line.
+the box, the floor, and the tool path of the path after shortcut and prune as
+a line with its waypoints as markers. A ring marks the start of the path, a
+filled marker its goal, and an arrow in its middle points toward the goal.
+``--raw-path`` adds the raw search path as a thin grey line, and
+``--class-colors`` draws the path in the colour of its homotopy class instead
+of the one path colour. The camera frames each scene on what it shows, unless
+the render config sets a fixed camera.
+
+The line is the path after shortcut and prune, which has corners at its
+waypoints; the smooth spline is drawn in its place once the spline and the
+time parametrization exist.
 
 Modes:
 
@@ -35,10 +43,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime
 import logging
 import sys
 import time
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -126,6 +136,60 @@ def overlays_of(
     return overlays
 
 
+def shown_configurations(planned: PlannedScene, render: RenderConfig) -> list[np.ndarray]:
+    """The configurations of the robot that the camera should keep in the picture.
+
+    Args:
+        planned: The planned scene.
+        render: Render config; its playback decides the frames of a motion.
+
+    Returns:
+        The start, the goal and every frame of the playback, so that the
+        robot stays in the picture also between two waypoints [rad].
+    """
+    ends = [np.array(planned.scene.q_start), np.array(planned.scene.q_goal)]
+    return [*ends, *frames_of(planned, render)]
+
+
+def still_image(
+    renderer: SceneRenderer, planned: PlannedScene, overlays: Sequence[PathOverlay]
+) -> np.ndarray:
+    """Draws a planned scene at rest: the robot at the start, the ghost at the goal.
+
+    Args:
+        renderer: Renderer of the scene.
+        planned: The planned scene.
+        overlays: Paths to draw.
+
+    Returns:
+        The image.
+    """
+    q_start, q_goal = np.array(planned.scene.q_start), np.array(planned.scene.q_goal)
+    return renderer.render(q_start, ghost=q_goal, overlays=overlays)
+
+
+def motion_images(
+    renderer: SceneRenderer,
+    planned: PlannedScene,
+    render: RenderConfig,
+    overlays: Sequence[PathOverlay],
+) -> Iterator[np.ndarray]:
+    """Draws the frames of the motion of a planned scene, the ghost at the goal in each.
+
+    Args:
+        renderer: Renderer of the scene.
+        planned: The planned scene.
+        render: Render config; its playback decides the frames.
+        overlays: Paths to draw.
+
+    Yields:
+        The image of every frame, from the robot at the start to the robot at the goal.
+    """
+    q_goal = np.array(planned.scene.q_goal)
+    for q in frames_of(planned, render):
+        yield renderer.render(q, ghost=q_goal, overlays=overlays)
+
+
 def frames_of(planned: PlannedScene, render: RenderConfig) -> np.ndarray:
     """The configurations of the frames that show a planned scene in motion.
 
@@ -186,6 +250,11 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--raw-path", action="store_true", help="also draw the raw RRT-Connect path"
+    )
+    parser.add_argument(
+        "--class-colors",
+        action="store_true",
+        help="draw the path in the colour of its homotopy class instead of the one path colour",
     )
     parser.add_argument(
         "--loops",
@@ -283,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
             option: load_config(getattr(args, option) or CONFIGS_DIR / default, schema)
             for option, (default, schema) in DEFAULT_CONFIGS.items()
         }
+        if args.class_colors:
+            overlay = dataclasses.replace(configs["render"].overlay, color_path_by_class=True)
+            configs["render"] = dataclasses.replace(configs["render"], overlay=overlay)
         robot, render = configs["robot"], configs["render"]
         generator = SceneGenerator(robot, configs["scenes"], configs["collision"], REPO_ROOT)
         run_dir = None
@@ -336,8 +408,8 @@ def main(argv: list[str] | None = None) -> int:
                 [passage.value for passage in planned.shortened.passages],
             )
         overlays = overlays_of(planned, render, args.raw_path)
-        q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
         with SceneRenderer(robot, scene, render, REPO_ROOT) as renderer:
+            renderer.frame(shown_configurations(planned, render), overlays)
             if run_dir is None:
                 try:
                     _play_in_window(renderer, planned, args, render)
@@ -347,16 +419,16 @@ def main(argv: list[str] | None = None) -> int:
             elif args.mode == "image":
                 target = Path(FIGURES_DIR) / f"scene_{scene_seed:04d}.png"
                 (run_dir / FIGURES_DIR).mkdir(exist_ok=True)
-                _save(run_dir / target, renderer.render(q_start, q_goal, overlays))
+                _save(run_dir / target, still_image(renderer, planned, overlays))
                 outcome["image"] = target.as_posix()
             else:
                 target = Path(FRAMES_DIR) / f"scene_{scene_seed:04d}"
                 (run_dir / target).mkdir(parents=True)
-                frames = frames_of(planned, render)
-                for index, q in enumerate(frames):
-                    image = renderer.render(q, q_goal, overlays)
-                    _save(run_dir / target / f"frame_{index:04d}.png", image)
-                outcome["frames"] = {"directory": target.as_posix(), "count": len(frames)}
+                count = 0
+                for image in motion_images(renderer, planned, render, overlays):
+                    _save(run_dir / target / f"frame_{count:04d}.png", image)
+                    count += 1
+                outcome["frames"] = {"directory": target.as_posix(), "count": count}
         outcomes.append(outcome)
 
     if run_dir is not None:

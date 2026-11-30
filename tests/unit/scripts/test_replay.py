@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Callable
 from types import ModuleType
@@ -49,17 +50,86 @@ def render(render_config_data: Callable[[], dict]) -> RenderConfig:
     return from_dict(RenderConfig, render_config_data())
 
 
-def test_shortened_path_is_drawn_in_the_colour_of_its_label(
+def test_shortened_path_is_drawn_in_the_one_path_colour_with_direction_marks(
     script: ModuleType, render: RenderConfig
 ) -> None:
     (overlay,) = script.overlays_of(SOLVED, render, with_raw_path=False)
 
-    # Over is aqua; the label of the raw path, left, does not colour it.
-    assert overlay.color == "#00b894"
-    assert overlay.radius == 0.005
+    assert overlay.color == "#8fe3a0"
+    assert overlay.radius == 0.006
     assert np.array_equal(overlay.tool_positions, SHORTENED.tool_positions)
+    # A marker at every waypoint, the two ends of the path included.
     assert np.array_equal(overlay.waypoints, SHORTENED.waypoint_positions)
-    assert overlay.waypoint_radius == 0.016
+    assert overlay.waypoints[0].tolist() == SHORTENED.tool_positions[0].tolist()
+    assert overlay.waypoints[-1].tolist() == SHORTENED.tool_positions[-1].tolist()
+    assert overlay.waypoint_radius == 0.014
+    assert overlay.direction is not None
+
+
+def test_path_is_coloured_by_the_class_of_the_shortened_path_when_asked(
+    script: ModuleType, render: RenderConfig
+) -> None:
+    by_class = dataclasses.replace(
+        render, overlay=dataclasses.replace(render.overlay, color_path_by_class=True)
+    )
+
+    (overlay,) = script.overlays_of(SOLVED, by_class, with_raw_path=False)
+
+    # Over, the label of the shortened path; the label of the raw path, left, does not count.
+    assert overlay.color == "#00a888"
+
+
+def test_camera_keeps_the_start_the_goal_and_the_whole_motion_in_the_picture(
+    script: ModuleType, render: RenderConfig
+) -> None:
+    solved = script.shown_configurations(SOLVED, render)
+    unsolved = script.shown_configurations(UNSOLVED, render)
+
+    # The two ends, then every frame of the playback: also the robot between two
+    # waypoints, and at the corner of the path.
+    assert [q.tolist() for q in solved[:2]] == [[0.0, 0.0], [1.0, 2.0]]
+    assert np.array_equal(np.array(solved[2:]), script.frames_of(SOLVED, render))
+    assert any(q == pytest.approx([0.4, 0.0]) for q in solved)
+    assert any(q == pytest.approx([1.0, 0.0]) for q in solved)
+    assert {tuple(q.tolist()) for q in unsolved} == {(0.0, 0.0), (1.0, 2.0)}
+
+
+class RecordingRenderer:
+    """Stands in for a renderer: remembers what it was asked to draw."""
+
+    def __init__(self) -> None:
+        self.drawn: list[tuple[list[float], list[float], list]] = []
+
+    def render(self, q: np.ndarray, ghost: np.ndarray, overlays: list) -> str:
+        self.drawn.append((q.tolist(), ghost.tolist(), list(overlays)))
+        return f"image {len(self.drawn)}"
+
+
+def test_still_image_shows_the_robot_at_the_start_and_the_ghost_at_the_goal(
+    script: ModuleType,
+) -> None:
+    renderer, overlays = RecordingRenderer(), ["path"]
+
+    image = script.still_image(renderer, SOLVED, overlays)
+
+    assert image == "image 1"
+    # The solid robot is the start, the ghost is the goal; never the other way round.
+    assert renderer.drawn == [([0.0, 0.0], [1.0, 2.0], ["path"])]
+
+
+def test_motion_runs_from_the_start_to_the_goal_with_the_ghost_at_the_goal(
+    script: ModuleType, render: RenderConfig
+) -> None:
+    renderer = RecordingRenderer()
+
+    images = list(script.motion_images(renderer, SOLVED, render, ["path"]))
+
+    assert images == [f"image {number}" for number in range(1, 21)]
+    robots = [robot for robot, _, _ in renderer.drawn]
+    assert robots == script.frames_of(SOLVED, render).tolist()
+    assert (robots[0], robots[-1]) == ([0.0, 0.0], [1.0, 2.0])
+    assert all(ghost == [1.0, 2.0] for _, ghost, _ in renderer.drawn)
+    assert all(overlays == ["path"] for _, _, overlays in renderer.drawn)
 
 
 def test_raw_path_is_drawn_first_and_only_when_asked(
@@ -68,11 +138,12 @@ def test_raw_path_is_drawn_first_and_only_when_asked(
     raw, shortened = script.overlays_of(SOLVED, render, with_raw_path=True)
 
     # The shortened path comes last, so it is drawn over the raw one.
-    assert raw.color == "#9aa0a6"
+    assert raw.color == "#8a96a8"
     assert raw.radius == 0.0025
     assert np.array_equal(raw.tool_positions, RAW.tool_positions)
     assert len(raw.waypoints) == 0
-    assert shortened.color == "#00b894"
+    assert raw.direction is None
+    assert shortened.color == "#8fe3a0"
 
 
 def test_unsolved_scene_has_nothing_to_draw_over_it(

@@ -21,8 +21,8 @@ from movefree.viz import SceneRenderer, planned_path_overlay
 BOX = Obstacle(position=(0.8, 0.0, 0.5), size=(0.01, 0.2, 0.2), yaw=math.pi / 2)
 SCENE = Scene(q_start=(-0.5, 0.0, 0.0), q_goal=(0.5, 0.2, 0.0), obstacles=(BOX,))
 START, GOAL = np.array(SCENE.q_start), np.array(SCENE.q_goal)
-# A line high above the arm, where nothing else is drawn.
-LINE = np.array([[0.0, -0.5, 1.2], [0.0, 0.5, 1.2]])
+# A line above the arm, where nothing else is drawn.
+LINE = np.array([[0.0, -0.5, 0.95], [0.0, 0.5, 0.95]])
 
 pytestmark = pytest.mark.usefixtures("offscreen_rendering")
 
@@ -32,8 +32,8 @@ def render(render_config_data: Callable[[], dict]) -> RenderConfig:
     return from_dict(RenderConfig, render_config_data())
 
 
-# Two renders of the same scene can differ by one level in a few pixels (seen for the
-# first image of a renderer); a visible change is far above that.
+# Two renders of the same scene can differ by a level in a few pixels; a visible change
+# is far above that.
 ROUNDING = 2
 VISIBLE = 8
 
@@ -51,10 +51,16 @@ def test_image_has_the_configured_size_and_background(
 
     assert image.shape == (120, 160, 3)
     assert image.dtype == np.uint8
-    # The sky is the white background of the palette; the arm and the box are not white.
-    assert image[0, 0].tolist() == [255, 255, 255]
-    dark = image.max(axis=2) < 200
-    assert 0.005 < dark.mean() < 0.5
+    # Above the horizon the picture has the blue-black background of the palette, #0b0f17.
+    assert np.abs(image[0, 0].astype(int) - [11, 15, 23]).max() <= ROUNDING
+    # A dark scene, in which the lit floor and the coral box are brighter.
+    brightest = image.max(axis=2)
+    assert np.mean(brightest < 60) > 0.2
+    assert 0.02 < np.mean(brightest > 90) < 0.8
+    # The box is the one saturated red thing in the picture.
+    red, green, blue = (image[..., channel].astype(int) for channel in range(3))
+    coral = (red > 120) & (red > green + 40) & (red > blue + 40)
+    assert coral.sum() > 20
 
 
 def test_same_scene_gives_the_same_image(
@@ -84,14 +90,15 @@ def test_ghost_and_path_are_drawn_over_the_scene(
     # The ghost adds a see-through arm: it changes pixels, but only lightly tinted ones.
     ghost_pixels = difference(with_ghost, plain) > VISIBLE
     assert 0.002 < ghost_pixels.mean() < 0.2
-    # The path adds pixels in the colour of its label, which is blue: #257de0.
+    # The path adds pixels in the one path colour, a pastel green, whatever its label.
     path_pixels = difference(with_path, plain) > VISIBLE
     assert path_pixels.sum() > 50
     red, green, blue = (with_path[path_pixels][:, channel].mean() for channel in range(3))
-    assert blue > green > red
-    # Above the arm, where the line is; the rest of the picture is untouched.
-    rows = np.flatnonzero(path_pixels.any(axis=1))
-    assert rows.max() < 60
+    assert green > red and green > blue
+    assert green > 120
+    # In the upper half, where the line is; below it only its faint mirror image on the
+    # floor changes the picture.
+    assert path_pixels[:60].sum() > 0.8 * path_pixels.sum()
 
 
 def test_renderer_can_be_closed_and_used_again(

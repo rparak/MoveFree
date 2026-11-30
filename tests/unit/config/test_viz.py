@@ -35,8 +35,12 @@ def test_valid_render_config_is_loaded(render_config_data: Callable[[], dict]) -
 
     assert (config.image.width, config.image.height) == (160, 120)
     assert config.camera.lookat == (0.0, 0.0, 0.35)
-    assert config.lighting.key_direction == (-0.4, 0.4, -1.0)
-    assert config.palette.passages.over == "#00b894"
+    assert config.camera.auto_frame is False
+    assert config.lighting.key_position == (0.6, -0.6, 3.2)
+    assert config.palette.passages.over == "#00a888"
+    assert config.plots.passages.over == "#00b894"
+    assert config.floor.tile_size == 0.5
+    assert config.overlay.color_path_by_class is False
     assert config.playback.frames_per_second == 10
     assert from_dict(RenderConfig, to_data(config)) == config
 
@@ -53,16 +57,29 @@ def test_valid_render_config_is_loaded(render_config_data: Callable[[], dict]) -
         (("camera", "field_of_view"), 0.0, "field_of_view must lie within (0, pi)"),
         (("camera", "lookat"), [0.0, 0.0], "expected a sequence of 3 item(s)"),
         (("lighting", "ambient"), 1.5, "ambient must lie within [0, 1]"),
-        (("lighting", "key_direction"), [0.0, 0.0, 1.0], "key_direction must point downward"),
+        (("lighting", "key_target"), [0.0, 0.0, 3.2], "key_target must lie below key_position"),
+        (("lighting", "key_cutoff"), 0.0, "key_cutoff must lie within (0, pi/2]"),
+        (("lighting", "key_cutoff"), 1.6, "key_cutoff must lie within (0, pi/2]"),
+        (("lighting", "key_exponent"), -1.0, "key_exponent must not be negative"),
+        (("camera", "margin"), 0.9, "margin must be at least 1"),
+        (("camera", "auto_frame"), 1, "expected bool, got int"),
         (("palette", "background"), "white", "background: expected a colour of the form #rrggbb"),
         (("palette", "obstacle"), "#12345", "obstacle: expected a colour of the form #rrggbb"),
         (("palette", "ghost_opacity"), 1.2, "ghost_opacity must lie within [0, 1]"),
-        (("palette", "waypoint_shade"), 0.0, "waypoint_shade must lie within (0, 1]"),
+        (("palette", "path"), "green", "path: expected a colour of the form #rrggbb"),
+        (("palette", "floor_alternate"), "#55", "floor_alternate: expected a colour"),
+        (("floor", "tile_size"), 0.0, "tile_size must be positive"),
+        (("floor", "reflectance"), 1.5, "reflectance must lie within [0, 1]"),
+        (("floor", "haze"), -0.1, "haze must lie within [0, 1]"),
+        (("plots", "neutral"), "grey", "neutral: expected a colour of the form #rrggbb"),
+        (("plots", "passages", "left"), "#12", "left: expected a colour"),
         (("palette", "passages", "under"), "#gg0000", "under: expected a colour"),
         (("palette", "passages", "around"), "#000000", "unknown key"),
         (("overlay", "path_radius"), 0.0, "path_radius must be positive"),
-        (("overlay", "floor_grid_spacing"), -0.25, "floor_grid_spacing must be positive"),
-        (("overlay", "floor_grid_cell_pixels"), 0, "floor_grid_cell_pixels must be positive"),
+        (("overlay", "emission"), 1.5, "emission must lie within [0, 1]"),
+        (("overlay", "start_ring_radius"), 0.0, "start_ring_radius must be positive"),
+        (("overlay", "arrow_length"), -0.1, "arrow_length must be positive"),
+        (("overlay", "color_path_by_class"), "no", "expected bool, got str"),
         (("playback", "joint_speed"), 0.0, "joint_speed must be positive"),
         (("playback", "frames_per_second"), 0, "frames_per_second must be positive"),
         (("playback", "frames_per_second"), 30.0, "expected int, got float"),
@@ -126,9 +143,26 @@ def test_run_that_is_not_a_run_folder_name_is_rejected(run: str) -> None:
 def test_shipped_render_config_is_valid(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "viz" / "render.yaml", RenderConfig)
 
-    # The four class colours are different, and none is the colour of the box.
-    passages = config.palette.passages
-    colours = {passages.left, passages.right, passages.over, passages.under}
-    assert len(colours) == 4
-    assert config.palette.obstacle not in colours
-    assert config.palette.ghost_opacity < 1.0
+    palette = config.palette
+    for passages in (palette.passages, config.plots.passages):
+        colours = {passages.left, passages.right, passages.over, passages.under}
+        assert len(colours) == 4
+    # By default a path has one colour, the box hides what is behind it, and the ghost is
+    # see-through.
+    assert config.overlay.color_path_by_class is False
+    assert palette.obstacle_opacity == 1.0
+    assert palette.ghost_opacity < 0.5
+    # The scene is dark, and the path is clearly lighter than the box: by the relative
+    # luminance of the two colours.
+    assert luminance(palette.background) < 0.02
+    assert luminance(palette.path) > 2.0 * luminance(palette.obstacle)
+    assert luminance(palette.waypoint) > luminance(palette.path)
+
+
+def luminance(color: str) -> float:
+    """Relative luminance of a colour (sRGB, as in the contrast formula of WCAG)."""
+    linear = [
+        channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in hex_to_rgb(color)
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]

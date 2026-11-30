@@ -6,8 +6,8 @@ matplotlib ships, so no TeX installation is needed and plots are the same in
 CI. ``plot_style(usetex=True)`` uses a real LaTeX installation instead.
 
 Figures are made without ``pyplot`` and need no display. The colours of the
-homotopy classes come from the palette of the render config
-(``configs/viz/render.yaml``), the same as in rendered scenes.
+homotopy classes and the neutral colours come from the plot palette of the
+render config (``configs/viz/render.yaml``, section ``plots``).
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from matplotlib.container import BarContainer
 from matplotlib.figure import Figure
 
 from movefree.bench.homotopy import Passage
-from movefree.config import PaletteConfig
+from movefree.config import PlotPaletteConfig
 
 STYLE_FILE = Path(__file__).with_name("movefree.mplstyle")
 """The one matplotlib style file of the project."""
@@ -116,7 +116,7 @@ def save_figure(figure: Figure, stem: Path) -> list[Path]:
 
 
 def plot_passage_shares(
-    surveys: Sequence[tuple[str, Mapping[Passage, float]]], palette: PaletteConfig
+    surveys: Sequence[tuple[str, Mapping[Passage, float]]], palette: PlotPaletteConfig
 ) -> Figure:
     """Plots the shares of the homotopy classes of several scene sets, one panel per set.
 
@@ -158,7 +158,7 @@ def plot_passage_shares(
 
 
 def plot_distinct_classes(
-    surveys: Sequence[tuple[str, Mapping[int, int]]], palette: PaletteConfig
+    surveys: Sequence[tuple[str, Mapping[int, int]]], palette: PlotPaletteConfig
 ) -> Figure:
     """Plots how many scenes have paths of 0, 1, 2, ... different homotopy classes.
 
@@ -192,7 +192,7 @@ def plot_distinct_classes(
             scenes,
             width=_BAR_WIDTH,
             color=[
-                palette.unlabelled_path if number >= SEVERAL_CLASSES else palette.raw_path
+                palette.neutral if number >= SEVERAL_CLASSES else palette.neutral_light
                 for number in numbers
             ],
         )

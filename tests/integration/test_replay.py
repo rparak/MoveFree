@@ -73,6 +73,7 @@ def test_images_of_scenes_are_written_to_a_run(
     assert config["script"] == "replay.py"
     assert (config["mode"], config["scene_seeds"], config["planner_seed"]) == ("image", [0, 1], 0)
     assert config["raw_path"] is True
+    assert config["render"]["overlay"]["color_path_by_class"] is False
     assert config["render"]["image"] == {
         "width": 160,
         "height": 120,
@@ -92,9 +93,10 @@ def test_images_of_scenes_are_written_to_a_run(
         assert scene["image"] == f"figures/scene_{scene['scene_seed']:04d}.png"
         image = mpl_image.imread(run_dir / scene["image"])
         assert image.shape[:2] == (120, 160)
-        # Not an empty picture: mostly the light background, with the robot in it.
-        assert image[..., :3].max() == 1.0
-        assert 0.01 < (image[..., :3].max(axis=2) < 0.6).mean() < 0.6
+        # Not an empty picture: a dark scene with a lit floor, the robot and the box in it.
+        brightest = image[..., :3].max(axis=2)
+        assert (brightest < 0.25).mean() > 0.05
+        assert 0.05 < (brightest > 0.4).mean() < 0.9
     first, second = (mpl_image.imread(run_dir / scene["image"]) for scene in metrics["scenes"])
     assert (difference(first, second) > VISIBLE).any()
 
@@ -122,6 +124,31 @@ def test_frames_follow_the_path_at_constant_speed(
     first, second, middle = (mpl_image.imread(frames[index]) for index in (0, 1, len(frames) // 2))
     assert difference(first, second).max() <= ROUNDING
     assert (difference(first, middle) > VISIBLE).any()
+
+
+@pytest.mark.usefixtures("offscreen_rendering")
+def test_class_colours_are_an_option_that_the_run_records(
+    ur5e: RobotConfig, replay: RunScript, tmp_path: Path
+) -> None:
+    scene = ("--mode", "image", "--scene-seeds", "0", "--planner-seed", "0")
+
+    plain = replay(*scene, "--name", "plain")
+    by_class = replay(*scene, "--name", "classes", "--class-colors")
+
+    assert (plain.returncode, by_class.returncode) == (0, 0), plain.stderr + by_class.stderr
+    runs = {path.name.split("_", 2)[2]: path for path in (tmp_path / "runs").iterdir()}
+    config = yaml.safe_load((runs["classes"] / "config.yaml").read_text(encoding="utf-8"))
+    assert config["render"]["overlay"]["color_path_by_class"] is True
+    # Scene 0 is passed on the right, whose colour is an orange: the path changes from
+    # green to orange, and nothing else in the picture changes.
+    green, orange = (
+        mpl_image.imread(runs[name] / "figures" / "scene_0000.png")[..., :3]
+        for name in ("plain", "classes")
+    )
+    changed = difference(green, orange) > VISIBLE
+    assert 10 < changed.sum() < 0.05 * changed.size
+    assert green[changed][:, 1].mean() > green[changed][:, 0].mean()
+    assert orange[changed][:, 0].mean() > orange[changed][:, 1].mean()
 
 
 @pytest.mark.usefixtures("offscreen_rendering")

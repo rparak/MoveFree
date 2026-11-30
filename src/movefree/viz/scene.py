@@ -1,8 +1,10 @@
 """Renders a scene: the robot, a ghost at the goal, the box, the floor and paths.
 
 The model that is drawn is the scene model of ``movefree.scenes`` with the
-visual meshes of the robot, plus lights, materials and a background from the
-render config. It is used for drawing only; collision checks never run on it.
+visual meshes of the robot, plus the look of the render config: a dark
+background, a checkerboard floor that fades toward the horizon and mirrors
+the scene slightly, and one spot light from above. It is used for drawing
+only; collision checks never run on it.
 
 Drawing uses the classic MuJoCo renderer: ``mujoco.Renderer`` offscreen and
 ``mujoco.viewer`` in a window. Both draw an ``MjvScene``, and everything that
@@ -11,10 +13,12 @@ is not part of the model is appended to such a scene by ``SceneRenderer.decorate
 * the ghost, by ``mujoco.mjv_addGeoms`` from a second ``MjData`` that holds the
   goal configuration, recoloured to one see-through tint;
 * a path, as capsules between neighbouring tool positions
-  (``mujoco.mjv_connector``) and a sphere per waypoint (``mujoco.mjv_initGeom``).
+  (``mujoco.mjv_connector``) and a sphere per waypoint (``mujoco.mjv_initGeom``);
+* the direction of a path: a ring around its start, a filled marker at its
+  goal and an arrow in its middle.
 
-Units: angles in radians, lengths in meters. MuJoCo takes camera angles in
-degrees; they are converted where they are handed over.
+Units: angles in radians, lengths in meters. MuJoCo takes camera and light
+angles in degrees; they are converted where they are handed over.
 """
 
 from __future__ import annotations
@@ -38,27 +42,65 @@ from movefree.scenes import (
     build_scene_spec,
     obstacle_geom_name,
 )
+from movefree.viz.camera import CameraPose, fit_camera
 
 _SKY_TEXTURE = "background"
-_GRID_TEXTURE = "floor_grid"
+_FLOOR_TEXTURE = "floor_tiles"
 _FLOOR_MATERIAL = "floor"
 _OBSTACLE_MATERIAL = "obstacle"
 _KEY_LIGHT = "key"
+# A builtin checker texture holds two by two tiles; this many pixels per tile keep the
+# edge of a tile sharp close to the camera.
+_TILE_PIXELS = 256
+_TILES_PER_TEXTURE = 2
 # A flat background needs no resolution; MuJoCo wants six square faces in one column.
 _SKY_TEXTURE_WIDTH = 8
 _SKY_FACES = 6
 # A plane repeats a uniform texture once per 2 / texrepeat meters (measured with
-# MuJoCo 4.0.1), so the cell borders are the grid lines; the origin lies in the
-# middle of a cell.
+# MuJoCo 4.0.1).
 _PLANE_TEXTURE_PERIOD = 2.0
 # Tool positions of shape (n, 3).
 _POSITIONS_NDIM = 2
 _SPACE = 3
 # A line needs two ends.
 _LINE_ENDS = 2
+# Straight pieces that the ring at the start of a path is made of.
+_RING_SEGMENTS = 32
+# Geoms of the direction marks: the ring, the marker at the goal and the arrow.
+_MARK_GEOMS = _RING_SEGMENTS + 2
 _IDENTITY = np.eye(3).ravel()
 _NO_SIZE = np.zeros(3)
 _ORIGIN = np.zeros(3)
+
+
+@dataclass(frozen=True)
+class DirectionMarks:
+    """Marks that show in which direction a path is travelled.
+
+    Attributes:
+        start_ring_radius: Radius of the horizontal ring around the start [m].
+        goal_marker_radius: Radius of the filled marker at the goal [m].
+        arrow_length: Length of the arrow in the middle of the path [m].
+        arrow_radius: Radius of the shaft of the arrow [m].
+        color: Colour of the marks as ``#rrggbb``.
+    """
+
+    start_ring_radius: float
+    goal_marker_radius: float
+    arrow_length: float
+    arrow_radius: float
+    color: str
+
+    def __post_init__(self) -> None:
+        hex_to_rgb(self.color)
+        sizes = (
+            self.start_ring_radius,
+            self.goal_marker_radius,
+            self.arrow_length,
+            self.arrow_radius,
+        )
+        if not all(size > 0.0 for size in sizes):
+            raise ValueError(f"the sizes of the direction marks must be positive, got {sizes}")
 
 
 @dataclass(frozen=True, eq=False)
@@ -66,15 +108,17 @@ class PathOverlay:
     """A tool path that is drawn into a scene.
 
     Attributes:
-        tool_positions: Tool positions along the path in the world frame,
-            shape ``(n, 3)`` [m]. Neighbours are joined by straight lines, so
-            a smooth line needs dense positions.
+        tool_positions: Tool positions along the path in the world frame, from
+            its start to its goal, shape ``(n, 3)`` [m]. Neighbours are joined
+            by straight lines, so a smooth line needs dense positions.
         waypoints: Positions of the waypoint markers, shape ``(k, 3)`` [m];
             ``k`` may be 0.
         color: Colour of the line as ``#rrggbb``.
         radius: Radius of the line [m].
         waypoint_color: Colour of the waypoint markers.
         waypoint_radius: Radius of a waypoint marker [m].
+        direction: Marks of the direction of travel, or ``None`` for a line
+            without them.
     """
 
     tool_positions: np.ndarray
@@ -83,6 +127,7 @@ class PathOverlay:
     radius: float
     waypoint_color: str
     waypoint_radius: float
+    direction: DirectionMarks | None = None
 
     def __post_init__(self) -> None:
         for name in ("tool_positions", "waypoints"):
@@ -97,38 +142,21 @@ class PathOverlay:
             raise ValueError("radius and waypoint_radius must be positive")
 
 
-def passage_color(render: RenderConfig, passage: Passage | None) -> str:
-    """Colour of a path with a homotopy label.
+def path_color(render: RenderConfig, passage: Passage | None) -> str:
+    """Colour of a planned path.
 
     Args:
-        render: Render config; its palette holds the colours.
-        passage: Label of the path, or ``None`` for a path without a label.
+        render: Render config; its palette holds the colours and its overlay
+            says whether paths are coloured by class.
+        passage: Homotopy label of the path, or ``None`` for a path without one.
 
     Returns:
-        The colour as ``#rrggbb``.
+        The one path colour, or the colour of the label if paths are coloured
+        by class and the path has a label, as ``#rrggbb``.
     """
-    if passage is None:
-        return render.palette.unlabelled_path
-    return getattr(render.palette.passages, passage.value)
-
-
-def shaded(color: str, factor: float) -> str:
-    """Darkens a colour.
-
-    Args:
-        color: Colour as ``#rrggbb``.
-        factor: Factor in [0, 1] that every channel is multiplied by.
-
-    Returns:
-        The darker colour as ``#rrggbb``.
-
-    Raises:
-        ValueError: If the colour is malformed or the factor lies outside [0, 1].
-    """
-    if not 0.0 <= factor <= 1.0:
-        raise ValueError(f"factor must lie within [0, 1], got {factor}")
-    channels = (round(channel * factor * 255.0) for channel in hex_to_rgb(color))
-    return "#" + "".join(f"{channel:02x}" for channel in channels)
+    if render.overlay.color_path_by_class and passage is not None:
+        return getattr(render.palette.passages, passage.value)
+    return render.palette.path
 
 
 def planned_path_overlay(
@@ -137,25 +165,35 @@ def planned_path_overlay(
     waypoints: np.ndarray,
     passage: Passage | None,
 ) -> PathOverlay:
-    """The overlay of a planned path: a line in the colour of its label, with waypoints.
+    """The overlay of a planned path: a line with waypoints and the marks of its direction.
 
     Args:
         render: Render config.
-        tool_positions: Dense tool positions along the path, shape ``(n, 3)`` [m].
-        waypoints: Tool positions of the waypoints of the path, shape ``(k, 3)`` [m].
-        passage: Homotopy label of the path, or ``None``.
+        tool_positions: Dense tool positions along the path, from its start to
+            its goal, shape ``(n, 3)`` [m].
+        waypoints: Tool positions of the waypoints of the path, its two ends
+            included, shape ``(k, 3)`` [m].
+        passage: Homotopy label of the path, or ``None``; it colours the line
+            only if the render config colours paths by class.
 
     Returns:
         The overlay.
     """
-    color = passage_color(render, passage)
+    overlay = render.overlay
     return PathOverlay(
         tool_positions=np.asarray(tool_positions, dtype=float),
         waypoints=np.asarray(waypoints, dtype=float),
-        color=color,
-        radius=render.overlay.path_radius,
-        waypoint_color=shaded(color, render.palette.waypoint_shade),
-        waypoint_radius=render.overlay.waypoint_radius,
+        color=path_color(render, passage),
+        radius=overlay.path_radius,
+        waypoint_color=render.palette.waypoint,
+        waypoint_radius=overlay.waypoint_radius,
+        direction=DirectionMarks(
+            start_ring_radius=overlay.start_ring_radius,
+            goal_marker_radius=overlay.goal_marker_radius,
+            arrow_length=overlay.arrow_length,
+            arrow_radius=overlay.arrow_radius,
+            color=render.palette.waypoint,
+        ),
     )
 
 
@@ -186,8 +224,9 @@ def build_visual_model(
 
     The geometry is that of ``movefree.scenes.build_scene_spec``, with the
     visual meshes of the robot. Added are the look of the render config: the
-    background, the floor with its grid, the colour of the boxes, the lights,
-    and the size and quality of the offscreen image.
+    background, the checkerboard floor with its haze and reflection, the
+    colour of the boxes, the lights, and the size and quality of the
+    offscreen image.
 
     Args:
         robot: Robot config.
@@ -202,7 +241,7 @@ def build_visual_model(
         RobotModelError: If the robot MJCF is missing.
     """
     spec = build_scene_spec(robot, obstacles, root, with_visuals=True)
-    palette, lighting = render.palette, render.lighting
+    palette, lighting, floor = render.palette, render.lighting, render.floor
     background = list(hex_to_rgb(palette.background))
 
     spec.visual.global_.offwidth = render.image.width
@@ -214,8 +253,9 @@ def build_visual_model(
     spec.visual.headlight.ambient = [lighting.ambient] * 3
     spec.visual.headlight.diffuse = [lighting.fill] * 3
     spec.visual.headlight.specular = [0.0, 0.0, 0.0]
-    # The floor fades into the background toward the horizon.
+    # The floor fades into the background toward the horizon, so it has no visible edge.
     spec.visual.rgba.haze = [*background, 1.0]
+    spec.visual.map.haze = floor.haze
 
     spec.add_texture(
         name=_SKY_TEXTURE,
@@ -226,30 +266,27 @@ def build_visual_model(
         width=_SKY_TEXTURE_WIDTH,
         height=_SKY_FACES * _SKY_TEXTURE_WIDTH,
     )
-    floor_color = list(hex_to_rgb(palette.floor))
     spec.add_texture(
-        name=_GRID_TEXTURE,
+        name=_FLOOR_TEXTURE,
         type=mujoco.mjtTexture.mjTEXTURE_2D,
-        builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
-        rgb1=floor_color,
-        rgb2=floor_color,
-        mark=mujoco.mjtMark.mjMARK_EDGE,
-        markrgb=list(hex_to_rgb(palette.floor_grid)),
-        width=render.overlay.floor_grid_cell_pixels,
-        height=render.overlay.floor_grid_cell_pixels,
+        builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER,
+        rgb1=list(hex_to_rgb(palette.floor)),
+        rgb2=list(hex_to_rgb(palette.floor_alternate)),
+        width=_TILES_PER_TEXTURE * _TILE_PIXELS,
+        height=_TILES_PER_TEXTURE * _TILE_PIXELS,
     )
-    repeat = _PLANE_TEXTURE_PERIOD / render.overlay.floor_grid_spacing
-    floor = spec.add_material(
+    repeat = _PLANE_TEXTURE_PERIOD / (_TILES_PER_TEXTURE * floor.tile_size)
+    material = spec.add_material(
         name=_FLOOR_MATERIAL,
         texrepeat=[repeat, repeat],
         texuniform=True,
         specular=0.0,
         shininess=0.0,
-        reflectance=0.0,
+        reflectance=floor.reflectance,
     )
-    textures = list(floor.textures)
-    textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = _GRID_TEXTURE
-    floor.textures = textures
+    textures = list(material.textures)
+    textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = _FLOOR_TEXTURE
+    material.textures = textures
     spec.geom(FLOOR_GEOM_NAME).material = _FLOOR_MATERIAL
 
     spec.add_material(
@@ -261,17 +298,15 @@ def build_visual_model(
     for index in range(len(obstacles)):
         spec.geom(obstacle_geom_name(index)).material = _OBSTACLE_MATERIAL
 
-    # A directional light shines the same from everywhere, but MuJoCo casts its shadows
-    # from its position: it is placed up the light direction from the point the camera
-    # looks at, as far away as the camera, so that the whole picture lies in front of it.
-    direction = np.array(lighting.key_direction)
-    direction /= np.linalg.norm(direction)
-    position = np.array(render.camera.lookat) - render.camera.distance * direction
+    position = np.array(lighting.key_position)
+    direction = np.array(lighting.key_target) - position
     spec.worldbody.add_light(
         name=_KEY_LIGHT,
-        type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+        type=mujoco.mjtLightType.mjLIGHT_SPOT,
         pos=position.tolist(),
-        dir=direction.tolist(),
+        dir=(direction / np.linalg.norm(direction)).tolist(),
+        cutoff=math.degrees(lighting.key_cutoff),
+        exponent=lighting.key_exponent,
         diffuse=[lighting.key] * 3,
         specular=[lighting.key_specular] * 3,
         castshadow=True,
@@ -289,6 +324,9 @@ class SceneRenderer:
 
     def __init__(self, robot: RobotConfig, scene: Scene, render: RenderConfig, root: Path) -> None:
         """Compiles the visual model of a scene.
+
+        The robot is put at the start configuration of the scene, and the
+        camera at the fixed place of the render config; ``frame`` moves it.
 
         Args:
             robot: Robot config.
@@ -309,6 +347,7 @@ class SceneRenderer:
         self._option = mujoco.MjvOption()
         self._option.sitegroup[:] = 0
         self._renderer: mujoco.Renderer | None = None
+        self._pose = CameraPose(lookat=render.camera.lookat, distance=render.camera.distance)
         self.set_configuration(np.array(scene.q_start))
 
     def __enter__(self) -> SceneRenderer:
@@ -344,15 +383,87 @@ class SceneRenderer:
             self._renderer = None
 
     def camera(self) -> mujoco.MjvCamera:
-        """The fixed camera of the render config, as a new free camera."""
+        """The camera of the scene, as a new free camera.
+
+        It looks along the direction of the render config, at the point and
+        from the distance of the config, or of the last call of ``frame``.
+        """
         config = self._render.camera
         camera = mujoco.MjvCamera()
         camera.type = mujoco.mjtCamera.mjCAMERA_FREE
-        camera.lookat[:] = config.lookat
-        camera.distance = config.distance
+        camera.lookat[:] = self._pose.lookat
+        camera.distance = self._pose.distance
         camera.azimuth = math.degrees(config.azimuth)
         camera.elevation = math.degrees(config.elevation)
         return camera
+
+    def frame(
+        self, configurations: Sequence[np.ndarray], overlays: Sequence[PathOverlay] = ()
+    ) -> CameraPose:
+        """Points the camera at what a picture of the scene shows.
+
+        If the render config asks for it (``camera.auto_frame``), the camera
+        is placed so that the obstacles, the robot at every given
+        configuration and the given paths lie inside the picture, with the
+        margin of the config. Otherwise the fixed camera of the config stays.
+        The robot, the paths and their marks are taken by their bounding
+        spheres. The picture has the shape of the offscreen image; a viewer
+        window of another shape shows more or less at its sides.
+
+        Args:
+            configurations: Configurations at which the robot is shown, for
+                example the start, the goal and the waypoints of a path [rad].
+            overlays: Paths that are drawn.
+
+        Returns:
+            Where the camera stands now.
+
+        Raises:
+            ValueError: If a configuration has the wrong shape or a value
+                that is not finite.
+        """
+        config = self._render.camera
+        if not config.auto_frame:
+            return self._pose
+        model = self._model
+        shown = [
+            geom
+            for geom in range(model.ngeom)
+            if self._option.geomgroup[model.geom_group[geom]]
+            and model.geom_type[geom] != mujoco.mjtGeom.mjGEOM_PLANE
+        ]
+        # The obstacles belong to the world body, the links of the robot to bodies that move.
+        static = [geom for geom in shown if model.geom_bodyid[geom] == 0]
+        moving = [geom for geom in shown if model.geom_bodyid[geom] != 0]
+        centers = [self._data.geom_xpos[static].copy()]
+        radii = [model.geom_rbound[static]]
+        for q in configurations:
+            self._place(self._ghost_data, q)
+            centers.append(self._ghost_data.geom_xpos[moving].copy())
+            radii.append(model.geom_rbound[moving])
+        for overlay in overlays:
+            centers.append(overlay.tool_positions)
+            radii.append(np.full(len(overlay.tool_positions), overlay.radius))
+            centers.append(overlay.waypoints)
+            radii.append(np.full(len(overlay.waypoints), overlay.waypoint_radius))
+            marks = overlay.direction
+            if marks is not None and len(overlay.tool_positions):
+                # The ring around the start and the marker at the goal.
+                centers.append(overlay.tool_positions[[0, -1]])
+                radii.append(
+                    np.array([marks.start_ring_radius + overlay.radius, marks.goal_marker_radius])
+                )
+        image = self._render.image
+        self._pose = fit_camera(
+            np.concatenate(centers),
+            np.concatenate(radii),
+            azimuth=config.azimuth,
+            elevation=config.elevation,
+            field_of_view=config.field_of_view,
+            aspect=image.width / image.height,
+            margin=config.margin,
+        )
+        return self._pose
 
     def set_configuration(self, q: np.ndarray) -> None:
         """Puts the robot that is drawn into a configuration.
@@ -411,10 +522,15 @@ class SceneRenderer:
         Raises:
             ValueError: If the scene has no room for the geoms.
         """
+        self.set_configuration(q)
         if self._renderer is None:
             image = self._render.image
             self._renderer = mujoco.Renderer(self._model, image.height, image.width)
-        self.set_configuration(q)
+            # The first image of a renderer differs visibly from all later ones of the
+            # same scene (seen with MuJoCo 4.0.1, in most pixels of the textured floor),
+            # so one image is drawn and dropped.
+            self._renderer.update_scene(self._data, self.camera(), self._option)
+            self._renderer.render()
         self._renderer.update_scene(self._data, self.camera(), self._option)
         self.decorate(self._renderer.scene, ghost, overlays)
         return self._renderer.render()
@@ -463,41 +579,107 @@ class SceneRenderer:
             geom.category = mujoco.mjtCatBit.mjCAT_DECOR
 
     def _add_path(self, scene: mujoco.MjvScene, overlay: PathOverlay) -> None:
-        """Appends the line and the waypoint markers of a path."""
+        """Appends the line, the waypoint markers and the direction marks of a path."""
         line = _thinned(overlay.tool_positions, overlay.radius)
-        needed = max(len(line) - 1, 0) + len(overlay.waypoints)
+        marks = overlay.direction if len(line) else None
+        needed = (
+            max(len(line) - 1, 0)
+            + len(overlay.waypoints)
+            + (_MARK_GEOMS if marks is not None else 0)
+        )
         if scene.ngeom + needed > scene.maxgeom:
             raise ValueError(
                 f"the scene has no room for a path of {needed} geoms "
                 f"({scene.ngeom} of {scene.maxgeom} are in use)"
             )
-        color = np.array([*hex_to_rgb(overlay.color), 1.0], dtype=np.float32)
+        color = _rgba(overlay.color)
         for start, end in zip(line[:-1], line[1:], strict=True):
-            geom = self._new_decoration(
-                scene, mujoco.mjtGeom.mjGEOM_CAPSULE, _NO_SIZE, _ORIGIN, color
+            self._add_connector(
+                scene, mujoco.mjtGeom.mjGEOM_CAPSULE, overlay.radius, start, end, color
             )
-            # Sets the size and the pose of the capsule between the two points.
-            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, overlay.radius, start, end)
-        marker = np.array([*hex_to_rgb(overlay.waypoint_color), 1.0], dtype=np.float32)
+        marker = _rgba(overlay.waypoint_color)
         size = np.array([overlay.waypoint_radius, 0.0, 0.0])
         for position in overlay.waypoints:
             self._new_decoration(scene, mujoco.mjtGeom.mjGEOM_SPHERE, size, position, marker)
+        if marks is not None:
+            self._add_direction_marks(scene, line, overlay.waypoints, marks, overlay.radius)
 
-    @staticmethod
+    def _add_direction_marks(
+        self,
+        scene: mujoco.MjvScene,
+        line: np.ndarray,
+        waypoints: np.ndarray,
+        marks: DirectionMarks,
+        radius: float,
+    ) -> None:
+        """Appends a ring at the start of a line, a marker at its end and an arrow between."""
+        color = _rgba(marks.color)
+        # A horizontal ring around the start: an ellipse from every direction of view
+        # but straight from the side.
+        angles = np.linspace(0.0, 2.0 * math.pi, _RING_SEGMENTS + 1)
+        ring = line[0] + marks.start_ring_radius * np.column_stack(
+            [np.cos(angles), np.sin(angles), np.zeros_like(angles)]
+        )
+        for start, end in zip(ring[:-1], ring[1:], strict=True):
+            self._add_connector(scene, mujoco.mjtGeom.mjGEOM_CAPSULE, radius, start, end, color)
+        size = np.array([marks.goal_marker_radius, 0.0, 0.0])
+        self._new_decoration(scene, mujoco.mjtGeom.mjGEOM_SPHERE, size, line[-1], color)
+        # The arrow lies on the line and points toward the goal: in the middle of the
+        # longest stretch between two waypoint markers, where it is not mistaken for one.
+        along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
+        marked = sorted(
+            {0.0, float(along[-1])}
+            | {
+                float(along[np.argmin(np.linalg.norm(line - waypoint, axis=1))])
+                for waypoint in waypoints
+            }
+        )
+        longest = int(np.argmax(np.diff(marked)))
+        middle = (marked[longest] + marked[longest + 1]) / 2.0
+        half = min(marks.arrow_length, marked[longest + 1] - marked[longest]) / 2.0
+        tail, tip = (
+            np.array([np.interp(distance, along, line[:, axis]) for axis in range(_SPACE)])
+            for distance in (middle - half, middle + half)
+        )
+        self._add_connector(
+            scene, mujoco.mjtGeom.mjGEOM_ARROW, marks.arrow_radius, tail, tip, color
+        )
+
+    def _add_connector(
+        self,
+        scene: mujoco.MjvScene,
+        geom_type: mujoco.mjtGeom,
+        radius: float,
+        start: np.ndarray,
+        end: np.ndarray,
+        rgba: np.ndarray,
+    ) -> None:
+        """Appends a capsule or an arrow from one point to another."""
+        geom = self._new_decoration(scene, geom_type, _NO_SIZE, _ORIGIN, rgba)
+        # Sets the size and the pose of the geom between the two points.
+        mujoco.mjv_connector(geom, geom_type, radius, start, end)
+
     def _new_decoration(
+        self,
         scene: mujoco.MjvScene,
         geom_type: mujoco.mjtGeom,
         size: np.ndarray,
         position: np.ndarray,
         rgba: np.ndarray,
     ) -> mujoco.MjvGeom:
-        """Takes the next free geom of a scene as a decoration without a shadow."""
+        """Takes the next free geom of a scene as a glowing decoration without a shadow."""
         geom = scene.geoms[scene.ngeom]
         mujoco.mjv_initGeom(geom, geom_type, size, position, _IDENTITY, rgba)
         geom.category = mujoco.mjtCatBit.mjCAT_DECOR
         geom.castshadow = 0
+        geom.emission = self._render.overlay.emission
         scene.ngeom += 1
         return geom
+
+
+def _rgba(color: str) -> np.ndarray:
+    """An opaque colour as MuJoCo takes it."""
+    return np.array([*hex_to_rgb(color), 1.0], dtype=np.float32)
 
 
 def _thinned(positions: np.ndarray, spacing: float) -> np.ndarray:

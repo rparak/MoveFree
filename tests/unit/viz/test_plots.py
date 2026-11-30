@@ -12,7 +12,7 @@ from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
 from movefree.bench.homotopy import Passage
-from movefree.config import PaletteConfig, RenderConfig, from_dict
+from movefree.config import PlotPaletteConfig, RenderConfig, from_dict
 from movefree.viz import plots
 from movefree.viz.plots import (
     PlotStyleError,
@@ -27,8 +27,8 @@ OOD = {Passage.LEFT: 0.24, Passage.RIGHT: 0.26, Passage.OVER: 0.40, Passage.UNDE
 
 
 @pytest.fixture(scope="module")
-def palette(render_config_data: Callable[[], dict]) -> PaletteConfig:
-    return from_dict(RenderConfig, render_config_data()).palette
+def palette(render_config_data: Callable[[], dict]) -> PlotPaletteConfig:
+    return from_dict(RenderConfig, render_config_data()).plots
 
 
 def texts_of(figure: Figure) -> list[str]:
@@ -79,7 +79,7 @@ def test_real_latex_without_an_installation_is_an_error(monkeypatch: pytest.Monk
         pass
 
 
-def test_class_shares_are_bars_in_the_class_colours(palette: PaletteConfig) -> None:
+def test_class_shares_are_bars_in_the_class_colours(palette: PlotPaletteConfig) -> None:
     with plot_style():
         figure = plot_passage_shares([("Training scenes", TRAIN), ("OOD scenes", OOD)], palette)
 
@@ -118,7 +118,7 @@ def test_class_shares_are_bars_in_the_class_colours(palette: PaletteConfig) -> N
     assert "share of paths" in train.get_ylabel()
 
 
-def test_class_share_must_be_given_for_every_class(palette: PaletteConfig) -> None:
+def test_class_share_must_be_given_for_every_class(palette: PlotPaletteConfig) -> None:
     incomplete = {Passage.LEFT: 0.5, Passage.RIGHT: 0.5}
 
     with plot_style(), pytest.raises(ValueError, match="Training scenes: no share for over, under"):
@@ -130,7 +130,7 @@ def test_class_share_must_be_given_for_every_class(palette: PaletteConfig) -> No
 
 
 def test_panels_share_the_axis_of_the_tallest_bar_whatever_their_order(
-    palette: PaletteConfig,
+    palette: PlotPaletteConfig,
 ) -> None:
     # The set with the tallest bar first: the later, lower set must not shrink the axis.
     with plot_style():
@@ -141,7 +141,7 @@ def test_panels_share_the_axis_of_the_tallest_bar_whatever_their_order(
     assert [panel.get_ylim()[1] for panel in counts.axes] == pytest.approx([1035.0, 1035.0])
 
 
-def test_distinct_classes_highlight_the_scenes_with_several(palette: PaletteConfig) -> None:
+def test_distinct_classes_highlight_the_scenes_with_several(palette: PlotPaletteConfig) -> None:
     train = {1: 305, 2: 555, 3: 136, 4: 4}
     ood = {0: 12, 1: 406, 2: 545, 3: 37}
 
@@ -167,7 +167,7 @@ def test_distinct_classes_highlight_the_scenes_with_several(palette: PaletteConf
     assert first.get_ylim() == second.get_ylim()
 
 
-def test_scene_set_without_scenes_is_drawn_empty(palette: PaletteConfig) -> None:
+def test_scene_set_without_scenes_is_drawn_empty(palette: PlotPaletteConfig) -> None:
     with plot_style():
         figure = plot_distinct_classes([("No scenes", {})], palette)
 
@@ -177,7 +177,7 @@ def test_scene_set_without_scenes_is_drawn_empty(palette: PaletteConfig) -> None
 
 
 def test_figure_is_saved_as_a_vector_file_and_an_image(
-    palette: PaletteConfig, tmp_path: Path
+    palette: PlotPaletteConfig, tmp_path: Path
 ) -> None:
     files = []
     for directory in ("first", "second"):

@@ -1,10 +1,10 @@
 """Configuration schemas of visualization (``configs/viz/``).
 
 ``render.yaml`` (``RenderConfig``) holds everything that decides how a rendered
-scene looks: the image, the camera, the lights, the colour palette, the path
-overlay and the playback. Plots take the colours of the homotopy classes from
-the same palette. ``readme_assets.yaml`` (``ReadmeAssetsConfig``) names the
-stored runs that the figures of the README are made from.
+scene looks: the image, the camera, the lights, the colour palette, the floor,
+the path overlay and the playback. It also holds the colours of plots.
+``readme_assets.yaml`` (``ReadmeAssetsConfig``) names the stored runs that the
+figures of the README are made from.
 
 Units: angles in radians, lengths in meters, time in seconds. Colours are hex
 strings ``#rrggbb``; opacities and light intensities lie within [0, 1].
@@ -91,11 +91,20 @@ class ImageConfig:
 
 @dataclass(frozen=True)
 class CameraConfig:
-    """The fixed default camera: it looks at a point from a distance and a direction.
+    """The camera: a direction of view, and what it frames.
 
     Attributes:
-        lookat: Point in the world frame that the camera looks at [m].
-        distance: Distance of the camera from that point [m].
+        auto_frame: Frame every scene on what it shows: the robot at the
+            start, the ghost at the goal, the box and the path. The camera
+            keeps its direction and field of view and chooses the point it
+            looks at and its distance. If false, ``lookat`` and ``distance``
+            are used for every scene.
+        margin: Free space around the framed content, as a factor of the
+            distance that would just fit it; at least 1.
+        lookat: Point in the world frame that the camera looks at when
+            ``auto_frame`` is off [m].
+        distance: Distance of the camera from that point when ``auto_frame``
+            is off [m].
         azimuth: Direction of view around the vertical axis; at 0 the camera
             looks along the world x-axis, at pi/2 along the y-axis [rad].
         elevation: Angle of the view direction above the horizontal plane;
@@ -103,6 +112,8 @@ class CameraConfig:
         field_of_view: Vertical field of view [rad].
     """
 
+    auto_frame: bool
+    margin: float
     lookat: tuple[float, float, float]
     distance: float
     azimuth: float
@@ -111,6 +122,8 @@ class CameraConfig:
 
     def __post_init__(self) -> None:
         _require_positive(self, ("distance",))
+        if not self.margin >= 1.0:
+            raise ValueError(f"margin must be at least 1, got {self.margin}")
         if not -math.pi <= self.azimuth <= math.pi:
             raise ValueError(f"azimuth must lie within [-pi, pi], got {self.azimuth}")
         if not -math.pi / 2.0 <= self.elevation <= math.pi / 2.0:
@@ -121,34 +134,51 @@ class CameraConfig:
 
 @dataclass(frozen=True)
 class LightingConfig:
-    """A soft fill light at the camera and one directional key light that casts shadows.
+    """A dim fill light at the camera and one spot light from above that casts shadows.
+
+    The spot lights the area around the robot and leaves the floor further
+    out darker.
 
     Attributes:
         ambient: Ambient intensity, the same from every direction.
         fill: Diffuse intensity of the fill light, which sits at the camera
             and casts no shadow.
-        key: Diffuse intensity of the key light. Shadows get darker with the
-            share of the key light in the total.
-        key_specular: Specular intensity of the key light (highlights).
-        key_direction: Direction in which the key light shines, in the world
-            frame; it need not be normalized, and it must point downward.
+        key: Diffuse intensity of the spot light. Shadows get darker with
+            its share in the total.
+        key_specular: Specular intensity of the spot light (highlights).
+        key_position: Position of the spot light in the world frame [m].
+        key_target: Point in the world frame that the spot light shines at [m];
+            it must lie below the light.
+        key_cutoff: Half angle of the cone of the spot light [rad].
+        key_exponent: How fast the light falls off from the axis of the cone
+            toward its edge; 0 lights the whole cone evenly.
     """
 
     ambient: float
     fill: float
     key: float
     key_specular: float
-    key_direction: tuple[float, float, float]
+    key_position: tuple[float, float, float]
+    key_target: tuple[float, float, float]
+    key_cutoff: float
+    key_exponent: float
 
     def __post_init__(self) -> None:
         _require_unit_interval(self, ("ambient", "fill", "key", "key_specular"))
-        if not self.key_direction[2] < 0.0:
-            raise ValueError(f"key_direction must point downward, got {self.key_direction}")
+        if not self.key_target[2] < self.key_position[2]:
+            raise ValueError(
+                f"key_target must lie below key_position, got {self.key_target} "
+                f"and {self.key_position}"
+            )
+        if not 0.0 < self.key_cutoff <= math.pi / 2.0:
+            raise ValueError(f"key_cutoff must lie within (0, pi/2], got {self.key_cutoff}")
+        if self.key_exponent < 0.0:
+            raise ValueError(f"key_exponent must not be negative, got {self.key_exponent}")
 
 
 @dataclass(frozen=True)
 class PassageColors:
-    """Colour of each homotopy label, for paths in a scene and for plots.
+    """Colour of each homotopy label.
 
     The order left, right, over, under is fixed: plots draw the classes in
     this order, and the colours were validated for neighbours in it.
@@ -176,31 +206,34 @@ class PaletteConfig:
     The robot at the start keeps the colours of its model.
 
     Attributes:
-        background: Colour of the background and of the haze toward the horizon.
-        floor: Colour of the floor.
-        floor_grid: Colour of the grid lines on the floor.
+        background: Colour of the background above the horizon, into which
+            the floor fades.
+        floor: Colour of one half of the tiles of the floor.
+        floor_alternate: Colour of the other half of the tiles.
         obstacle: Colour of the box.
-        obstacle_opacity: Opacity of the box; below 1 the path behind it shows.
+        obstacle_opacity: Opacity of the box. At 1 the box hides what is
+            behind it, also the ghost.
         ghost: Colour of the robot at the goal configuration.
         ghost_opacity: Opacity of that robot.
+        path: Colour of a planned path, whatever its homotopy class.
+        waypoint: Colour of the waypoint markers and of the marks at the
+            start and at the goal of a path.
         raw_path: Colour of the raw search path, drawn for comparison.
-        unlabelled_path: Colour of a path without a homotopy label.
-        passages: Colour of a labelled path, by its homotopy label.
-        waypoint_shade: Factor in (0, 1] by which a waypoint marker is darker
-            than its path.
+        passages: Colour of a planned path by its homotopy label, used only
+            when the overlay colours paths by class.
     """
 
     background: str
     floor: str
-    floor_grid: str
+    floor_alternate: str
     obstacle: str
     obstacle_opacity: float
     ghost: str
     ghost_opacity: float
+    path: str
+    waypoint: str
     raw_path: str
-    unlabelled_path: str
     passages: PassageColors
-    waypoint_shade: float
 
     def __post_init__(self) -> None:
         _require_colors(
@@ -208,47 +241,83 @@ class PaletteConfig:
             (
                 "background",
                 "floor",
-                "floor_grid",
+                "floor_alternate",
                 "obstacle",
                 "ghost",
+                "path",
+                "waypoint",
                 "raw_path",
-                "unlabelled_path",
             ),
         )
         _require_unit_interval(self, ("obstacle_opacity", "ghost_opacity"))
-        if not 0.0 < self.waypoint_shade <= 1.0:
-            raise ValueError(f"waypoint_shade must lie within (0, 1], got {self.waypoint_shade}")
+
+
+@dataclass(frozen=True)
+class FloorConfig:
+    """The floor of a rendered scene: a checkerboard that fades toward the horizon.
+
+    Attributes:
+        tile_size: Edge length of a tile [m].
+        reflectance: How much the floor mirrors the scene, within [0, 1];
+            0 is a matte floor.
+        haze: Share of the distance to the horizon over which the floor fades
+            into the background, within [0, 1].
+    """
+
+    tile_size: float
+    reflectance: float
+    haze: float
+
+    def __post_init__(self) -> None:
+        _require_positive(self, ("tile_size",))
+        _require_unit_interval(self, ("reflectance", "haze"))
 
 
 @dataclass(frozen=True)
 class OverlayConfig:
-    """Sizes of what is drawn on top of a scene.
+    """What is drawn on top of a scene for a path, and how large.
 
     Attributes:
-        floor_grid_spacing: Distance between two grid lines of the floor [m].
-        floor_grid_cell_pixels: Edge length of the texture of one grid cell
-            [pixels]. A grid line is the border of that texture, about two
-            pixels wide, so fewer pixels give a thicker line.
+        color_path_by_class: Draw a planned path in the colour of its
+            homotopy label (``palette.passages``) instead of the one path
+            colour. For checks of a dataset; off by default.
+        emission: How much a path and its marks glow in their own colour,
+            within [0, 1]. At 0 they are lit like objects and go dark in a
+            shadow; at 1 they keep their colour everywhere.
         path_radius: Radius of the line that shows the tool path [m].
         raw_path_radius: Radius of the line of the raw search path [m].
         waypoint_radius: Radius of a waypoint marker [m].
+        start_ring_radius: Radius of the ring that marks the start of a
+            path [m].
+        goal_marker_radius: Radius of the filled marker at the goal of a
+            path [m].
+        arrow_length: Length of the arrow that shows the direction of motion
+            in the middle of a path [m].
+        arrow_radius: Radius of the shaft of that arrow [m].
     """
 
-    floor_grid_spacing: float
-    floor_grid_cell_pixels: int
+    color_path_by_class: bool
+    emission: float
     path_radius: float
     raw_path_radius: float
     waypoint_radius: float
+    start_ring_radius: float
+    goal_marker_radius: float
+    arrow_length: float
+    arrow_radius: float
 
     def __post_init__(self) -> None:
+        _require_unit_interval(self, ("emission",))
         _require_positive(
             self,
             (
-                "floor_grid_spacing",
-                "floor_grid_cell_pixels",
                 "path_radius",
                 "raw_path_radius",
                 "waypoint_radius",
+                "start_ring_radius",
+                "goal_marker_radius",
+                "arrow_length",
+                "arrow_radius",
             ),
         )
 
@@ -277,24 +346,47 @@ class PlaybackConfig:
 
 
 @dataclass(frozen=True)
+class PlotPaletteConfig:
+    """The colours of plots, which stay on a white background.
+
+    Attributes:
+        passages: Colour of each homotopy class.
+        neutral: Colour of marks that belong to no class and are what a plot
+            is about.
+        neutral_light: Colour of marks that belong to no class and are context.
+    """
+
+    passages: PassageColors
+    neutral: str
+    neutral_light: str
+
+    def __post_init__(self) -> None:
+        _require_colors(self, ("neutral", "neutral_light"))
+
+
+@dataclass(frozen=True)
 class RenderConfig:
-    """Everything that decides how a rendered scene looks.
+    """Everything that decides how a rendered scene looks, and the colours of plots.
 
     Attributes:
         image: Size and quality of an offscreen image.
-        camera: The fixed default camera.
+        camera: The camera.
         lighting: The lights.
-        palette: The colours.
-        overlay: Sizes of the floor grid, the path line and the markers.
+        palette: The colours of a rendered scene.
+        floor: The floor.
+        overlay: What is drawn for a path, and how large.
         playback: Speed and frame rate of a played motion.
+        plots: The colours of plots.
     """
 
     image: ImageConfig
     camera: CameraConfig
     lighting: LightingConfig
     palette: PaletteConfig
+    floor: FloorConfig
     overlay: OverlayConfig
     playback: PlaybackConfig
+    plots: PlotPaletteConfig
 
 
 _RUN_FOLDER = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}_[a-z0-9]+(_[a-z0-9]+)*")

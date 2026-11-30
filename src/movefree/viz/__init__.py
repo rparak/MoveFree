@@ -1,5 +1,6 @@
 """MuJoCo replay, plots and video."""
 
+from movefree.viz.camera import CameraPose, camera_axes, fit_camera
 from movefree.viz.planned import DisplayPath, PlannedScene, plan_for_display
 from movefree.viz.playback import constant_speed_frames, playback_frames
 from movefree.viz.plots import (
@@ -10,24 +11,28 @@ from movefree.viz.plots import (
     save_figure,
 )
 from movefree.viz.scene import (
+    DirectionMarks,
     PathOverlay,
     SceneRenderer,
     build_visual_model,
-    passage_color,
+    path_color,
     planned_path_overlay,
     raw_path_overlay,
-    shaded,
 )
 
 __all__ = [
+    "CameraPose",
+    "DirectionMarks",
     "DisplayPath",
     "PathOverlay",
     "PlannedScene",
     "PlotStyleError",
     "SceneRenderer",
     "build_visual_model",
+    "camera_axes",
     "constant_speed_frames",
-    "passage_color",
+    "fit_camera",
+    "path_color",
     "plan_for_display",
     "plot_distinct_classes",
     "plot_passage_shares",
@@ -36,5 +41,4 @@ __all__ = [
     "playback_frames",
     "raw_path_overlay",
     "save_figure",
-    "shaded",
 ]
