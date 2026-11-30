@@ -124,6 +124,49 @@ def test_same_seed_gives_the_same_scene(make_generator: MakeGenerator) -> None:
     assert make_generator().generate_with_rejections(3) == first
 
 
+def test_placement_tells_where_the_box_was_put_on_the_direct_motion(
+    make_generator: MakeGenerator, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    generator = make_generator(
+        obstacle={"path_fraction": [{"min": 0.3, "max": 0.7}], "max_center_offset": 0.8}
+    )
+    empty_model = build_scene_model(arm3, (), fixtures_root)
+    data = mujoco.MjData(empty_model)
+    for seed in SEEDS:
+        scene, rejections, placement = generator.generate_with_placement(seed)
+
+        # The same scene and counts as without the placement.
+        assert (scene, rejections) == generator.generate_with_rejections(seed)
+        assert 0.3 <= placement.path_fraction <= 0.7
+        assert -0.5 <= placement.relative_yaw <= 0.5
+        assert all(abs(offset) <= 0.8 for offset in placement.center_offset)
+        (box,) = scene.obstacles
+        q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
+        data.qpos[:] = q_start + placement.path_fraction * (q_goal - q_start)
+        mujoco.mj_kinematics(empty_model, data)
+        tool = data.site(arm3.end_effector_site).xpos.copy()
+        # The yaw as drawn: facing the base from that tool position, turned by the
+        # relative yaw. The yaw of the box is the same, or half a turn away.
+        base = generator.base_position
+        drawn = math.atan2(tool[1] - base[1], tool[0] - base[0]) + placement.relative_yaw
+        assert min(
+            abs(wrap_angle(box.yaw - drawn)), math.pi - abs(wrap_angle(box.yaw - drawn))
+        ) == pytest.approx(0.0, abs=1e-9)
+        # The tool position lies at the stated offset from the box center, along the
+        # axes of the box as drawn.
+        offset = tool - np.array(box.position)
+        cos_yaw, sin_yaw = math.cos(drawn), math.sin(drawn)
+        along_box = np.array(
+            [
+                cos_yaw * offset[0] + sin_yaw * offset[1],
+                -sin_yaw * offset[0] + cos_yaw * offset[1],
+                offset[2],
+            ]
+        )
+        expected = np.array(placement.center_offset) * np.array(box.size) / 2.0
+        assert along_box == pytest.approx(expected, abs=1e-9)
+
+
 def test_scene_does_not_depend_on_earlier_calls(
     make_generator: MakeGenerator, generated: Generated
 ) -> None:

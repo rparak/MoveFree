@@ -2,7 +2,7 @@
 Updated: 2026-11-30
 
 ## Current phase
-Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; the scene design was changed to query first with one box on the direct path, and the surveys of the new scenes wait for the owner's confirmation of the box ranges)
+Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; the scene design was changed to query first with one box on the direct path, the owner confirmed the box ranges, and the surveys of the new scenes are the next step)
 
 ## Phases
 | Phase | Status | Note |
@@ -23,18 +23,21 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 | C4 | – | |
 
 ## Scene surveys (phase 2)
-All surveys in this section are of the earlier scene design (obstacles first, standing on the floor), which the owner replaced on 2026-11-30 (`docs/DECISIONS.md`); they are the reason for the change and are reproducible through their commits. Surveys of the new scenes do not exist yet.
+Surveys of the current scene design (query first, one box on the direct path) do not exist yet.
+
+### Superseded design: obstacles first
+Every table in this subsection belongs to the earlier scene design (obstacles first, standing on the floor), which the owner replaced on 2026-11-30 (`docs/DECISIONS.md`, "Scenes are generated query first, with one box on the direct path"). The numbers say nothing about the scenes of today; they are the reason for the change. The scripts of today cannot read these runs; each is reproducible through the commit in its last column, which is the commit stored in the run.
 
 Raw RRT-Connect paths before shortcut and prune; 1,000 scenes (seeds 0–999) with 5 planner seeds each, no time limit, 20,000 samples per search. The Left / Right / Over shares are the labels of the nearest obstacle; the class of a path is the tuple of labels over all obstacles, and the last count column gives the scenes with 2 or more distinct tuples. Every scene was solved either by all five seeds or by none.
 
-| Scene config | Queries solved | Scenes solved | Left | Right | Over | Scenes with 2 or more classes | Run |
-|---|---|---|---|---|---|---|---|
-| train, 1 obstacle | 5,000 of 5,000 | 1,000 | 32.5 % | 33.6 % | 33.9 % | 368 | `runs/2026-11-30_1525_survey_train_1_obstacle` |
-| train, 1–3 obstacles | 5,000 of 5,000 | 1,000 | 36.0 % | 35.7 % | 28.3 % | 417 | `runs/2026-11-30_1525_survey_train_1_to_3_obstacles` |
-| OOD, 1 obstacle | 4,005 of 5,000 | 801 | 21.9 % | 21.9 % | 56.3 % | 293 | `runs/2026-11-30_1526_survey_ood_1_obstacle` |
-| OOD, 1–3 obstacles | 3,555 of 5,000 | 711 | 20.7 % | 24.7 % | 54.6 % | 277 | `runs/2026-11-30_1730_survey_ood_1_to_3_obstacles` |
+| Scene config | Queries solved | Scenes solved | Left | Right | Over | Scenes with 2 or more classes | Run | Commit |
+|---|---|---|---|---|---|---|---|---|
+| train, 1 obstacle | 5,000 of 5,000 | 1,000 | 32.5 % | 33.6 % | 33.9 % | 368 | `runs/2026-11-30_1525_survey_train_1_obstacle` | `2a7def2` |
+| train, 1–3 obstacles | 5,000 of 5,000 | 1,000 | 36.0 % | 35.7 % | 28.3 % | 417 | `runs/2026-11-30_1525_survey_train_1_to_3_obstacles` | `2a7def2` |
+| OOD, 1 obstacle | 4,005 of 5,000 | 801 | 21.9 % | 21.9 % | 56.3 % | 293 | `runs/2026-11-30_1526_survey_ood_1_obstacle` | `2a7def2` |
+| OOD, 1–3 obstacles | 3,555 of 5,000 | 711 | 20.7 % | 24.7 % | 54.6 % | 277 | `runs/2026-11-30_1730_survey_ood_1_to_3_obstacles` | `764bbae` |
 
-OOD, 1 obstacle, by the distance of the plate from the base (`runs/2026-11-30_1749_analysis_ood_1_obstacle`):
+OOD, 1 obstacle, by the distance of the plate from the base (`runs/2026-11-30_1749_analysis_ood_1_obstacle`, commit `d6f3c81`):
 
 | Distance | Scenes | Solved | Left | Right | Over |
 |---|---|---|---|---|---|
@@ -45,10 +48,10 @@ OOD, 1 obstacle, by the distance of the plate from the base (`runs/2026-11-30_17
 
 The unsolved scenes, tested for a path of the first two joints alone from start to goal (base and shoulder joint, which move the shoulder and the upper arm; cells of 1°). "No path exists" is a proof up to the exactness of the distances (`docs/DECISIONS.md`, 2026-11-30):
 
-| Survey | Unsolved scenes | No path to the goal configuration exists | of these: goal pose connected a full turn away | Nothing proven | Run |
-|---|---|---|---|---|---|
-| OOD, 1 obstacle | 199 | 167 | 146 | 32 | `runs/2026-11-30_1749_analysis_ood_1_obstacle` |
-| OOD, 1–3 obstacles | 289 | 239 | 192 | 50 | `runs/2026-11-30_1802_analysis_ood_1_to_3_obstacles` |
+| Survey | Unsolved scenes | No path to the goal configuration exists | of these: goal pose connected a full turn away | Nothing proven | Run | Commit |
+|---|---|---|---|---|---|---|
+| OOD, 1 obstacle | 199 | 167 | 146 | 32 | `runs/2026-11-30_1749_analysis_ood_1_obstacle` | `d6f3c81` |
+| OOD, 1–3 obstacles | 289 | 239 | 192 | 50 | `runs/2026-11-30_1802_analysis_ood_1_to_3_obstacles` | `d6f3c81` |
 
 - All unsolved scenes have their nearest plate in the near range (0.25–0.35 m); in both surveys every scene of the far range (0.60–0.70 m) is solved.
 - The 801 solved scenes of the 1-obstacle survey all pass the test, as they must.
@@ -64,15 +67,14 @@ The unsolved scenes, tested for a path of the first two joints alone from start 
 - Reviews by the reviewer agent after every module. Findings that changed the result: the iteration limit was never reached before the time limit; a survey kept running after Ctrl-C and could hang; a run could be resumed by two processes; the reachability proof holds for the goal as joint angles, not for the goal pose; option B redrew the obstacles; a start or goal above the box made every path "over".
 
 ## Next step
-- Owner: confirm or change the starting ranges of the box, which are in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml` and in the table of `docs/PROJECT.md` ("In-distribution vs. OOD scenes"). They are proposals; no survey of the new scenes has been run.
-- After the confirmation: the train and OOD surveys (1,000 scenes with 5 planner seeds each) and their analysis on the clean tree, as stored runs, and the report: scenes solved, rejection counts by reason, generation time per scene, the shares of left, right, over and under, the scenes with 2 or more classes, and the reachability result of the unsolved scenes. No dataset is generated before that report.
+- The train and OOD surveys (1,000 scenes with 5 planner seeds each) and their analysis on the clean tree, as stored runs, and the report: scenes solved, rejection counts by reason, generation time per scene, the shares of left, right, over and under, the scenes with 2 or more classes, the distribution of the kept box sizes against the configured ranges, and the reachability result, the box size and the place on the motion of every unsolved scene. No dataset is generated before that report.
 - Then: the planner with the shared interface `plan(q_start, q_goal, scene, time_budget)` on top of the search and shortcut and prune; dataset generation with manifest, resampling to K waypoints and the query-log pattern of the survey; the homotopy distribution of the dataset; spline and TOPP-RA with the limit check; the benchmark script.
 - Before the benchmark: measure the number of shortcut iterations again on the new scenes by a script into a stored run and fix it (`docs/DECISIONS.md`, 2026-11-30).
 - The experiments skill of `docs/PROJECT_STRUCTURE.md`, section 5, is due in this phase and not written yet.
 
 ## Known issues
-- The box ranges of the scene configs are unconfirmed proposals, and nothing about the new scenes is measured in a stored run yet.
-- When a box touches the start or the goal, only its size is drawn again, so the boxes that are kept lean toward the sizes that fit; this matters most for the large OOD boxes.
+- Nothing about the new scenes is measured in a stored run yet.
+- Size skew: when a box touches the start or the goal, only its size is drawn again, so the kept box sizes are not uniform over their configured ranges but lean toward the sizes that fit; this matters most for the large OOD boxes. The owner accepted the redraw scheme as it is (`docs/DECISIONS.md`, 2026-11-30); the analysis of a survey stores the distribution of the kept sizes, so the skew is measured, not removed.
 - A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds; a reachable goal costs a few hundredths of a second (`docs/DECISIONS.md`, 2026-11-30, throwaway timing).
 - Shortcut and prune costs several times the search itself, so its iteration count moves C2. The value of 50 comes from a throwaway measurement on the earlier scenes, not from a stored run.
 - The planning times stored in the survey runs were taken under parallel load and are not benchmark timings.

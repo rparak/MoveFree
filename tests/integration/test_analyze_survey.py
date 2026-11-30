@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from movefree.config import RobotConfig
@@ -49,6 +51,7 @@ def test_analysis_of_an_ood_survey(ur5e: RobotConfig, repo_root: Path, tmp_path:
         "analyze_survey.py",
         *("--runs-dir", str(runs_dir), "--run", str(survey_dir), "--name", "analysis"),
         *("--distance-edges", *EDGES, "--reachability", "all", "--workers", "2"),
+        *("--size-bins", "4"),
     )
 
     assert analyzed.returncode == 0, analyzed.stderr
@@ -64,6 +67,7 @@ def test_analysis_of_an_ood_survey(ur5e: RobotConfig, repo_root: Path, tmp_path:
     assert config["survey_run"] == survey_dir.name
     assert config["survey"]["scene_seeds"] == {"first": 0, "count": 6}
     assert config["reachability"] == "all"
+    assert config["size_bins"] == 4
     assert config["survey"]["robot"]["reachability"] == {"joint_count": 2, "max_cell_size": 0.0175}
 
     survey_queries = [
@@ -84,7 +88,24 @@ def test_analysis_of_an_ood_survey(ur5e: RobotConfig, repo_root: Path, tmp_path:
         assert scene["prefix_connected"] is True
         assert scene["prefix_measured_cells"] < scene["prefix_cells"] / 20
 
+        # The box and its place on the motion, from the OOD ranges.
+        thickness, width, height = scene["obstacle_size"]
+        assert 0.10 <= thickness <= 0.20 and 0.50 <= width <= 0.70 and 0.50 <= height <= 0.70
+        assert 0.20 <= scene["path_fraction"] <= 0.35 or 0.65 <= scene["path_fraction"] <= 0.80
+        assert math.pi / 6 - 1e-9 <= abs(scene["relative_yaw"]) <= math.pi / 3 + 1e-9
+        assert all(abs(offset) <= 0.5 for offset in scene["center_offset"])
+
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    sizes = metrics["box_sizes"]
+    assert sizes["width"]["configured"] == [{"min": 0.5, "max": 0.7}]
+    assert sizes["width"]["configured_mean"] == pytest.approx(0.6)
+    for extent, index in (("thickness", 0), ("width", 1), ("height", 2)):
+        kept = [scene["obstacle_size"][index] for scene in scenes]
+        assert sizes[extent]["mean"] == pytest.approx(sum(kept) / 6)
+        assert sum(sizes[extent]["histogram"]["counts"]) == 6
+        assert len(sizes[extent]["histogram"]["counts"]) == 4
+    # Every scene is solved, so none is listed as unsolved.
+    assert metrics["scenes_solved_by_no_seed"] == []
     near, far = metrics["by_distance"]["bins"]
     assert near["scenes"]["seeds"] + far["scenes"]["seeds"] == 6
     assert metrics["by_distance"]["outside_bins"]["scenes"]["seeds"] == 0

@@ -9,6 +9,7 @@ from types import ModuleType
 import pytest
 
 from movefree.bench.survey import NO_SCENE, QueryRecord
+from movefree.config import Interval, ObstacleConfig
 from movefree.scenes import SceneRejections
 
 
@@ -113,3 +114,91 @@ def test_goal_that_no_full_turn_reaches_is_counted_as_not_connected_only(
 
     assert table["no_seed"]["not_connected"] == 1
     assert table["no_seed"]["not_connected_but_by_full_turns"] == 0
+
+
+RANGES = ObstacleConfig(
+    thickness=(Interval(0.02, 0.10),),
+    width=(Interval(0.2, 0.4), Interval(0.6, 0.7)),
+    height=(Interval(0.5, 0.5),),
+    yaw=(Interval(-0.5, 0.5),),
+    path_fraction=(Interval(0.5, 0.5),),
+    max_center_offset=0.5,
+)
+
+
+def test_box_sizes_are_compared_with_their_configured_ranges(script: ModuleType) -> None:
+    facts = [
+        {"obstacle_size": [0.02, 0.25, 0.5]},
+        {"obstacle_size": [0.03, 0.30, 0.5]},
+        {"obstacle_size": [0.05, 0.65, 0.5]},
+        {"obstacle_size": [0.10, 0.70, 0.5]},
+    ]
+
+    sizes = script.box_size_distribution(facts, RANGES, 4)
+
+    assert list(sizes) == ["thickness", "width", "height"]
+    thickness = sizes["thickness"]
+    assert thickness["configured"] == [{"min": 0.02, "max": 0.10}]
+    assert thickness["configured_mean"] == pytest.approx(0.06)
+    assert thickness["count"] == 4
+    assert thickness["mean"] == pytest.approx(0.05)
+    assert thickness["median"] == pytest.approx(0.04)
+    assert (thickness["min"], thickness["max"]) == (0.02, 0.10)
+    assert thickness["histogram"]["edges"] == pytest.approx([0.02, 0.04, 0.06, 0.08, 0.10])
+    # The largest configured size belongs to the last bin.
+    assert thickness["histogram"]["counts"] == [2, 1, 0, 1]
+    assert thickness["histogram"]["fractions"] == [0.5, 0.25, 0.0, 0.25]
+    # Two intervals are drawn from by their lengths: 2/3 around 0.3 and 1/3 around 0.65.
+    assert sizes["width"]["configured_mean"] == pytest.approx((2 * 0.3 + 0.65) / 3)
+    assert sizes["width"]["histogram"]["edges"] == pytest.approx([0.2, 0.325, 0.45, 0.575, 0.7])
+    assert sizes["width"]["histogram"]["counts"] == [2, 0, 0, 2]
+    # A fixed size: every interval has length zero.
+    assert sizes["height"]["configured_mean"] == 0.5
+    assert sizes["height"]["mean"] == 0.5
+    json.dumps(sizes, allow_nan=False)
+
+
+def test_box_size_outside_its_configured_range_is_an_error(script: ModuleType) -> None:
+    facts = [{"obstacle_size": [0.05, 0.3, 0.5]}, {"obstacle_size": [0.11, 0.3, 0.5]}]
+
+    with pytest.raises(script.AnalysisError, match="1 boxes have a thickness outside"):
+        script.box_size_distribution(facts, RANGES, 2)
+
+
+def test_box_sizes_of_no_scene_have_no_statistics(script: ModuleType) -> None:
+    sizes = script.box_size_distribution([], RANGES, 2)
+
+    assert sizes["thickness"]["count"] == 0
+    assert sizes["thickness"]["mean"] is None
+    assert sizes["thickness"]["histogram"]["counts"] == [0, 0]
+    assert sizes["thickness"]["histogram"]["fractions"] == [0.0, 0.0]
+    json.dumps(sizes, allow_nan=False)
+
+
+def test_unsolved_scenes_are_listed_with_their_box_and_reachability(script: ModuleType) -> None:
+    def facts_of(scene_seed: int, connected: bool | None) -> dict:
+        return {
+            "scene_seed": scene_seed,
+            "prefix_connected": connected,
+            "prefix_connected_by_full_turns": connected,
+            "obstacle_size": [0.1, 0.5, 0.6],
+            "path_fraction": 0.25,
+            "relative_yaw": -0.6,
+            "nearest_obstacle_distance": 0.4,
+            "start_obstacle_clearance": 0.02,
+        }
+
+    listed = script.unsolved_scene_list([facts_of(0, True)])
+
+    # Only what the metrics list; the clearance stays in the facts of the scene.
+    assert listed == [
+        {
+            "scene_seed": 0,
+            "prefix_connected": True,
+            "prefix_connected_by_full_turns": True,
+            "obstacle_size": [0.1, 0.5, 0.6],
+            "path_fraction": 0.25,
+            "relative_yaw": -0.6,
+            "nearest_obstacle_distance": 0.4,
+        }
+    ]

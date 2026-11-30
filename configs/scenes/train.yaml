@@ -6,8 +6,7 @@
 # around it. A sampled quantity is a list of intervals; values are drawn from
 # their union.
 #
-# Starting ranges, proposed and not yet confirmed by the owner (docs/PROGRESS.md,
-# "Next step").
+# The ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30).
 
 obstacle:
   # A plate: extent along the direction it faces, across it, and vertically. Sizes of

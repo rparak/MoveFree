@@ -39,7 +39,7 @@ from movefree.config import CollisionConfig, Interval, RobotConfig, SceneConfig
 from movefree.robots import RobotModel
 from movefree.scenes.encoding import canonical_yaw, wrap_angle
 from movefree.scenes.model import build_scene_model
-from movefree.scenes.scene import Obstacle, Scene, SceneRejections
+from movefree.scenes.scene import Obstacle, ObstaclePlacement, Scene, SceneRejections
 
 
 class SceneGenerationError(RuntimeError):
@@ -165,6 +165,29 @@ class SceneGenerator:
                 collide with its obstacle, which the construction rules out.
             ValueError: If the seed is not a non-negative integer.
         """
+        scene, rejections, _ = self.generate_with_placement(seed)
+        return scene, rejections
+
+    def generate_with_placement(
+        self, seed: int
+    ) -> tuple[Scene, SceneRejections, ObstaclePlacement]:
+        """Generates the scene of a seed and also tells how its box was placed.
+
+        Args:
+            seed: Seed of the scene; the same seed always gives the same scene.
+
+        Returns:
+            The scene and the rejection counts of ``generate_with_rejections``,
+            and what was drawn to place the box: the fraction of the motion,
+            the offset and the yaw relative to facing the base.
+
+        Raises:
+            SceneGenerationError: If the sampling budget of the scene config is
+                used up without finding a valid scene; it carries the counts.
+            SceneConstructionError: If the direct motion of a scene does not
+                collide with its obstacle, which the construction rules out.
+            ValueError: If the seed is not a non-negative integer.
+        """
         if isinstance(seed, bool) or not isinstance(seed, int | np.integer) or seed < 0:
             raise ValueError(f"seed must be a non-negative integer, got {seed!r}")
         rng = np.random.default_rng(seed)
@@ -179,7 +202,7 @@ class SceneGenerator:
             if placed is None:
                 rejected.pairs_without_obstacle += 1
                 continue
-            obstacle, model, robot, checker = placed
+            obstacle, placement, model, robot, checker = placed
             margin = self._collision_config.safety_margin
             if not any(
                 checker.obstacle_clearance(q) < margin
@@ -206,7 +229,7 @@ class SceneGenerator:
                 obstacles=(obstacle,),
                 seed=seed,
             )
-            return scene, rejected.frozen()
+            return scene, rejected.frozen(), placement
         raise SceneGenerationError(
             f"seed {seed}: no valid scene within {self._scene_config.max_pair_attempts} "
             "start and goal pairs",
@@ -219,15 +242,16 @@ class SceneGenerator:
         q_start: np.ndarray,
         q_goal: np.ndarray,
         rejected: _Rejected,
-    ) -> tuple[Obstacle, mujoco.MjModel, RobotModel, CollisionChecker] | None:
+    ) -> tuple[Obstacle, ObstaclePlacement, mujoco.MjModel, RobotModel, CollisionChecker] | None:
         """Places a box on the direct motion of a pair that leaves start and goal clear.
 
         Where on the motion, the offset and the yaw are drawn once per pair;
         the size is drawn again while a box touches the start or the goal.
 
         Returns:
-            The obstacle with the model, the robot binding and the checker of
-            its scene, or ``None`` if no size of the budget fits.
+            The obstacle, what was drawn to place it, and the model, the robot
+            binding and the checker of its scene; ``None`` if no size of the
+            budget fits.
         """
         ranges = self._scene_config.obstacle
         fraction = sample_from_intervals(rng, ranges.path_fraction)
@@ -236,7 +260,13 @@ class SceneGenerator:
         # of the half extents: below 1, so the tool position lies inside the box.
         offset = rng.uniform(-ranges.max_center_offset, ranges.max_center_offset, size=3)
         # Facing the base from that tool position, turned by the sampled yaw.
-        yaw = wrap_angle(self._azimuth(tool) + sample_from_intervals(rng, ranges.yaw))
+        relative_yaw = sample_from_intervals(rng, ranges.yaw)
+        yaw = wrap_angle(self._azimuth(tool) + relative_yaw)
+        placement = ObstaclePlacement(
+            path_fraction=fraction,
+            center_offset=tuple(float(value) for value in offset),
+            relative_yaw=relative_yaw,
+        )
         for _ in range(self._scene_config.max_size_attempts):
             size = (
                 sample_from_intervals(rng, ranges.thickness),
@@ -262,7 +292,7 @@ class SceneGenerator:
             robot = RobotModel.from_model(model, self._robot_config)
             checker = CollisionChecker(model, robot, self._collision_config)
             if checker.is_free(q_start) and checker.is_free(q_goal):
-                return obstacle, model, robot, checker
+                return obstacle, placement, model, robot, checker
             rejected.obstacles_at_start_or_goal += 1
         return None
 

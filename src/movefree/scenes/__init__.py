@@ -18,13 +18,14 @@ from movefree.scenes.model import (
     build_scene_model,
     obstacle_geom_name,
 )
-from movefree.scenes.scene import Obstacle, Scene, SceneRejections
+from movefree.scenes.scene import Obstacle, ObstaclePlacement, Scene, SceneRejections
 
 __all__ = [
     "FLOOR_GEOM_NAME",
     "OBSTACLE_GEOM_PREFIX",
     "SLOT_SIZE",
     "Obstacle",
+    "ObstaclePlacement",
     "Scene",
     "SceneConstructionError",
     "SceneGenerationError",

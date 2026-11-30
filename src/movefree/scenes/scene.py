@@ -60,6 +60,33 @@ class SceneRejections:
 
 
 @dataclass(frozen=True)
+class ObstaclePlacement:
+    """What the generator drew to place the box of a scene on the direct motion.
+
+    The scene itself holds only the result, the box; these values tell where
+    on the motion it was put.
+
+    Attributes:
+        path_fraction: Fraction of the way from start (0) to goal (1) at which
+            the tool position was taken that the box is placed on.
+        center_offset: Offset of that tool position from the box center along
+            the thickness, width and height axes of the box as drawn, as
+            fractions of the half extents.
+        relative_yaw: Yaw of the box relative to facing the base from that
+            tool position, as drawn from the scene config [rad].
+
+    A box is the same turned by half a turn, and the obstacle stores the yaw in
+    a canonical form. Its yaw can therefore differ by half a turn from the yaw
+    as drawn, and its two horizontal axes then point the other way than those
+    that ``center_offset`` refers to.
+    """
+
+    path_fraction: float
+    center_offset: tuple[float, float, float]
+    relative_yaw: float
+
+
+@dataclass(frozen=True)
 class Scene:
     """A planning problem: move from ``q_start`` to ``q_goal`` among obstacles.
 

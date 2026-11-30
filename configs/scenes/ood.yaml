@@ -5,8 +5,7 @@
 # away from the middle of the direct motion. Start and goal come from the same
 # ranges of the robot config.
 #
-# Starting ranges, proposed and not yet confirmed by the owner (docs/PROGRESS.md,
-# "Next step").
+# The ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30).
 
 obstacle:
   # Every extent outside its in-distribution range.

@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; the scene design was changed to query first with one box on the direct path, and the surveys of the new scenes wait for the owner's confirmation of the box ranges)
+Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; the scene design was changed to query first with one box on the direct path, the owner confirmed the box ranges, and the surveys of the new scenes are the next step)
 
 ### Phases
 
@@ -58,16 +58,15 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 
 ### Next step
 
-- Owner: confirm or change the starting ranges of the box, which are in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml` and in the table of `docs/PROJECT.md` ("In-distribution vs. OOD scenes"). They are proposals; no survey of the new scenes has been run.
-- After the confirmation: the train and OOD surveys (1,000 scenes with 5 planner seeds each) and their analysis on the clean tree, as stored runs, and the report: scenes solved, rejection counts by reason, generation time per scene, the shares of left, right, over and under, the scenes with 2 or more classes, and the reachability result of the unsolved scenes. No dataset is generated before that report.
+- The train and OOD surveys (1,000 scenes with 5 planner seeds each) and their analysis on the clean tree, as stored runs, and the report: scenes solved, rejection counts by reason, generation time per scene, the shares of left, right, over and under, the scenes with 2 or more classes, the distribution of the kept box sizes against the configured ranges, and the reachability result, the box size and the place on the motion of every unsolved scene. No dataset is generated before that report.
 - Then: the planner with the shared interface `plan(q_start, q_goal, scene, time_budget)` on top of the search and shortcut and prune; dataset generation with manifest, resampling to K waypoints and the query-log pattern of the survey; the homotopy distribution of the dataset; spline and TOPP-RA with the limit check; the benchmark script.
 - Before the benchmark: measure the number of shortcut iterations again on the new scenes by a script into a stored run and fix it (`docs/DECISIONS.md`, 2026-11-30).
 - The experiments skill of `docs/PROJECT_STRUCTURE.md`, section 5, is due in this phase and not written yet.
 
 ### Known issues
 
-- The box ranges of the scene configs are unconfirmed proposals, and nothing about the new scenes is measured in a stored run yet.
-- When a box touches the start or the goal, only its size is drawn again, so the boxes that are kept lean toward the sizes that fit; this matters most for the large OOD boxes.
+- Nothing about the new scenes is measured in a stored run yet.
+- Size skew: when a box touches the start or the goal, only its size is drawn again, so the kept box sizes are not uniform over their configured ranges but lean toward the sizes that fit; this matters most for the large OOD boxes. The owner accepted the redraw scheme as it is (`docs/DECISIONS.md`, 2026-11-30); the analysis of a survey stores the distribution of the kept sizes, so the skew is measured, not removed.
 - A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds; a reachable goal costs a few hundredths of a second (`docs/DECISIONS.md`, 2026-11-30, throwaway timing).
 - Shortcut and prune costs several times the search itself, so its iteration count moves C2. The value of 50 comes from a throwaway measurement on the earlier scenes, not from a stored run.
 - The planning times stored in the survey runs were taken under parallel load and are not benchmark timings.
@@ -123,3 +122,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-30 – The reachability test searches lazily
 - 2026-11-30 – Scenes are generated query first, with one box on the direct path
 - 2026-11-30 – Homotopy label "under" for a box that floats
+- 2026-11-30 – Box ranges of the scene configs confirmed

@@ -96,7 +96,7 @@ Obstacles are sorted in a fixed order (by distance from the robot base), so the 
 | Split | training, validation, test and OOD sets, split **by scene** |
 | Versioning | each dataset has a manifest (content hash, generator config, git commit); every run records the dataset version it used |
 
-**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`; the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the box: larger in every extent, turned further from facing the base, and placed away from the middle of the direct path. Starting values, proposed and to be confirmed by the owner:
+**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`; the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the box: larger in every extent, turned further from facing the base, and placed away from the middle of the direct path. The ranges, confirmed by the owner (`docs/DECISIONS.md`, 2026-11-30):
 
 | Parameter | Training, validation, test | OOD |
 | --- | --- | --- |
@@ -182,7 +182,7 @@ The project has six phases, roughly 10–15 working days in total at full time w
 | Phase | Content | Output | Time |
 | --- | --- | --- | --- |
 | 0. Setup | repository, `LICENSE`, CI, YAML config loader, `CLAUDE.md`, `docs/`, project-manager, movefree-code-review, reviewer | working skeleton with green CI | 0.5–1 day |
-| 1. Scene and collision checker | UR5e from Menagerie, random scene generator (1 obstacle first, then 1–3), scene encoding, collision checker | valid scenes, configuration and segment checks | 1–2 days |
+| 1. Scene and collision checker | UR5e from Menagerie, random scene generator (one box per scene), scene encoding, collision checker | valid scenes, configuration and segment checks | 1–2 days |
 | 2. Expert, dataset and benchmark | RRT-Connect, shortcut/prune, homotopy labels, parallel dataset generation with manifest, spline + TOPP-RA, benchmark script | versioned dataset, timed trajectories, baseline metrics | 2–3 days |
 | 3. IL models | MSE baseline, CVAE, training and tuning (small dataset first, then full) | trained CVAE, visualization of the MSE problem | 3–4 days |
 | 4. IL-Hybrid | check, local RRT repair, full fallback | planner with the same interface as RRT | 2 days |
