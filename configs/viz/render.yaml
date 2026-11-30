@@ -88,7 +88,7 @@ overlay:
   raw_path_radius: 0.0025
   waypoint_radius: 0.014
   # The direction of motion: a ring around the start of the path, a filled
-  # marker at its goal, and an arrow in its middle.
+  # marker at its goal, and an arrow in the longest stretch between two waypoints.
   start_ring_radius: 0.06
   goal_marker_radius: 0.026
   arrow_length: 0.16

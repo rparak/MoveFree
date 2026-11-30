@@ -18,7 +18,7 @@ Every piece of information lives in exactly one place. Other files refer to it i
 | Decisions and rationale | `docs/DECISIONS.md` | PROJECT, support-chat |
 | Current status and measured results (by criterion ID) | `docs/PROGRESS.md` | support-chat |
 | Parameters (robot, scenes, planners, training, rendering) | `configs/*.yaml` | code, docs |
-| The look of rendered scenes and the colours of the homotopy classes | `configs/viz/render.yaml` | `movefree.viz`, plots |
+| The look of rendered scenes and the colours of plots | `configs/viz/render.yaml` | `movefree.viz`, plots |
 | The look of plots | `src/movefree/viz/movefree.mplstyle` | `movefree.viz.plots` |
 | README figures and where each came from | `docs/assets/`, **generated** by script, with `assets.json` | README |
 | Context for a new thread | `docs/support-chat.md`, **generated** by script | – |
@@ -67,7 +67,8 @@ movefree/
 │   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, spline, TOPP-RA, 5 s limit
 │   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
 │   ├── training/cvae.yaml        # model hyperparameters, device (cpu / mps / cuda)
-│   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette (also the class colours of plots), playback
+│   ├── datasets/development.yaml # development dataset: scene config, planner seeds, waypoints per target, splits by scene seed
+│   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
 │   └── viz/readme_assets.yaml    # the stored runs that the README figures are made from
 │
 ├── src/movefree/
@@ -75,18 +76,19 @@ movefree/
 │   ├── robots/                   # robot loading from configuration
 │   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask)
 │   ├── collision/                # shared collision checker on a separate MjData, reachability proof
-│   ├── planning/                 # RRT-Connect, shortcut, prune, local repair
+│   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, path resampling, local repair
 │   ├── optim/                    # spline with recheck, TOPP-RA
-│   ├── learning/                 # dataset, MSE baseline, CVAE, training
+│   ├── learning/                 # dataset (generation, manifest, loading with a path selection), MSE baseline, CVAE, training
 │   ├── hybrid/                   # IL-Hybrid planner
-│   ├── bench/                    # benchmark, metrics, homotopy labels, scene survey, run folders
-│   └── viz/                      # scene rendering (goal ghost, paths), planning for display, playback, plots; movefree.mplstyle is the one plot style
+│   ├── bench/                    # benchmark, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
+│   └── viz/                      # scene rendering (goal ghost, paths, direction marks, camera framing), planning for display, playback, plots; movefree.mplstyle is the one plot style
 │
 ├── scripts/
 │   ├── fetch_models.py           # downloads the UR5e model into third_party/
 │   ├── survey_scenes.py          # solvability and homotopy classes of a scene config, writes a run; --resume continues one
 │   ├── analyze_survey.py         # survey by obstacle distance; kept box sizes against their ranges; proof that unsolved scenes have no solution
-│   ├── generate_dataset.py       # parallel, writes dataset + manifest
+│   ├── generate_dataset.py       # parallel and resumable, writes every solved path and a manifest
+│   ├── measure_shortcut.py       # path length against time for several numbers of shortcut iterations, writes a run
 │   ├── train.py
 │   ├── evaluate.py               # benchmark for all methods, pass/fail against C1–C5
 │   ├── replay.py                 # renders scenes with a planned path: images or frames into a run, or a viewer window (mjpython on macOS)
@@ -100,7 +102,7 @@ movefree/
 │   └── fixtures/                 # fixed scenes with known collision outcomes, analytic test arm
 │
 ├── third_party/mujoco_menagerie/ # downloaded, not committed; keeps its own LICENSE
-├── data/<dataset>/               # not in git; *.npz + manifest.json
+├── data/<YYYY-MM-DD_HHMM>_<name>/ # not in git; config, commit, environment, queries.jsonl, <split>.npz, manifest.json (written last)
 └── runs/<YYYY-MM-DD_HHMM>_<name>/ # not in git
     ├── config.yaml               # resolved configuration
     ├── git_commit.txt

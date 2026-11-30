@@ -204,10 +204,12 @@ The main uncertainty is CVAE tuning (posterior collapse, coverage of homotopy cl
 All three methods share the same interface:
 
 ```python
-result = planner.plan(q_start, q_goal, scene, time_budget=5.0)
+result = planner.plan(q_start, q_goal, scene, time_budget=5.0, seed=0)
 # result.trajectory, result.status, result.planning_time,
 # result.duration, result.min_clearance
 ```
+
+The seed is an argument of every query, because every method draws random numbers (`docs/DECISIONS.md`, 2026-11-30).
 
 ## Licensing
 

@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; the surveys of the confirmed scenes are done and reported, minimal visualization exists, and the owner decides on the survey report and on the look of the rendered scenes before the dataset is generated)
+Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; the scenes are confirmed, the planner with the shared interface and dataset generation exist, and the development dataset is generated and reported. The owner decides on that report, on the number of shortcut iterations and on the new look of the renders before the final dataset is generated)
 
 ### Phases
 
@@ -42,7 +42,7 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
-| 2. Expert, dataset and benchmark | in progress | done: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with confirmed box ranges, the surveys of the new scenes, scene rendering and replay, the plot style, the README assets script. Open: (1) the owner's decisions on the survey report and on the look of the renders; then the images of about 20 survey scenes and the first README GIF; (2) the planner with the shared interface, the dataset with its homotopy distribution (measured again there, on shortened paths), spline and TOPP-RA, the benchmark script; (3) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
+| 2. Expert, dataset and benchmark | in progress | done: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with confirmed scenes, the planner with the shared interface, dataset generation with manifest and load-time selection, the development dataset, the measurement of the shortcut iterations, scene rendering and replay in the dark look, the plot style, the README assets script. Open: (1) the owner's decisions on the development dataset report, the number of shortcut iterations and the look of the renders; then the final dataset, the images of about 20 survey scenes and the first README GIF; (2) spline and TOPP-RA, the benchmark script; (3) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
@@ -58,29 +58,30 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 
 ### Next step
 
-- Owner: decide on the survey report (are the scenes good for the dataset: 69.5 % of the training scenes with 2 or more classes, "under" at 6.1 %, 12 unsolved OOD scenes) and confirm or change the look of the rendered scenes (the four example renders).
-- After the look is confirmed: images of about 20 survey scenes (a few of each homotopy class, every unsolved OOD scene, the OOD scenes with the largest boxes), and the first README GIF of the UR5e moving around the box, through `scripts/make_readme_assets.py`. No dataset is generated before the owner's decision on the report.
-- Then: the planner with the shared interface `plan(q_start, q_goal, scene, time_budget)` on top of the search and shortcut and prune; dataset generation with manifest, resampling to K waypoints and the query-log pattern of the survey; the homotopy distribution of the dataset; spline and TOPP-RA with the limit check; the benchmark script. Playback switches to the timed trajectory when it exists.
-- Before the benchmark: measure the number of shortcut iterations again on the new scenes by a script into a stored run and fix it (`docs/DECISIONS.md`, 2026-11-30).
+- Owner: decide on the development dataset report (653 of 1,000 scenes with 2 or more classes after shortcut and prune, "under" at 6.0 %), confirm or change the number of shortcut iterations (proposal: keep 50), the split and the seed ranges of the final sets, K = 16 with targets that keep the waypoints of their path, and the seed argument of the planner interface (`docs/DECISIONS.md`).
+- Owner: confirm or change the new look of the renders (the four example images). To look at a scene in the viewer: `mjpython scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0`.
+- After that: the final dataset; the images of about 20 survey scenes and the first README GIF. Neither is made before the owner's decisions.
+- Then: spline and TOPP-RA with the limit check, the benchmark script. Playback and the drawn line switch to the timed spline when it exists.
 - The experiments skill of `docs/PROJECT_STRUCTURE.md`, section 5, is due in this phase and not written yet.
 
 ### Known issues
 
-- Size skew: when a box touches the start or the goal, only its size is drawn again, so the kept box sizes are not uniform over their configured ranges but lean toward the sizes that fit. The owner accepted the redraw scheme as it is (`docs/DECISIONS.md`, 2026-11-30). Measured on the means: the OOD width is 6 mm and the OOD thickness 2.4 mm below uniform, and the other four means are within the noise of 1,000 scenes; see the table under "Scene surveys".
-- 12 of 1,000 OOD scenes are unsolved by RRT-Connect within 20,000 samples without a proof that they cannot be solved; by `docs/PROJECT.md` they stay in the set and count as failures of every method. All have the box near the base.
-- The homotopy shares are those of raw search paths with 5 planner seeds per scene; shortcut and prune can change a label, so the shares of the dataset are measured again when it exists.
-- The rendering tests need a graphics context and are skipped on a machine without one; CI on Linux has none as it is set up, so the pictures are tested locally only. The scene composition (ghost, paths, colours) is tested everywhere, without drawing.
-- The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, but what it showed was not inspected; the offscreen images were.
-- The first image that a renderer draws can differ from later ones by one of 255 levels in a few pixels (seen with a small floor texture), so images are compared with a tolerance.
-- The fixed camera frames the reach of the robot; a large OOD box close to the camera can fill a large part of the picture.
+- 12 of 1,000 OOD scenes are unsolved by RRT-Connect, also with 200,000 samples, without a proof that they cannot be solved; they stay in the set and count as failures of every method (`docs/DECISIONS.md`, 2026-11-30). All have the box near the base.
+- Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
+- 34 of the 5,000 targets of the development dataset are not accepted by the collision checker, although their paths are: they come up to 0.05 mm closer to the box than the safety margin of 10 mm at points between the samples of the first check. None touches the box.
+- "Under" is rare: 6 % of the paths, and 302 paths in the development dataset.
+- The classic renderer draws hard shadow edges with visible steps, and the floor mirrors the path as well as the robot. The Filament renderer has smooth shadows but needs its own look (`docs/BACKLOG.md`).
+- The rendering tests need a graphics context and are skipped on a machine without one; CI on Linux has none as it is set up, so the pictures are tested locally only. The scene composition (ghost, paths, marks, colours, framing) is tested everywhere, without drawing.
+- The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, also in the new look, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
+- The first image that a renderer draws differs from later ones; it is dropped, and images are compared with a small tolerance.
 - A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (22 OOD scenes; the slowest scene took 8.4 s); a reachable goal costs a few hundredths of a second.
-- Shortcut and prune costs several times the search itself, so its iteration count moves C2. The value of 50 comes from a throwaway measurement on the earlier scenes, not from a stored run.
-- The planning and generation times stored in the survey runs were taken under parallel load and are not benchmark timings.
+- Shortcut and prune costs about three times the search at 50 iterations, so its iteration count moves C2; the value is measured in a stored run now and waits for the owner's decision.
+- The planning and generation times stored in the survey runs and in the dataset were taken under parallel load and are not benchmark timings; the shortcut measurement ran one query at a time on an otherwise quiet machine, but is one run on one machine.
 - `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The checker refuses any other collision shape. Reporting the issue upstream is in `docs/BACKLOG.md`.
 - Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points; the resulting requirement is in the phase 2 row of the phase table.
 - `runs/2026-11-30_1543_survey_ood_1_to_3_obstacles` is an unfinished run that was stopped by hand (marked `FAILED`). The stored runs of the earlier scene design cannot be read by the scripts of today; they are reproducible through the commits named in them.
 - `scipy` is a dependency that the library does not import at present (the spline will); only a test uses it.
-- `CLAUDE.md` says that outputs go only to `data/` and `runs/`; `docs/assets/` is an exception that the owner decided (`docs/DECISIONS.md`, 2026-11-30). `CLAUDE.md` was not changed; the wording is the owner's to update.
+- `mujoco.rendering.filament.renderer` of MuJoCo 4.0.1 does not import on Python 3.11, which the project supports; nothing in the library uses it.
 
 ## Decisions
 
@@ -133,3 +134,9 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-30 – Minimal visualization brought forward into phase 2
 - 2026-11-30 – Plots in LaTeX style without a TeX installation
 - 2026-11-30 – README assets are generated from stored runs
+- 2026-11-30 – Scenes confirmed for the dataset; the size skew is negligible
+- 2026-11-30 – Render look: a dark scene, one path colour, marks of the direction, automatic framing
+- 2026-11-30 – The planner takes the seed as an argument of every query
+- 2026-11-30 – A dataset stores every solved path; which paths are used is chosen at load time
+- 2026-11-30 – A target keeps the waypoints of its path
+- 2026-11-30 – Splits are disjoint ranges of scene seeds

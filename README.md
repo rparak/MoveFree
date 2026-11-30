@@ -10,7 +10,7 @@ MoveFree is an open-source Python library that plans collision-free motions of a
 
 The question is how much faster a learned model plans than RRT-Connect, and what success rate it keeps. Scope, methods, success criteria and the evaluation protocol are in [docs/PROJECT.md](docs/PROJECT.md).
 
-> **Status: pre-alpha, phase 2 (expert, dataset and benchmark) in progress.** The configuration loader, the model download, the random scene generator, the scene encoding, the collision checker, the RRT-Connect search, shortcut and prune, the homotopy labels, the scene survey, and the rendering and replay of scenes work. The planner with the shared interface, the dataset pipeline, the spline and time parametrization, the benchmark and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Status: pre-alpha, phase 2 (expert, dataset and benchmark) in progress.** The configuration loader, the model download, the random scene generator, the scene encoding, the collision checker, the RRT-Connect search, shortcut and prune, the homotopy labels, the scene survey, the RRT-Connect planner with the shared interface, dataset generation, and the rendering and replay of scenes work. The spline and time parametrization, the benchmark and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -102,7 +102,9 @@ print(encode_scene(scene, generator.base_position).shape)  # (39,)
 
 ## Look at a scene and a planned path
 
-`scripts/replay.py` generates a scene from a scene config and a seed, plans a path with RRT-Connect and shortcut and prune, and draws it: the robot at the start, a see-through ghost of the robot at the goal, the box, the floor, the tool path in the colour of its homotopy class (left, right, over, under) and its waypoints. `--raw-path` adds the raw search path as a thin grey line.
+`scripts/replay.py` generates a scene from a scene config and a seed, plans a path with RRT-Connect and shortcut and prune, and draws it in a dark scene: the solid robot at the start, a see-through ghost of the robot at the goal, the box, the floor, and the tool path in green with its waypoints. A ring marks the start of the path, a filled marker its goal, and an arrow on the path points toward the goal. The camera frames each scene on what it shows. `--raw-path` adds the raw search path as a thin grey line; `--class-colors` draws the path in the colour of its homotopy class (left, right, over, under) instead of green.
+
+The line is the path after shortcut and prune, with a corner at every waypoint; the smooth spline takes its place once the spline and the time parametrization exist.
 
 Still images, written to a new run folder under `runs/`:
 
@@ -127,6 +129,26 @@ python scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0     # Li
 
 Until the spline and the time parametrization exist, the motion is played at a constant joint-space speed along the straight segments of the path; it is not a timed trajectory. Camera, lights, colours and playback speed are set in `configs/viz/render.yaml`.
 
+## Generate a dataset
+
+A dataset holds expert paths for the scenes of a scene config: every scene is planned with several planner seeds, and every solved path is stored with its homotopy class, its scene seed and its planner seed. The scenes are split by scene seed, so no scene is in two sets.
+
+```bash
+python scripts/generate_dataset.py --config configs/datasets/development.yaml --name development
+```
+
+This writes a new folder under `data/` with one line per query in `queries.jsonl`, the arrays of every split and, last, `manifest.json` with the content hash, the configuration, the git commit and the statistics. An interrupted generation is continued with `--resume <folder>`; an existing dataset is never overwritten. Load a split in Python:
+
+```python
+from movefree.learning import load_split
+
+train = load_split("data/<folder>", "train")  # every path
+one_each = load_split(
+    "data/<folder>", "train", selection="one_per_class"
+)  # one path per class and scene
+print(train.inputs.shape, train.targets.shape)  # (n, 39) (n, 16, 6)
+```
+
 ## Scenes and homotopy classes
 
 Every scene has one box on the direct motion from start to goal, so every query needs a way around it. A survey plans 1,000 scenes with 5 planner seeds each and labels how the tool passes the box. The numbers and the runs are in [docs/PROGRESS.md](docs/PROGRESS.md).
@@ -148,7 +170,8 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
 | `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
 | `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit, shortcut iterations |
-| `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, playback speed |
+| `configs/datasets/development.yaml` | development dataset: scene config, planner seeds per scene, waypoints per target, splits by scene seed |
+| `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, floor, path overlay, playback speed; the colours of plots |
 | `configs/viz/readme_assets.yaml` | the stored runs that the README figures are made from |
 
 Configs for the other planners and for training are added in the phases that need them.
