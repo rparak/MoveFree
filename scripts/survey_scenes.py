@@ -29,7 +29,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import datetime
 import logging
 import multiprocessing
@@ -65,7 +64,6 @@ from movefree.bench.survey import (
 )
 from movefree.config import (
     CollisionConfig,
-    CountRange,
     RobotConfig,
     RRTConnectPlannerConfig,
     SceneConfig,
@@ -88,7 +86,7 @@ DEFAULT_CONFIGS = {
 }
 # Arguments that describe the scenes and configs of a survey from config files; a survey
 # of the unsolved scenes of an earlier run takes them from that run.
-FRESH_SURVEY_ARGUMENTS = ("scene_count", "first_scene_seed", "obstacle_count", *DEFAULT_CONFIGS)
+FRESH_SURVEY_ARGUMENTS = ("scene_count", "first_scene_seed", *DEFAULT_CONFIGS)
 # Arguments that describe a new run; a resumed run takes all of them from its folder.
 NEW_RUN_ARGUMENTS = (
     "name",
@@ -246,13 +244,6 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         parser.add_argument(
             f"--{option}", type=Path, help=f"config of a new run (default: {default})"
         )
-    parser.add_argument(
-        "--obstacle-count",
-        type=int,
-        nargs=2,
-        metavar=("MIN", "MAX"),
-        help="override the obstacle count range of the scene config",
-    )
     parser.add_argument("--scene-count", type=int, help="number of scenes of a new run")
     parser.add_argument(
         "--first-scene-seed", type=int, help="first scene seed of a new run (default: 0)"
@@ -311,14 +302,10 @@ def _fresh_survey(args: argparse.Namespace) -> dict[str, Any]:
         option: getattr(args, option) or CONFIGS_DIR / default
         for option, default in DEFAULT_CONFIGS.items()
     }
-    scenes = load_config(paths["scenes"], SceneConfig)
-    if args.obstacle_count:
-        minimum, maximum = args.obstacle_count
-        scenes = dataclasses.replace(scenes, obstacle_count=CountRange(min=minimum, max=maximum))
     return {
         "scene_seeds": {"first": first_scene_seed, "count": args.scene_count},
         "robot": to_data(load_config(paths["robot"], RobotConfig)),
-        "scenes": to_data(scenes),
+        "scenes": to_data(load_config(paths["scenes"], SceneConfig)),
         "collision": to_data(load_config(paths["collision"], CollisionConfig)),
         "planner": to_data(load_config(paths["planner"], RRTConnectPlannerConfig)),
     }

@@ -35,8 +35,8 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | --- | --- |
 | Robot | UR5e (6 DOF), model from MuJoCo Menagerie |
 | Simulator | MuJoCo 4.x |
-| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges |
-| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation), standing on the floor around the robot base; development starts with 1 obstacle |
+| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges, such that the straight joint-space motion between them is collision-free without the obstacle |
+| Obstacles | one random box placed on the direct path: on the tool position of the straight joint-space motion from A to B, so that every scene needs a way around it (size, orientation and place on the path are random); the box may float |
 | Floor | the plane z = 0 under the robot base, a collision object in every scene |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
 | Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits); elbow limited to ±180°, see `docs/DECISIONS.md` |
@@ -64,7 +64,7 @@ The expert is the same code as the RRT-Connect baseline. It is used in two modes
 - **Dataset generation** (fast): steps 1–3 only.
 - **Planning and evaluation** (full): steps 1–5, the same post-processing for all three methods.
 
-1. **Scene generator:** obstacles first, then A and B. Each obstacle is a box that stands on the floor at a random direction around the robot base, facing the base and turned by a random yaw. A and B are then sampled from restricted joint ranges so that their tool positions lie on opposite sides of the nearest obstacle and near it. The number of obstacles is drawn first, uniformly, and kept while layouts are retried. A pair of A and B is rejected, and another pair drawn for the same obstacles, if A or B is in collision, if the straight joint-space motion from A to B is not blocked by an obstacle (a config option keeps such pairs for a small "easy" evaluation set), or if B is proven unreachable from A: the links that the first joints move cannot get from A to B past the obstacles, whatever the other joints do. A pair for which nothing is proven is kept; scenes are not selected by whether RRT-Connect solves them.
+1. **Scene generator:** query first. A and B are sampled from restricted joint ranges; their straight joint-space motion must be collision-free in the scene without the obstacle, where only the floor and the robot itself can be in the way. One box is then placed on that motion: on the tool position of the configuration at a sampled fraction of the way from A to B, shifted by a small random offset that keeps this tool position inside the box, with a random size and yaw. A and B must stay collision-free with the safety margin; otherwise another size is tried and, after a few sizes, another pair. The direct motion then collides with the box by construction, which is checked. A pair whose goal is proven unreachable is rejected: the links that the first joints move cannot get from A to B past the box, whatever the other joints do. A pair for which nothing is proven is kept; scenes are not selected by whether RRT-Connect solves them.
 2. **RRT-Connect** in joint space finds a collision-free path. It is seeded, so results are reproducible.
 3. **Shortcut and prune** remove detours and redundant waypoints; every segment is checked in steps of at most 0.5° per joint.
 4. **A cubic spline** is fitted through the waypoints and rechecked in steps of at most 0.5° per joint. Where it comes too close to an obstacle, a waypoint is inserted and the spline is refitted.
@@ -74,7 +74,7 @@ The model learns waypoints after step 3, so splines and time parametrization are
 
 **The collision checker** is a single shared component used by the expert, the spline recheck, IL and IL-Hybrid. It runs on a separate `MjData`, never on the data of the running simulation, checks configurations and the segments between them, and measures obstacle clearance (`mj_geomDistance`).
 
-**Model input.** The network needs a fixed-size input, while a scene has 1–3 obstacles. Each scene is encoded as:
+**Model input.** The network needs a fixed-size input. A scene has one obstacle; the encoding keeps three obstacle slots, so that it does not change if scenes with more obstacles are added later (`docs/BACKLOG.md`). Each scene is encoded as:
 
 - configuration A and configuration B (6 joint angles each),
 - exactly 3 obstacle slots, each with position (3), size (3), orientation (yaw, as sin/cos) and a presence flag,
@@ -82,7 +82,7 @@ The model learns waypoints after step 3, so splines and time parametrization are
 
 Obstacles are sorted in a fixed order (by distance from the robot base), so the same scene always gives the same input.
 
-**Homotopy class (operational definition).** For each obstacle, the path of the tool center point (TCP) is classified by how it passes the obstacle relative to the A → B direction: **left**, **right** or **over**. The homotopy class of a path is the tuple of these labels over all obstacles. It is used to measure the diversity of the dataset and the coverage of CVAE samples.
+**Homotopy class (operational definition).** For each obstacle, the path of the tool center point (TCP) is classified by how it passes the obstacle relative to the A → B direction: **left**, **right**, **over** or **under** (a box that floats can be passed below). The homotopy class of a path is the tuple of these labels over all obstacles. It is used to measure the diversity of the dataset and the coverage of CVAE samples.
 
 **Dataset:**
 
@@ -96,20 +96,19 @@ Obstacles are sorted in a fixed order (by distance from the robot base), so the 
 | Split | training, validation, test and OOD sets, split **by scene** |
 | Versioning | each dataset has a manifest (content hash, generator config, git commit); every run records the dataset version it used |
 
-**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`; the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the obstacle parameters. Starting values:
+**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`; the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the box: larger in every extent, turned further from facing the base, and placed away from the middle of the direct path. Starting values, proposed and to be confirmed by the owner:
 
 | Parameter | Training, validation, test | OOD |
 | --- | --- | --- |
-| Number of obstacles | 1–3 | 1–3 |
-| Plate size (width × height) | 0.20–0.50 m × 0.20–0.50 m | 0.50–0.70 m × 0.50–0.70 m |
-| Plate thickness | 0.02–0.10 m | 0.02–0.10 m |
-| Obstacle distance from base | 0.35–0.60 m | 0.25–0.35 m or 0.60–0.70 m |
-| Obstacle direction around the base | any | any |
-| Obstacle yaw (relative to facing the base) | ±30° | ±30°–60° |
+| Number of obstacles | 1 | 1 |
+| Box width × height | 0.20–0.50 m × 0.20–0.50 m | 0.50–0.70 m × 0.50–0.70 m |
+| Box thickness | 0.02–0.10 m | 0.10–0.20 m |
+| Box yaw (relative to facing the base from the tool position on the path) | ±30° | ±30°–60° |
+| Place on the direct path (0 = A, 1 = B) | 0.5 | 0.20–0.35 or 0.65–0.80 |
+| Box center from the tool position on the path | within half of each half extent | same |
 | Joint ranges for A and B | base any direction, shoulder lift −90° to 0°, elbow 0° to 150°, wrists ±90° | same |
-| Tool position of A and B | within ±90° of the direction to the nearest obstacle, seen from above | same |
 
-Solvability was measured in phase 2 (`docs/PROGRESS.md`, "Scene surveys"): RRT-Connect solves every in-distribution scene. In the OOD set a plate close to the base can cut the way from A to B for good; such goals are replaced by the scene generator, and the scenes that remain unsolved without a proof stay in the set and count as failures of every method.
+Results of this project hold for scenes of this type, in which the obstacle is placed on the direct path between start and goal. Solvability and the spread over the homotopy classes are measured by scene surveys before a dataset is generated (`docs/PROGRESS.md`, "Scene surveys"); scenes that remain unsolved without a proof stay in the sets and count as failures of every method.
 
 ## IL Models
 

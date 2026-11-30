@@ -1,41 +1,36 @@
 # In-distribution scenes: training, validation and test sets.
 # Schema: movefree.config.SceneConfig. Units: m, rad.
-# Ranges from docs/PROJECT.md, "In-distribution vs. OOD scenes". A sampled
-# quantity is a list of intervals; values are drawn from their union.
+# A scene is generated query first (docs/DECISIONS.md): start and goal are drawn
+# from the ranges of the robot config, and one box is placed on the tool
+# position of their direct joint-space motion, so that every scene needs a way
+# around it. A sampled quantity is a list of intervals; values are drawn from
+# their union.
+#
+# Starting ranges, proposed and not yet confirmed by the owner (docs/PROGRESS.md,
+# "Next step").
 
-# Development starts with one obstacle (docs/DECISIONS.md, "Faster development
-# path"); the target range of the project is 1-3.
-obstacle_count: {min: 1, max: 1}
-
-# An obstacle is a box that stands on the floor.
 obstacle:
+  # A plate: extent along the direction it faces, across it, and vertically. Sizes of
+  # the earlier in-distribution plates; the box may float.
   thickness: [{min: 0.02, max: 0.10}]
   width: [{min: 0.20, max: 0.50}]
   height: [{min: 0.20, max: 0.50}]
-  # Horizontal distance of the obstacle center from the robot base.
-  distance_from_base: [{min: 0.35, max: 0.60}]
-  # Direction of the obstacle around the base: anywhere.
-  azimuth: [{min: -3.141592653589793, max: 3.141592653589793}]
-  # Rotation relative to facing the base: +-30 deg.
+  # Rotation about the vertical axis relative to facing the base from the tool position
+  # that the box is placed on: +-30 deg.
   yaw: [{min: -0.5235987755982988, max: 0.5235987755982988}]
-
-# Filter by the straight joint-space motion from start to goal:
-#   blocked - it comes closer to an obstacle than the safety margin (main sets)
-#   free    - it is collision-free (for a small "easy" evaluation set)
-#   any     - no filter
-direct_path: blocked
+  # The box is placed on the tool position halfway from start to goal.
+  path_fraction: [{min: 0.5, max: 0.5}]
+  # The box center lies within half of each half extent of that tool position, so
+  # the tool position is in the inner half of the box.
+  max_center_offset: 0.5
 
 # Reject a start and goal pair whose goal is proven unreachable: the links that
 # the first joints move cannot get from the start to the goal joint angles past
-# the obstacles (configs/robots/, reachability). Another pair is drawn for the
-# same obstacles. A pair for which nothing is proven is kept.
+# the obstacle (configs/robots/, reachability). A pair for which nothing is
+# proven is kept.
 reject_unreachable_goal: true
 
-# The tool positions of start and goal lie within 90 deg of the direction to the
-# nearest obstacle, seen from above around the robot base, so both ends of the
-# motion are near the obstacle. Same value as in ood.yaml.
-max_tool_angle_from_obstacle: 1.5707963267948966
-
-# Rejection sampling budget per scene.
-max_layout_attempts: 20
-max_start_goal_attempts: 2000
+# Sampling budget per scene: pairs of start and goal, and box sizes per pair
+# before another pair is drawn.
+max_pair_attempts: 200
+max_size_attempts: 5

@@ -20,3 +20,8 @@ Entry template:
 - **Idea:** let a planner end at any joint angles that put the robot in the goal pose, in particular a full turn of a joint away from the given goal. With joint ranges of two full turns the same pose exists at several joint angles, and in the first OOD surveys 146 of 167 goals that were proven unreachable had such an equivalent on the side of the start (`runs/2026-11-30_1749_analysis_ood_1_obstacle`).
 - **Why it is out of scope now:** `docs/PROJECT.md` defines the task as a motion from a configuration A to a configuration B, and the shared interface `plan(q_start, q_goal, scene, time_budget)`, the model input and the success check all take B as joint angles. The owner chose to have the scene generator replace goals that are proven unreachable instead (`docs/DECISIONS.md`, 2026-11-30).
 - **Revisit when:** the planner is used for goals given as tool poses, or the remaining unsolved OOD scenes turn out to be of this kind.
+
+## 2026-11-30 – Scenes with 1–3 obstacles
+- **Idea:** scenes with up to three obstacles, as the project description first planned: the box on the direct path plus one or two further boxes, for example on the tool positions of other fractions of the motion or near the first path around the box.
+- **Why it is out of scope now:** the owner changed the scene design to one box on the direct path (`docs/DECISIONS.md`, 2026-11-30). The first surveys with 1–3 obstacles showed that the additional obstacles rarely lay between start and goal and got the same label from nearly every planner seed. The scene encoding keeps its three slots, so the model input does not change if this is taken up.
+- **Revisit when:** the models work on scenes with one box and the question is how they scale to more clutter.

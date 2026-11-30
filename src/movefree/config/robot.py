@@ -141,8 +141,7 @@ class RobotConfig:
             base" are measured from its origin.
         mount_bodies: Bodies that stay next to the mounting surface and occupy
             the same space in every configuration, such as a link that only
-            turns about its own axis. They are not checked against the floor,
-            and an obstacle that touches them makes a scene layout invalid.
+            turns about its own axis. They are not checked against the floor.
         collision: How the collision model is derived from the MJCF.
         reachability: How to test whether a goal can be reached at all.
         end_effector_site: Name of the MJCF site that marks the tool center point.

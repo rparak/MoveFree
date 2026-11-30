@@ -10,19 +10,12 @@ from movefree.config.robot import (
     RobotConfig,
     RobotReachabilityConfig,
 )
-from movefree.config.scene import (
-    MAX_OBSTACLES,
-    CountRange,
-    Interval,
-    ObstacleConfig,
-    SceneConfig,
-)
+from movefree.config.scene import MAX_OBSTACLES, Interval, ObstacleConfig, SceneConfig
 
 __all__ = [
     "MAX_OBSTACLES",
     "CollisionConfig",
     "ConfigError",
-    "CountRange",
     "Interval",
     "JointConfig",
     "ModelSourceConfig",

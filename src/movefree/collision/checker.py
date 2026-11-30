@@ -179,12 +179,6 @@ class CollisionChecker:
             if not self._same_or_adjacent(first, second)
         ]
         self._all_pairs = self._obstacle_pairs + self._floor_pairs + self._self_pairs
-        self._mount_obstacle_pairs = [
-            index
-            for index, (robot_geom, _) in enumerate(self._obstacle_pairs)
-            if model.geom_bodyid[robot_geom] in robot.mount_body_ids
-        ]
-
         mujoco.mj_kinematics(model, self._data)
         self._capsule_box = _CapsuleBoxPairs(model, self._data, self._obstacle_pairs)
 
@@ -266,28 +260,6 @@ class CollisionChecker:
         self._update_kinematics(self._robot.as_configuration(q))
         cutoff = self._config.clearance_cutoff
         return min(self._obstacle_distances(cutoff), default=cutoff)
-
-    def layout_clearance(self) -> float:
-        """Measures how far the obstacles are from each other and from the robot mount.
-
-        The mount bodies occupy the same space in every configuration, so they
-        are measured at the reference configuration of the model.
-
-        Returns:
-            The smallest distance between two obstacles or between an obstacle
-            and a geom of a mount body [m], capped at the clearance cutoff.
-        """
-        self._data.qpos[:] = self._model.qpos0
-        mujoco.mj_kinematics(self._model, self._data)
-        cutoff = self._config.clearance_cutoff
-        obstacle_distances = self._obstacle_distances(cutoff)
-        distances = [obstacle_distances[index] for index in self._mount_obstacle_pairs]
-        distances += [
-            self._mujoco_distance((first, second), cutoff)
-            for index, first in enumerate(self._obstacle_geoms)
-            for second in self._obstacle_geoms[index + 1 :]
-        ]
-        return min(distances, default=cutoff)
 
     def segment_configurations(self, q_from: np.ndarray, q_to: np.ndarray) -> np.ndarray:
         """Samples a straight joint-space segment densely enough to check it.

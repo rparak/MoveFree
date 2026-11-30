@@ -7,7 +7,11 @@ from movefree.scenes.encoding import (
     encoding_size,
     sort_obstacles,
 )
-from movefree.scenes.generator import SceneGenerationError, SceneGenerator
+from movefree.scenes.generator import (
+    SceneConstructionError,
+    SceneGenerationError,
+    SceneGenerator,
+)
 from movefree.scenes.model import (
     FLOOR_GEOM_NAME,
     OBSTACLE_GEOM_PREFIX,
@@ -22,6 +26,7 @@ __all__ = [
     "SLOT_SIZE",
     "Obstacle",
     "Scene",
+    "SceneConstructionError",
     "SceneGenerationError",
     "SceneGenerator",
     "SceneRejections",

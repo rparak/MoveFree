@@ -408,46 +408,6 @@ def test_segment_that_ends_at_the_first_blocked_configuration(make_checker: Make
     assert checker.check_segment(first_blocked, SWEEP_FROM).blocked_at == 0.0
 
 
-def test_layout_clearance_measures_obstacles_against_each_other(make_checker: MakeChecker) -> None:
-    first = Obstacle(position=(0.0, 1.0, 0.2), size=(0.2, 0.2, 0.4), yaw=0.0)
-    apart = Obstacle(position=(0.5, 1.0, 0.2), size=(0.2, 0.2, 0.4), yaw=0.0)
-    crossing = Obstacle(position=(0.1, 1.0, 0.2), size=(0.2, 0.2, 0.4), yaw=0.3)
-
-    # The facing sides are at x = 0.1 and x = 0.4.
-    assert make_checker([first, apart]).layout_clearance() == pytest.approx(0.3, abs=1e-9)
-    assert make_checker([first, crossing]).layout_clearance() < 0.0
-    assert make_checker([first]).layout_clearance() == CUTOFF
-    assert make_checker().layout_clearance() == CUTOFF
-
-
-def test_layout_clearance_measures_obstacles_against_the_mount(
-    make_checker: MakeChecker, arm3_data: Callable[[], dict]
-) -> None:
-    data = arm3_data()
-    data["mount_bodies"] = ["link_1"]
-    mounted = from_dict(RobotConfig, data)
-    # link_1 spans x in [0, 0.4] at the reference configuration; the plate cuts it at x = 0.2.
-    through_link_1 = Obstacle(position=(0.2, 0.0, 0.5), size=(0.02, 0.5, 0.5), yaw=0.0)
-    beside_link_1 = Obstacle(position=(0.2, 0.3, 0.5), size=(0.1, 0.1, 0.1), yaw=0.0)
-
-    assert make_checker([through_link_1], robot=mounted).layout_clearance() == pytest.approx(-0.05)
-    # Near face at y = 0.25, minus the radius of link_1.
-    assert make_checker([beside_link_1], robot=mounted).layout_clearance() == pytest.approx(
-        0.25 - 0.05, abs=1e-9
-    )
-    # Without mount bodies an obstacle next to a link does not count.
-    assert make_checker([through_link_1]).layout_clearance() == CUTOFF
-
-
-def test_layout_clearance_does_not_depend_on_earlier_checks(make_checker: MakeChecker) -> None:
-    checker = make_checker([BOX_BESIDE_LINK_2])
-    before = checker.layout_clearance()
-
-    checker.is_free(np.array([1.0, 0.5, -0.5]))
-
-    assert checker.layout_clearance() == before
-
-
 def test_coarse_step_misses_the_thin_plate(make_checker: MakeChecker) -> None:
     # The reason for the dense step: with one step only the two free ends are checked.
     coarse = make_checker([PLATE_ACROSS_THE_SWEEP], max_joint_step=1.0)
@@ -720,33 +680,3 @@ def upright_box_distance(
     if horizontal_gap == 0.0 and vertical_gap == 0.0:
         return None
     return math.hypot(horizontal_gap, vertical_gap)
-
-
-def test_layout_clearance_agrees_with_independent_box_geometry(
-    make_checker: MakeChecker,
-    segment_distance: Callable[[np.ndarray, np.ndarray, np.ndarray, np.ndarray], float],
-) -> None:
-    rng = np.random.default_rng(0)
-    separated = overlapping = 0
-    for _ in range(300):
-        first, second = (
-            Obstacle(
-                position=tuple(rng.uniform([-0.5, 0.8, 0.1], [0.5, 1.8, 0.6])),
-                size=tuple(rng.uniform([0.01, 0.2, 0.2], [0.3, 0.7, 0.7])),
-                yaw=float(rng.uniform(-math.pi, math.pi)),
-            )
-            for _ in range(2)
-        )
-        expected = upright_box_distance(first, second, segment_distance)
-
-        # The test arm has no mount bodies, so only the two obstacles are measured.
-        measured = make_checker([first, second]).layout_clearance()
-
-        if expected is None:
-            overlapping += 1
-            assert measured < 0.0
-        else:
-            separated += 1
-            assert measured == pytest.approx(min(expected, CUTOFF), abs=1e-6)
-    assert separated > 60
-    assert overlapping > 60

@@ -26,7 +26,8 @@ def query(scene_seed: int, planner_seed: int, passages: tuple[str, ...] | None) 
         planning_time=0.1,
         iterations=10,
         passages=passages,
-        rejections=SceneRejections(0, 0, 0, 0, 0, 0),
+        rejections=SceneRejections(0, 0, 0, 0),
+        scene_generation_time=0.1,
     )
 
 
@@ -38,8 +39,8 @@ RECORDS = [
     query(1, 1, None),
     query(2, 0, ("over",)),
     query(2, 1, ("right",)),
-    QueryRecord(3, 0, None, NO_SCENE, 0.0, 0, None, None),
-    QueryRecord(3, 1, None, NO_SCENE, 0.0, 0, None, None),
+    QueryRecord(3, 0, None, NO_SCENE, 0.0, 0, None, SceneRejections(5, 0, 0, 0), 0.1),
+    QueryRecord(3, 1, None, NO_SCENE, 0.0, 0, None, SceneRejections(5, 0, 0, 0), 0.1),
 ]
 DISTANCES = {0: 0.26, 1: 0.30, 2: 0.70}
 

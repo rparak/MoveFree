@@ -68,6 +68,26 @@ def arm3_robot_data() -> dict:
     }
 
 
+def arm3_scene_data() -> dict:
+    """A scene config for the test arm as plain data: small plates on the direct path.
+
+    The reachability test of the generator is off; tests switch it on where they need it.
+    """
+    return {
+        "obstacle": {
+            "thickness": [{"min": 0.02, "max": 0.08}],
+            "width": [{"min": 0.1, "max": 0.3}],
+            "height": [{"min": 0.1, "max": 0.3}],
+            "yaw": [{"min": -0.5, "max": 0.5}],
+            "path_fraction": [{"min": 0.5, "max": 0.5}],
+            "max_center_offset": 0.5,
+        },
+        "reject_unreachable_goal": False,
+        "max_pair_attempts": 200,
+        "max_size_attempts": 5,
+    }
+
+
 def point_box_distance(point: np.ndarray, half_extents: np.ndarray) -> float:
     """Distance from a point to an axis-aligned box centered at the origin."""
     return float(np.linalg.norm(np.maximum(np.abs(point) - half_extents, 0.0)))
@@ -255,6 +275,12 @@ def fixtures_root() -> Path:
 def arm3_data() -> Callable[[], dict]:
     """Returns a function that gives a fresh, editable copy of the test arm config data."""
     return arm3_robot_data
+
+
+@pytest.fixture(scope="session")
+def arm3_scenes() -> Callable[[], dict]:
+    """Returns a function that gives a fresh, editable copy of the test arm's scene config."""
+    return arm3_scene_data
 
 
 @pytest.fixture(scope="session")

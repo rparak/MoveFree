@@ -23,7 +23,7 @@ shortcut:
   # A path is pruned, shortened by this many iterations of the random shortcut,
   # and pruned again. An iteration draws two points on the path and joins them
   # if that is collision-free; it tries nothing if both lie on one segment.
-  # Measured on 60 scenes with 1-3 obstacles (docs/DECISIONS.md): 50 iterations
+  # Measured on 60 scenes of the earlier scene design (docs/DECISIONS.md): 50 iterations
   # leave a median path 3 % longer than the straight line, and cost several
   # times the search itself; twice as many gain less than 1 % in the median.
   max_iterations: 50

@@ -93,8 +93,8 @@ def test_footprint_turns_counter_clockwise_with_a_positive_yaw() -> None:
     mirrored = 0.4 * np.array([0.5, math.sqrt(3) / 2])
     step = np.array([0.05, 0.0])
 
-    across = np.array([on_the_plate - step, on_the_plate + step])
-    beside = np.array([mirrored - step, mirrored + step])
+    across = np.array([[*(on_the_plate - step), 1.0], [*(on_the_plate + step), 1.0]])
+    beside = np.array([[*(mirrored - step), 1.0], [*(mirrored + step), 1.0]])
 
     assert classify_passage(across, turned) is Passage.OVER
     assert classify_passage(beside, turned) is Passage.LEFT
@@ -103,8 +103,9 @@ def test_footprint_turns_counter_clockwise_with_a_positive_yaw() -> None:
 def test_footprint_is_the_one_of_the_box_in_the_scene_model(
     arm3: RobotConfig, fixtures_root: Path
 ) -> None:
-    # The corners of the box as MuJoCo places it: short paths around every corner cross the
-    # footprint just inside it and miss it just outside.
+    # The corners of the box as MuJoCo places it: short paths that cut every corner 1 cm
+    # inside it cross the footprint, and paths 1 cm outside it miss it. Both run from one
+    # side of the corner to the other and end outside the footprint.
     obstacle = Obstacle(position=(0.6, -0.3, 0.2), size=(0.06, 0.5, 0.4), yaw=-0.4)
     model = build_scene_model(arm3, (obstacle,), fixtures_root)
     data = mujoco.MjData(model)
@@ -117,12 +118,16 @@ def test_footprint_is_the_one_of_the_box_in_the_scene_model(
         for sign_y in (-1.0, 1.0):
             outward = rotation @ np.array([sign_x, sign_y, 0.0]) * 0.01
             corner = center + rotation @ (np.array([sign_x, sign_y, 0.0]) * box.size)
-            along = rotation @ np.array([sign_x, -sign_y, 0.0]) * 0.005
+            along = rotation @ np.array([sign_x, -sign_y, 0.0]) * 0.05
             inside = np.array([corner - outward - along, corner - outward + along])
             outside = np.array([corner + outward - along, corner + outward + along])
 
-            assert classify_passage(inside, obstacle) is Passage.OVER
-            assert classify_passage(outside, obstacle) is not Passage.OVER
+            # The corners are at the height of the box center; the paths pass 0.5 m higher.
+            assert classify_passage(inside + [0.0, 0.0, 0.5], obstacle) is Passage.OVER
+            assert classify_passage(outside + [0.0, 0.0, 0.5], obstacle) in (
+                Passage.LEFT,
+                Passage.RIGHT,
+            )
 
 
 def test_footprint_follows_the_position_of_the_obstacle() -> None:
@@ -163,8 +168,8 @@ def test_obstacle_beside_the_motion_is_labelled_by_the_side_it_stays_on() -> Non
 
 def test_path_that_does_not_turn_around_the_obstacle_is_labelled_right() -> None:
     # Straight away from the obstacle, and out and back: the total turn is exactly zero.
-    away = np.array([[1.0, 0.0], [2.0, 0.0]])
-    out_and_back = np.array([[1.0, 0.0], [1.0, 1.0], [1.0, 0.0]])
+    away = np.array([[1.0, 0.0, 0.3], [2.0, 0.0, 0.3]])
+    out_and_back = np.array([[1.0, 0.0, 0.3], [1.0, 1.0, 0.3], [1.0, 0.0, 0.3]])
 
     assert classify_passage(away, PLATE) is Passage.RIGHT
     assert classify_passage(out_and_back, PLATE) is Passage.RIGHT
@@ -180,24 +185,89 @@ def test_class_has_one_label_per_obstacle_in_scene_order() -> None:
     assert homotopy_class(path, ()) == ()
 
 
-def test_horizontal_positions_are_enough() -> None:
-    path = polyline((-0.5, 0.0), (-0.5, 0.4), (0.5, 0.4), (0.5, 0.0))
-
-    assert classify_passage(path[:, :2], PLATE) is Passage.LEFT
+# A box that floats: its footprint is that of the plate, between the heights 0.6 and 0.8.
+FLOATING = Obstacle(position=(0.0, 0.0, 0.7), size=(0.1, 0.4, 0.2), yaw=0.0)
 
 
-@pytest.mark.parametrize("shape", [(1, 3), (5,), (5, 1), (2, 2, 3)])
+def test_path_below_a_floating_box_passes_under() -> None:
+    path = polyline((-0.5, 0.0), (0.5, 0.0), height=0.3)
+
+    assert classify_passage(path, FLOATING) is Passage.UNDER
+    # Above the box the same motion passes over it.
+    above = polyline((-0.5, 0.0), (0.5, 0.0), height=0.9)
+    assert classify_passage(above, FLOATING) is Passage.OVER
+
+
+def test_height_is_taken_where_the_path_crosses_the_footprint() -> None:
+    # Starts high, far from the box, and dives below it before the footprint.
+    points = np.array(
+        [[-0.5, 0.0, 1.2], [-0.2, 0.0, 1.2], [-0.1, 0.0, 0.3], [0.5, 0.0, 0.3], [0.6, 0.0, 1.2]]
+    )
+
+    assert classify_passage(points, FLOATING) is Passage.UNDER
+    assert classify_passage(points[::-1], FLOATING) is Passage.UNDER
+
+
+def test_first_crossing_decides_between_over_and_under() -> None:
+    # Over the box, back beside it, and then under it; and the same the other way round.
+    there = polyline((-0.5, 0.0), (0.5, 0.0), height=0.9)
+    around = polyline((0.5, 0.0), (0.5, 0.5), (-0.5, 0.5), (-0.5, 0.0), height=0.9)
+    back = polyline((-0.5, 0.0), (0.5, 0.0), height=0.3)
+    path = np.concatenate([there, around, back])
+
+    assert classify_passage(path, FLOATING) is Passage.OVER
+    assert classify_passage(path[::-1], FLOATING) is Passage.UNDER
+
+
+def test_start_or_goal_over_the_footprint_is_not_a_crossing() -> None:
+    # The tool starts above the box and leaves on the left, or arrives below it from the
+    # right: the path does not pass over or under the box.
+    leaves = polyline((0.0, 0.0), (0.0, 0.4), (0.5, 0.4), (0.5, 0.0), height=0.9)
+    arrives = polyline((-0.5, 0.0), (-0.5, -0.4), (0.0, -0.4), (0.0, 0.1), height=0.3)
+
+    assert classify_passage(leaves, FLOATING) is Passage.LEFT
+    assert classify_passage(arrives, FLOATING) is Passage.RIGHT
+    # With both ends over the footprint the stretch between them decides.
+    both = polyline((0.0, 0.1), (0.0, 0.4), (0.5, 0.4), (0.5, -0.4), (0.0, -0.4), (0.0, -0.1))
+    assert classify_passage(both, FLOATING) is Passage.LEFT
+
+
+def test_crossing_after_a_start_over_the_footprint_still_counts() -> None:
+    # Starts above the box, goes away, and then passes below it.
+    away = polyline((0.0, 0.0), (0.0, 0.5), (-0.5, 0.5), (-0.5, 0.0), height=0.9)
+    below = polyline((-0.5, 0.0), (0.5, 0.0), height=0.3)
+
+    assert classify_passage(np.concatenate([away, below]), FLOATING) is Passage.UNDER
+
+
+def test_path_that_stays_over_the_footprint_passes_nothing() -> None:
+    hovering = polyline((0.0, -0.1), (0.0, 0.1), height=0.9)
+
+    assert classify_passage(hovering, FLOATING) is Passage.RIGHT
+
+
+def test_passing_beside_a_floating_box_is_left_or_right() -> None:
+    left = polyline((-0.5, 0.0), (-0.5, 0.4), (0.5, 0.4), (0.5, 0.0), height=0.7)
+
+    assert classify_passage(left, FLOATING) is Passage.LEFT
+    assert classify_passage(left[::-1], FLOATING) is Passage.RIGHT
+
+
+@pytest.mark.parametrize("shape", [(1, 3), (5,), (5, 1), (5, 2), (5, 4), (2, 2, 3)])
 def test_malformed_positions_are_rejected(shape: tuple[int, ...]) -> None:
+    # The height is needed to tell over from under: positions have three coordinates.
     with pytest.raises(ValueError, match="at least two tool positions"):
         classify_passage(np.zeros(shape), PLATE)
 
 
 @pytest.mark.parametrize("value", [math.nan, math.inf])
 def test_positions_that_are_not_finite_are_rejected(value: float) -> None:
-    path = np.array([[1.0, 0.0], [value, 0.0], [1.0, 1.0]])
+    for column in range(3):
+        path = np.array([[1.0, 0.0, 0.3], [1.0, 0.5, 0.3], [1.0, 1.0, 0.3]])
+        path[1, column] = value
 
-    with pytest.raises(ValueError, match="tool positions must be finite"):
-        classify_passage(path, PLATE)
+        with pytest.raises(ValueError, match="tool positions must be finite"):
+            classify_passage(path, PLATE)
 
 
 def test_tool_path_of_the_test_arm(arm3: RobotConfig, fixtures_root: Path) -> None:

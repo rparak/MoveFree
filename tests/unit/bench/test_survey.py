@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import math
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -42,22 +42,6 @@ PLANNER = RRTConnectPlannerConfig(
     rrt_connect=RRTConnectConfig(max_extension=0.2, max_iterations=2000),
     shortcut=ShortcutConfig(max_iterations=10),
 )
-SCENE_DATA = {
-    "obstacle_count": {"min": 1, "max": 2},
-    "obstacle": {
-        "thickness": [{"min": 0.02, "max": 0.08}],
-        "width": [{"min": 0.2, "max": 0.4}],
-        "height": [{"min": 0.5, "max": 0.7}],
-        "distance_from_base": [{"min": 0.55, "max": 0.85}],
-        "azimuth": [{"min": -math.pi, "max": math.pi}],
-        "yaw": [{"min": -0.5, "max": 0.5}],
-    },
-    "direct_path": "blocked",
-    "reject_unreachable_goal": False,
-    "max_tool_angle_from_obstacle": 2.0,
-    "max_layout_attempts": 20,
-    "max_start_goal_attempts": 500,
-}
 SCENE_SEEDS = range(4)
 PLANNER_SEEDS = (0, 1, 2)
 
@@ -77,20 +61,22 @@ def query(
         planning_time=time,
         iterations=10,
         passages=passages,
-        # Scene 2 lost a layout on the way; no pair of it was rejected for its goal.
+        # No pair of scene 2 was rejected for its goal.
         rejections=SceneRejections(
-            layouts_overlapping=0,
-            layouts_without_pair=int(scene_seed == 2),
-            pairs_wrong_side=3,
-            pairs_in_collision=2,
-            pairs_direct_path=1,
+            pairs_blocked_without_obstacle=3,
+            obstacles_at_start_or_goal=2,
+            pairs_without_obstacle=int(scene_seed == 2),
             pairs_unreachable_goal=int(scene_seed != 2),
         ),
+        # 0.1 s for scene 0, 0.2 s for scene 1, 0.3 s for scene 2.
+        scene_generation_time=0.1 * (scene_seed + 1),
     )
 
 
 def no_scene(scene_seed: int, planner_seed: int) -> QueryRecord:
-    return QueryRecord(scene_seed, planner_seed, None, NO_SCENE, 0.0, 0, None, None)
+    # The generator gave up after 40 pairs: 10 blocked without the obstacle, 30 without a box.
+    gave_up = SceneRejections(10, 90, 30, 0)
+    return QueryRecord(scene_seed, planner_seed, None, NO_SCENE, 0.0, 0, None, gave_up, 0.5)
 
 
 # Scene 0: one obstacle, both seeds solved, two classes. Scene 1: two obstacles, one of two
@@ -109,7 +95,7 @@ RECORDS = (
 
 def outcome(record: QueryRecord) -> QueryRecord:
     """A record without what differs between two runs of the same query."""
-    return dataclasses.replace(record, planning_time=0.0)
+    return dataclasses.replace(record, planning_time=0.0, scene_generation_time=0.0)
 
 
 def test_summary_of_hand_made_records() -> None:
@@ -139,27 +125,31 @@ def test_summary_of_hand_made_records() -> None:
         "left": {"count": 2, "fraction": 0.5},
         "right": {"count": 1, "fraction": 0.25},
         "over": {"count": 1, "fraction": 0.25},
+        "under": {"count": 0, "fraction": 0.0},
     }
     # The nearest obstacle is the first of every scene: left, over, left.
     assert metrics["passages"]["nearest_obstacle"] == {
         "left": {"count": 2, "fraction": pytest.approx(2 / 3)},
         "right": {"count": 0, "fraction": 0.0},
         "over": {"count": 1, "fraction": pytest.approx(1 / 3)},
+        "under": {"count": 0, "fraction": 0.0},
     }
     assert metrics["classes"] == {"left": 1, "left,right": 1, "over": 1}
     # Scene 0 has two classes, scene 1 one, scene 2 none.
     assert metrics["distinct_classes_per_scene"] == {"0": 1, "1": 1, "2": 1}
     # Counted once per generated scene, not once per query: three scenes.
+    # The three scenes and the seed without a scene, each counted once.
     assert metrics["rejections"] == {
-        "layouts_overlapping": 0,
-        "layouts_without_pair": 1,
-        "pairs_wrong_side": 9,
-        "pairs_in_collision": 6,
-        "pairs_direct_path": 3,
+        "pairs_blocked_without_obstacle": 9 + 10,
+        "obstacles_at_start_or_goal": 6 + 90,
+        "pairs_without_obstacle": 1 + 30,
         "pairs_unreachable_goal": 2,
         "scenes_with_an_unreachable_goal_rejected": 2,
-        "scenes_with_a_layout_without_pair": 1,
     }
+    # Once per generated scene as well: 0.1, 0.2 and 0.3 s; not the seed without a scene.
+    assert metrics["scene_generation_time_s"] == pytest.approx(
+        {"mean": 0.2, "median": 0.2, "p95": 0.29, "max": 0.3}
+    )
     json.dumps(metrics, allow_nan=False)
 
 
@@ -187,6 +177,9 @@ def test_summary_without_any_solved_query_has_no_times() -> None:
 
     assert metrics["queries"]["success_rate"] == 0.0
     assert metrics["planning_time_s"] is None
+    assert metrics["scene_generation_time_s"] == pytest.approx(
+        {"mean": 0.3, "median": 0.3, "p95": 0.3, "max": 0.3}
+    )
     assert metrics["passages"]["all_obstacles"]["left"] == {"count": 0, "fraction": 0.0}
     assert metrics["classes"] == {}
     json.dumps(metrics, allow_nan=False)
@@ -196,19 +189,20 @@ def test_summary_of_nothing() -> None:
     metrics = summarize(())
 
     assert metrics["rejections"] is None
+    assert metrics["scene_generation_time_s"] is None
     assert metrics["scenes"]["seeds"] == 0
     assert metrics["queries"] == {"count": 0, "by_status": {}, "success_rate": None}
     json.dumps(metrics, allow_nan=False)
 
 
-def make_surveyor(arm3: RobotConfig, fixtures_root: Path, **changes: object) -> SceneSurveyor:
-    scenes = from_dict(SceneConfig, SCENE_DATA | changes)
-    return SceneSurveyor(arm3, scenes, COLLISION, PLANNER, fixtures_root)
+@pytest.fixture(scope="module")
+def scenes(arm3_scenes: Callable[[], dict]) -> SceneConfig:
+    return from_dict(SceneConfig, arm3_scenes())
 
 
 @pytest.fixture(scope="module")
-def surveyor(arm3: RobotConfig, fixtures_root: Path) -> SceneSurveyor:
-    return make_surveyor(arm3, fixtures_root)
+def surveyor(arm3: RobotConfig, scenes: SceneConfig, fixtures_root: Path) -> SceneSurveyor:
+    return SceneSurveyor(arm3, scenes, COLLISION, PLANNER, fixtures_root)
 
 
 @pytest.fixture(scope="module")
@@ -226,11 +220,11 @@ def test_surveyor_plans_once_per_planner_seed(reference: list[QueryRecord]) -> N
         (scene_seed, planner_seed) for scene_seed in SCENE_SEEDS for planner_seed in PLANNER_SEEDS
     ]
     for record in reference:
-        assert record.obstacle_count in (1, 2)
+        assert record.obstacle_count == 1
         assert record.status == "success"
         assert record.iterations >= 1
-        assert len(record.passages) == record.obstacle_count
-        assert set(record.passages) <= {"left", "right", "over"}
+        assert len(record.passages) == 1
+        assert set(record.passages) <= {"left", "right", "over", "under"}
     # The scenes need avoidance and the seeds differ, so the survey sees more than one label.
     assert len({label for record in reference for label in record.passages}) > 1
 
@@ -254,10 +248,13 @@ def test_every_query_is_handed_over_before_the_next_search_starts(
     assert [record.planner_seed for record in records] == [5, 6]
 
 
-def test_labels_come_from_the_dense_tool_path_in_obstacle_order(
-    arm3: RobotConfig, fixtures_root: Path, monkeypatch: pytest.MonkeyPatch
+def test_labels_come_from_the_dense_tool_path_of_the_scene(
+    arm3: RobotConfig,
+    scenes: SceneConfig,
+    surveyor: SceneSurveyor,
+    fixtures_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    two_obstacles = {"obstacle_count": {"min": 2, "max": 2}}
     seen = []
     compute = survey.tool_path
 
@@ -267,44 +264,52 @@ def test_labels_come_from_the_dense_tool_path_in_obstacle_order(
         return positions
 
     monkeypatch.setattr(survey, "tool_path", spy)
-    (record,) = make_surveyor(arm3, fixtures_root, **two_obstacles).survey(1, (0,))
+    (record,) = surveyor.survey(1, (0,))
 
-    assert record.obstacle_count == 2
     ((configurations, positions),) = seen
     # Dense: no joint moves more than the step of the collision checker between samples.
     assert np.max(np.abs(np.diff(configurations, axis=0))) <= COLLISION.max_joint_step + 1e-12
-    scene = SceneGenerator(
-        arm3, from_dict(SceneConfig, SCENE_DATA | two_obstacles), COLLISION, fixtures_root
-    ).generate(1)
+    scene, rejections = SceneGenerator(
+        arm3, scenes, COLLISION, fixtures_root
+    ).generate_with_rejections(1)
     assert configurations[0].tolist() == list(scene.q_start)
     assert configurations[-1].tolist() == list(scene.q_goal)
-    # One label per obstacle, in the order of the scene, each from the same tool path.
-    assert record.passages == tuple(
-        classify_passage(positions, obstacle).value for obstacle in scene.obstacles
-    )
+    # The label of the obstacle of the scene, from that tool path.
+    assert record.passages == (classify_passage(positions, scene.obstacles[0]).value,)
+    # What the generator rejected and how long it took belong to the record of the scene.
+    assert record.rejections == rejections
+    assert record.scene_generation_time > 0.0
 
 
 def test_survey_is_reproducible(
-    reference: list[QueryRecord], arm3: RobotConfig, fixtures_root: Path
+    reference: list[QueryRecord], arm3: RobotConfig, scenes: SceneConfig, fixtures_root: Path
 ) -> None:
-    again = make_surveyor(arm3, fixtures_root).survey(3, PLANNER_SEEDS)
+    again = SceneSurveyor(arm3, scenes, COLLISION, PLANNER, fixtures_root)
 
-    assert [outcome(record) for record in again] == reference[9:]
+    assert [outcome(record) for record in again.survey(3, PLANNER_SEEDS)] == reference[9:]
 
 
 def test_seed_without_a_valid_scene_is_recorded_for_every_planner_seed(
-    arm3: RobotConfig, fixtures_root: Path
+    arm3: RobotConfig, arm3_scenes: Callable[[], dict], fixtures_root: Path
 ) -> None:
-    # Obstacles 5 m away never block the arm, so no scene passes the "blocked" filter.
-    far_away = SCENE_DATA["obstacle"] | {"distance_from_base": [{"min": 5.0, "max": 5.1}]}
-    hopeless = make_surveyor(
-        arm3, fixtures_root, obstacle=far_away, max_layout_attempts=1, max_start_goal_attempts=5
-    )
+    # Boxes far larger than the arm: start and goal are always inside them.
+    data = arm3_scenes() | {"max_pair_attempts": 2, "max_size_attempts": 1}
+    data["obstacle"] |= {
+        name: [{"min": 2.0, "max": 3.0}] for name in ("thickness", "width", "height")
+    }
+    hopeless = SceneSurveyor(arm3, from_dict(SceneConfig, data), COLLISION, PLANNER, fixtures_root)
     handed_over = []
 
     records = hopeless.survey(0, (0, 1), on_query=handed_over.append)
 
-    assert records == handed_over == [no_scene(0, 0), no_scene(0, 1)]
+    assert records == handed_over
+    assert [(record.status, record.obstacle_count, record.passages) for record in records] == [
+        (NO_SCENE, None, None)
+    ] * 2
+    # The counts of the generator that gave up are kept: two pairs in all.
+    rejections = records[0].rejections
+    assert rejections.pairs_blocked_without_obstacle + rejections.pairs_without_obstacle == 2
+    assert rejections.obstacles_at_start_or_goal == rejections.pairs_without_obstacle
 
 
 def read_log(path: Path) -> list[QueryRecord]:
@@ -331,13 +336,12 @@ def test_log_keeps_finished_queries_on_disk(tmp_path: Path) -> None:
         "iterations": 10,
         "passages": ["left", "right"],
         "rejections": {
-            "layouts_overlapping": 0,
-            "layouts_without_pair": 0,
-            "pairs_wrong_side": 3,
-            "pairs_in_collision": 2,
-            "pairs_direct_path": 1,
+            "pairs_blocked_without_obstacle": 3,
+            "obstacles_at_start_or_goal": 2,
+            "pairs_without_obstacle": 0,
             "pairs_unreachable_goal": 1,
         },
+        "scene_generation_time": pytest.approx(0.2),
     }
     assert read_log(path) == list(RECORDS)
 
@@ -404,7 +408,10 @@ def test_log_is_held_by_one_survey_at_a_time(tmp_path: Path) -> None:
         ("not json", "line 2 is not a query"),
         ('{"scene_seed": 1}', "line 2 is not a query: .*missing key"),
         ('{"scene_seed": 0, "planner_seed": 0, "obstacle_count": 1, "status": "success", '
-         '"planning_time": 0.1, "iterations": 10, "passages": ["left"], "rejections": null}',
+         '"planning_time": 0.1, "iterations": 10, "passages": ["left"], "rejections": '
+         '{"pairs_blocked_without_obstacle": 0, "obstacles_at_start_or_goal": 0, '
+         '"pairs_without_obstacle": 0, "pairs_unreachable_goal": 0}, '
+         '"scene_generation_time": 0.1}',
          "line 2 repeats the query of scene seed 0 and planner seed 0"),
     ],
 )  # fmt: skip

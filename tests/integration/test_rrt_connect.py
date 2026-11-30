@@ -31,10 +31,9 @@ from movefree.robots import RobotModel
 from movefree.scenes import Scene, SceneGenerator, build_scene_model
 
 SCENE_SEEDS = range(8)
-# Scene config and the number of its scenes that must be solved. Two of the OOD scenes
-# have a large plate 0.25 m from the base and are not solved within the iteration limit.
-SCENE_CONFIGS = (("train", 8), ("ood", 6))
-# Solved scenes need at most 300 samples; an unsolved one costs about half a second.
+# Scene config and the number of its scenes that must be solved: all of them.
+SCENE_CONFIGS = (("train", 8), ("ood", 8))
+# The scenes need at most 525 samples.
 MAX_ITERATIONS = 1000
 PLANNER_SEED = 0
 # The checker and the independent geometry agree to rounding.
@@ -62,9 +61,6 @@ def scenes(
     """Generated scenes of one scene config and how many of them must be solved."""
     name, must_be_solved = request.param
     config = load_config(repo_root / "configs" / "scenes" / f"{name}.yaml", SceneConfig)
-    # The search is tested here, also on goals it cannot reach; the test of the scene
-    # generator that replaces such goals costs several seconds per scene.
-    config = dataclasses.replace(config, reject_unreachable_goal=False)
     generator = SceneGenerator(ur5e, config, collision_config, repo_root)
     return [generator.generate(seed) for seed in SCENE_SEEDS], must_be_solved
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -20,23 +19,6 @@ from movefree.config import (
     from_dict,
 )
 
-SCENES = {
-    "obstacle_count": {"min": 1, "max": 1},
-    "obstacle": {
-        "thickness": [{"min": 0.02, "max": 0.08}],
-        "width": [{"min": 0.2, "max": 0.4}],
-        "height": [{"min": 0.5, "max": 0.7}],
-        "distance_from_base": [{"min": 0.55, "max": 0.85}],
-        "azimuth": [{"min": -math.pi, "max": math.pi}],
-        "yaw": [{"min": -0.5, "max": 0.5}],
-    },
-    "direct_path": "blocked",
-    "reject_unreachable_goal": False,
-    "max_tool_angle_from_obstacle": 2.0,
-    "max_layout_attempts": 20,
-    "max_start_goal_attempts": 500,
-}
-
 
 @pytest.fixture(scope="module")
 def script(load_script: Callable[[str], ModuleType]) -> ModuleType:
@@ -44,10 +26,12 @@ def script(load_script: Callable[[str], ModuleType]) -> ModuleType:
 
 
 @pytest.fixture(scope="module")
-def surveyor(arm3: RobotConfig, fixtures_root: Path) -> SceneSurveyor:
+def surveyor(
+    arm3: RobotConfig, arm3_scenes: Callable[[], dict], fixtures_root: Path
+) -> SceneSurveyor:
     return SceneSurveyor(
         arm3,
-        from_dict(SceneConfig, SCENES),
+        from_dict(SceneConfig, arm3_scenes()),
         CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0),
         RRTConnectPlannerConfig(
             time_limit=5.0,

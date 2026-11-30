@@ -22,8 +22,8 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | --- | --- |
 | Robot | UR5e (6 DOF), model from MuJoCo Menagerie |
 | Simulator | MuJoCo 4.x |
-| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges |
-| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation), standing on the floor around the robot base; development starts with 1 obstacle |
+| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges, such that the straight joint-space motion between them is collision-free without the obstacle |
+| Obstacles | one random box placed on the direct path: on the tool position of the straight joint-space motion from A to B, so that every scene needs a way around it (size, orientation and place on the path are random); the box may float |
 | Floor | the plane z = 0 under the robot base, a collision object in every scene |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
 | Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits); elbow limited to ±180°, see `docs/DECISIONS.md` |
@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; waiting for the owner's decision on the near range of the OOD scenes)
+Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; the scene design was changed to query first with one box on the direct path, and the surveys of the new scenes wait for the owner's confirmation of the box ranges)
 
 ### Phases
 
@@ -42,7 +42,7 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
-| 2. Expert, dataset and benchmark | in progress | done: RRT-Connect, shortcut and prune, homotopy labels, run folders, scene survey and its analysis. Open: (1) the homotopy class distribution is measured on raw search paths (see "Scene surveys"); it is measured again on the dataset, whose paths are shortened; (2) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
+| 2. Expert, dataset and benchmark | in progress | done: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator. Open: (1) the surveys of the new scenes (see "Next step"); the homotopy class distribution is measured on raw search paths and again on the dataset, whose paths are shortened; (2) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | |
@@ -58,28 +58,23 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 
 ### Next step
 
-- Owner: decide what to do with the near range of the OOD scenes; `configs/scenes/ood.yaml` is unchanged until then. Options that were proposed:
-  - A: keep the scenes as they are and report OOD results with the unreachable goals in them;
-  - B: keep the ranges, and let the scene generator reject a start and goal pair whose goal is proven unreachable;
-  - C: treat the goal as a pose, so that a planner may end a full turn away from the given joint angles; this changes the task and the planner interface of `docs/PROJECT.md`;
-  - D: drop the near range, or keep it with smaller plates.
+- Owner: confirm or change the starting ranges of the box, which are in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml` and in the table of `docs/PROJECT.md` ("In-distribution vs. OOD scenes"). They are proposals; no survey of the new scenes has been run.
+- After the confirmation: the train and OOD surveys (1,000 scenes with 5 planner seeds each) and their analysis on the clean tree, as stored runs, and the report: scenes solved, rejection counts by reason, generation time per scene, the shares of left, right, over and under, the scenes with 2 or more classes, and the reachability result of the unsolved scenes. No dataset is generated before that report.
 - Then: the planner with the shared interface `plan(q_start, q_goal, scene, time_budget)` on top of the search and shortcut and prune; dataset generation with manifest, resampling to K waypoints and the query-log pattern of the survey; the homotopy distribution of the dataset; spline and TOPP-RA with the limit check; the benchmark script.
-- Before the benchmark: measure the number of shortcut iterations again by a script into a stored run and fix it (`docs/DECISIONS.md`, 2026-11-30).
+- Before the benchmark: measure the number of shortcut iterations again on the new scenes by a script into a stored run and fix it (`docs/DECISIONS.md`, 2026-11-30).
 - The experiments skill of `docs/PROJECT_STRUCTURE.md`, section 5, is due in this phase and not written yet.
-- `docs/PROJECT.md` still says that solvability can be measured once the planner exists; to be updated together with the decision on the OOD ranges.
 
 ### Known issues
 
-- For 167 of the 412 OOD scenes with the plate in the near range (1 obstacle; 239 of 631 with 1–3) it is proven that no path to the goal joint angles exists, because the plate cuts the way of the shoulder and the upper arm (see "Scene surveys"). With the ranges as they are and the goal given as joint angles, no method can exceed 83.3 % on these 1,000 scenes with 1 obstacle and 76.1 % with 1–3; RRT-Connect reached 80.1 % and 71.1 %. An RRT-Connect query on such a scene runs to its limit.
-- A further 32 of the unsolved OOD scenes with 1 obstacle (50 with 1–3) were not solved within 20,000 samples, and whether a path exists is unknown.
-- In about 60 % of the in-distribution scenes all five planner seeds give the same homotopy class (632 of 1,000 with 1 obstacle, 583 with 1–3, where the class is the tuple over all obstacles). Over the whole survey the nearest-obstacle labels are roughly balanced (28–36 % each), but several classes for one scene, which the CVAE is meant to learn, occur in the smaller part of the scenes. Measured on raw paths; to be measured again after shortcut and prune.
-- Shortcut and prune costs several times the search itself, so its iteration count moves C2. The value of 50 comes from a throwaway measurement, not from a stored run.
-- The planning times stored in the survey runs were taken under parallel load (10 worker processes in the first three surveys; the later run does not store its worker count) and are not benchmark timings.
+- The box ranges of the scene configs are unconfirmed proposals, and nothing about the new scenes is measured in a stored run yet.
+- When a box touches the start or the goal, only its size is drawn again, so the boxes that are kept lean toward the sizes that fit; this matters most for the large OOD boxes.
+- A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds; a reachable goal costs a few hundredths of a second (`docs/DECISIONS.md`, 2026-11-30, throwaway timing).
+- Shortcut and prune costs several times the search itself, so its iteration count moves C2. The value of 50 comes from a throwaway measurement on the earlier scenes, not from a stored run.
+- The planning times stored in the survey runs were taken under parallel load and are not benchmark timings.
 - `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The checker refuses any other collision shape. Reporting the issue upstream is in `docs/BACKLOG.md`.
 - Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points; the resulting requirement is in the phase 2 row of the phase table.
-- `configs/scenes/train.yaml` and `configs/scenes/ood.yaml` still use 1 obstacle; the surveys with 1–3 obstacles override the count on the command line.
-- The CI cache of the robot model serves only later runs of the same pull request (`docs/DECISIONS.md`, 2026-11-30).
-- `runs/2026-11-30_1543_survey_ood_1_to_3_obstacles` is an unfinished run that was stopped by hand (marked `FAILED`); `runs/2026-11-30_1730_survey_ood_1_to_3_obstacles` replaces it. The first three surveys store their queries in `scenes.json`, the later runs in `queries.jsonl`.
+- `runs/2026-11-30_1543_survey_ood_1_to_3_obstacles` is an unfinished run that was stopped by hand (marked `FAILED`). The stored runs of the earlier scene design cannot be read by the scripts of today; they are reproducible through the commits named in them.
+- `scipy` is a dependency that the library does not import at present (the spline will); only a test uses it.
 
 ## Decisions
 
@@ -126,3 +121,5 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-30 – The scene generator rejects goals that are proven unreachable
 - 2026-11-30 – Integration tests also on pushes to main
 - 2026-11-30 – The reachability test searches lazily
+- 2026-11-30 – Scenes are generated query first, with one box on the direct path
+- 2026-11-30 – Homotopy label "under" for a box that floats

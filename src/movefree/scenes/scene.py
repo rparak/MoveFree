@@ -1,7 +1,8 @@
 """Scene description: a start and a goal configuration and static box obstacles.
 
 Units: angles in radians, lengths in meters. Positions are given in the world
-frame, whose z-axis points up and whose plane z = 0 is the floor.
+frame, whose z-axis points up and whose plane z = 0 is the floor. A box need
+not stand on the floor.
 """
 
 from __future__ import annotations
@@ -41,23 +42,20 @@ class SceneRejections:
     """What the generator rejected on the way to one scene.
 
     Attributes:
-        layouts_overlapping: Obstacle layouts whose obstacles overlap each
-            other or the robot mount.
-        layouts_without_pair: Obstacle layouts for which no valid start and
-            goal pair was found within the sampling budget.
-        pairs_wrong_side: Start and goal pairs whose tool positions do not lie
-            on opposite sides of the nearest obstacle, near it.
-        pairs_in_collision: Pairs whose start or goal is not collision-free.
-        pairs_direct_path: Pairs whose direct motion does not match the
-            ``direct_path`` filter; for ``blocked`` these have a free direct path.
+        pairs_blocked_without_obstacle: Start and goal pairs whose direct
+            motion is not collision-free in the scene without the obstacle,
+            where only the floor and the robot itself can be in the way.
+        obstacles_at_start_or_goal: Boxes that left the start or the goal
+            closer than the safety margin to something; another size was
+            tried.
+        pairs_without_obstacle: Pairs that were given up because no box size
+            of the budget kept the start and the goal clear.
         pairs_unreachable_goal: Pairs whose goal is proven unreachable.
     """
 
-    layouts_overlapping: int
-    layouts_without_pair: int
-    pairs_wrong_side: int
-    pairs_in_collision: int
-    pairs_direct_path: int
+    pairs_blocked_without_obstacle: int
+    obstacles_at_start_or_goal: int
+    pairs_without_obstacle: int
     pairs_unreachable_goal: int
 
 

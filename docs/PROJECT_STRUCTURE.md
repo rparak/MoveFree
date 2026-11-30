@@ -57,7 +57,7 @@ movefree/
 ├── configs/
 │   ├── robots/ur5e.yaml          # MJCF path, joint names, limits, start/goal ranges, collision model, reachability test, end effector
 │   ├── collision/checker.yaml    # joint step of segment checks, safety margin
-│   ├── scenes/train.yaml         # in-distribution ranges
+│   ├── scenes/train.yaml         # in-distribution ranges of the box on the direct path
 │   ├── scenes/ood.yaml           # out-of-distribution ranges
 │   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, spline, TOPP-RA, 5 s limit
 │   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
@@ -66,7 +66,7 @@ movefree/
 ├── src/movefree/
 │   ├── config/                   # YAML loading into typed dataclasses, validation
 │   ├── robots/                   # robot loading from configuration
-│   ├── scenes/                   # scene generator, scene encoding (3 slots + mask)
+│   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask)
 │   ├── collision/                # shared collision checker on a separate MjData, reachability proof
 │   ├── planning/                 # RRT-Connect, shortcut, prune, local repair
 │   ├── optim/                    # spline with recheck, TOPP-RA

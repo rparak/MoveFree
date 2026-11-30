@@ -1,32 +1,34 @@
 """Random scene generator.
 
-A scene is built obstacle first:
+A scene is built query first, with one obstacle on the direct path:
 
-1. Every obstacle is a box that stands on the floor, at a random direction and
-   distance from the robot base, facing the base and turned by a random yaw.
-   Layouts whose obstacles overlap each other or the robot mount are rejected.
-2. Start and goal configurations are sampled uniformly from the start and goal
-   ranges of the robot config. Both must be collision-free, and their tool
-   center points must lie on opposite sides of the vertical plane through the
-   base axis and the nearest obstacle.
-3. The straight joint-space motion from start to goal is filtered by the scene
-   config: it must be blocked by an obstacle (the scene needs avoidance), be
-   collision-free (an easy scene), or is not filtered.
-4. If the scene config asks for it, a pair whose goal is proven unreachable
+1. Start and goal are sampled uniformly from the start and goal ranges of the
+   robot config. Their straight joint-space motion must be collision-free in
+   the scene without the obstacle, where only the floor and the robot itself
+   can be in the way.
+2. One box is placed on that motion: on the tool position of the configuration
+   at a sampled fraction of the way from start to goal, shifted by a random
+   offset that keeps this tool position inside the box. Size and yaw are
+   sampled from the scene config. The box may float.
+3. Start and goal must be collision-free with the safety margin. If the box
+   is in their way, another size is tried, a few times, and then another pair.
+4. The direct motion now collides with the box. This holds by construction
+   and is checked.
+5. If the scene config asks for it, a pair whose goal is proven unreachable
    from the start is rejected (``movefree.collision.reachability``).
 
-A rejected pair is replaced by another one for the same obstacles; only when
-the sampling budget of a layout is used up are new obstacles drawn. Every
-scene is a pure function of its seed and the three configs.
+Every scene therefore needs a way around its obstacle. Every scene is a pure
+function of its seed and the three configs.
 
 Units: angles in radians, lengths in meters.
 """
 
 from __future__ import annotations
 
-import collections
+import dataclasses
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import mujoco
@@ -35,13 +37,39 @@ import numpy as np
 from movefree.collision import CollisionChecker, PrefixRegions
 from movefree.config import CollisionConfig, Interval, RobotConfig, SceneConfig
 from movefree.robots import RobotModel
-from movefree.scenes.encoding import canonical_yaw, sort_obstacles, wrap_angle
+from movefree.scenes.encoding import canonical_yaw, wrap_angle
 from movefree.scenes.model import build_scene_model
 from movefree.scenes.scene import Obstacle, Scene, SceneRejections
 
 
 class SceneGenerationError(RuntimeError):
-    """Raised when no valid scene is found within the sampling budget."""
+    """Raised when no valid scene is found within the sampling budget.
+
+    Attributes:
+        rejections: What the generator rejected before it gave up.
+    """
+
+    def __init__(self, message: str, rejections: SceneRejections) -> None:
+        super().__init__(message)
+        self.rejections = rejections
+
+
+class SceneConstructionError(RuntimeError):
+    """Raised when a scene breaks a property that its construction is meant to give."""
+
+
+@dataclass
+class _Rejected:
+    """Running counts of what was rejected on the way to one scene."""
+
+    pairs_blocked_without_obstacle: int = 0
+    obstacles_at_start_or_goal: int = 0
+    pairs_without_obstacle: int = 0
+    pairs_unreachable_goal: int = 0
+
+    def frozen(self) -> SceneRejections:
+        """The counts as the record that goes with the scene."""
+        return SceneRejections(**dataclasses.asdict(self))
 
 
 def sample_from_intervals(rng: np.random.Generator, intervals: Sequence[Interval]) -> float:
@@ -89,11 +117,15 @@ class SceneGenerator:
         self._collision_config = collision
         self._root = Path(root)
 
-        model = build_scene_model(robot, (), self._root)
-        data = mujoco.MjData(model)
-        mujoco.mj_kinematics(model, data)
-        binding = RobotModel.from_model(model, robot)
-        self._base_position = tuple(float(value) for value in data.xpos[binding.base_body_id])
+        # The scene without an obstacle: for the first test of a pair and for tool positions.
+        self._empty_model = build_scene_model(robot, (), self._root)
+        self._empty_data = mujoco.MjData(self._empty_model)
+        mujoco.mj_kinematics(self._empty_model, self._empty_data)
+        self._robot = RobotModel.from_model(self._empty_model, robot)
+        self._empty_checker = CollisionChecker(self._empty_model, self._robot, collision)
+        self._base_position = tuple(
+            float(value) for value in self._empty_data.xpos[self._robot.base_body_id]
+        )
 
     @property
     def base_position(self) -> tuple[float, float, float]:
@@ -107,7 +139,7 @@ class SceneGenerator:
             seed: Seed of the scene; the same seed always gives the same scene.
 
         Returns:
-            A valid scene with its obstacles sorted by distance from the base.
+            A valid scene with one obstacle on the direct path from start to goal.
 
         Raises:
             SceneGenerationError: If the sampling budget of the scene config is
@@ -123,162 +155,122 @@ class SceneGenerator:
             seed: Seed of the scene; the same seed always gives the same scene.
 
         Returns:
-            The scene of ``generate``, and the numbers of obstacle layouts and
-            of start and goal pairs that were rejected before it, by reason.
+            The scene of ``generate``, and the numbers of start and goal pairs
+            and of boxes that were rejected before it, by reason.
 
         Raises:
             SceneGenerationError: If the sampling budget of the scene config is
-                used up without finding a valid scene.
+                used up without finding a valid scene; it carries the counts.
+            SceneConstructionError: If the direct motion of a scene does not
+                collide with its obstacle, which the construction rules out.
             ValueError: If the seed is not a non-negative integer.
         """
         if isinstance(seed, bool) or not isinstance(seed, int | np.integer) or seed < 0:
             raise ValueError(f"seed must be a non-negative integer, got {seed!r}")
         rng = np.random.default_rng(seed)
-        rejected: collections.Counter[str] = collections.Counter()
-        # The count is drawn once and kept over all retries. Drawing it per layout would
-        # favour small counts, because crowded layouts are rejected more often.
-        count_range = self._scene_config.obstacle_count
-        count = int(rng.integers(count_range.min, count_range.max + 1))
-        for _ in range(self._scene_config.max_layout_attempts):
-            obstacles = self._sample_layout(rng, count)
-            model = build_scene_model(self._robot_config, obstacles, self._root)
-            robot = RobotModel.from_model(model, self._robot_config)
-            checker = CollisionChecker(model, robot, self._collision_config)
-            # Obstacles must not overlap each other or the robot mount, which occupies the
-            # same space in every configuration and would be blocked for good.
-            if checker.layout_clearance() < self._collision_config.safety_margin:
-                rejected["layouts_overlapping"] += 1
+        rejected = _Rejected()
+        for _ in range(self._scene_config.max_pair_attempts):
+            q_start = rng.uniform(self._robot.start_goal_lower, self._robot.start_goal_upper)
+            q_goal = rng.uniform(self._robot.start_goal_lower, self._robot.start_goal_upper)
+            if not self._empty_checker.is_segment_free(q_start, q_goal):
+                rejected.pairs_blocked_without_obstacle += 1
                 continue
-            start_goal = self._sample_start_goal(rng, model, robot, checker, obstacles[0], rejected)
-            if start_goal is not None:
-                scene = Scene(
-                    q_start=tuple(float(value) for value in start_goal[0]),
-                    q_goal=tuple(float(value) for value in start_goal[1]),
-                    obstacles=obstacles,
-                    seed=seed,
-                )
-                return scene, SceneRejections(
-                    layouts_overlapping=rejected["layouts_overlapping"],
-                    layouts_without_pair=rejected["layouts_without_pair"],
-                    pairs_wrong_side=rejected["pairs_wrong_side"],
-                    pairs_in_collision=rejected["pairs_in_collision"],
-                    pairs_direct_path=rejected["pairs_direct_path"],
-                    pairs_unreachable_goal=rejected["pairs_unreachable_goal"],
-                )
-            rejected["layouts_without_pair"] += 1
-        raise SceneGenerationError(
-            f"seed {seed}: no valid scene within {self._scene_config.max_layout_attempts} "
-            f"layouts of {self._scene_config.max_start_goal_attempts} start and goal pairs each"
-        )
-
-    def _sample_layout(self, rng: np.random.Generator, count: int) -> tuple[Obstacle, ...]:
-        """Samples ``count`` obstacles, sorted by distance from the base."""
-        obstacles = [self._sample_obstacle(rng) for _ in range(count)]
-        return sort_obstacles(obstacles, self._base_position)
-
-    def _sample_obstacle(self, rng: np.random.Generator) -> Obstacle:
-        """Samples one box that stands on the floor and faces the robot base."""
-        ranges = self._scene_config.obstacle
-        thickness = sample_from_intervals(rng, ranges.thickness)
-        width = sample_from_intervals(rng, ranges.width)
-        height = sample_from_intervals(rng, ranges.height)
-        distance = sample_from_intervals(rng, ranges.distance_from_base)
-        azimuth = sample_from_intervals(rng, ranges.azimuth)
-        yaw = sample_from_intervals(rng, ranges.yaw)
-        obstacle = Obstacle(
-            position=(
-                self._base_position[0] + distance * math.cos(azimuth),
-                self._base_position[1] + distance * math.sin(azimuth),
-                height / 2.0,
-            ),
-            size=(thickness, width, height),
-            yaw=wrap_angle(azimuth + yaw),
-        )
-        return Obstacle(
-            position=obstacle.position,
-            size=obstacle.size,
-            yaw=canonical_yaw(obstacle, self._base_position),
-        )
-
-    def _sample_start_goal(
-        self,
-        rng: np.random.Generator,
-        model: mujoco.MjModel,
-        robot: RobotModel,
-        checker: CollisionChecker,
-        nearest_obstacle: Obstacle,
-        rejected: collections.Counter[str],
-    ) -> tuple[np.ndarray, np.ndarray] | None:
-        """Searches a valid start and goal pair for a fixed obstacle layout.
-
-        Every rejected pair is counted in ``rejected`` under its reason.
-        """
-        data = mujoco.MjData(model)
-        obstacle_azimuth = self._azimuth(nearest_obstacle.position)
-        window = self._scene_config.max_tool_angle_from_obstacle
-        # The regions of the reachability test depend on the obstacles only; they are
-        # searched once, when the first pair gets as far as that test.
-        regions: PrefixRegions | None = None
-        for _ in range(self._scene_config.max_start_goal_attempts):
-            q_start = rng.uniform(robot.start_goal_lower, robot.start_goal_upper)
-            q_goal = rng.uniform(robot.start_goal_lower, robot.start_goal_upper)
-            side_start = self._side(model, data, robot, q_start, obstacle_azimuth)
-            side_goal = self._side(model, data, robot, q_goal, obstacle_azimuth)
-            if side_start * side_goal >= 0.0 or max(abs(side_start), abs(side_goal)) > window:
-                rejected["pairs_wrong_side"] += 1
+            placed = self._place_obstacle(rng, q_start, q_goal, rejected)
+            if placed is None:
+                rejected.pairs_without_obstacle += 1
                 continue
-            if not (checker.is_free(q_start) and checker.is_free(q_goal)):
-                rejected["pairs_in_collision"] += 1
-                continue
-            if not self._direct_path_matches(checker, q_start, q_goal):
-                rejected["pairs_direct_path"] += 1
-                continue
-            if self._scene_config.reject_unreachable_goal:
-                if regions is None:
-                    reachability = self._robot_config.reachability
-                    regions = PrefixRegions(
-                        model,
-                        robot,
-                        joint_count=reachability.joint_count,
-                        max_cell_size=reachability.max_cell_size,
-                    )
-                if not regions.connected(q_start, q_goal):
-                    rejected["pairs_unreachable_goal"] += 1
-                    continue
-            return q_start, q_goal
-        return None
-
-    def _direct_path_matches(
-        self, checker: CollisionChecker, q_start: np.ndarray, q_goal: np.ndarray
-    ) -> bool:
-        """Applies the ``direct_path`` filter of the scene config to a start and goal pair."""
-        wanted = self._scene_config.direct_path
-        if wanted == "free":
-            return checker.is_segment_free(q_start, q_goal)
-        if wanted == "blocked":
+            obstacle, model, robot, checker = placed
             margin = self._collision_config.safety_margin
-            return any(
+            if not any(
                 checker.obstacle_clearance(q) < margin
                 for q in checker.segment_configurations(q_start, q_goal)
+            ):
+                raise SceneConstructionError(
+                    f"seed {seed}: the direct motion does not collide with the obstacle "
+                    "that was placed on it"
+                )
+            if self._scene_config.reject_unreachable_goal:
+                reachability = self._robot_config.reachability
+                regions = PrefixRegions(
+                    model,
+                    robot,
+                    joint_count=reachability.joint_count,
+                    max_cell_size=reachability.max_cell_size,
+                )
+                if not regions.connected(q_start, q_goal):
+                    rejected.pairs_unreachable_goal += 1
+                    continue
+            scene = Scene(
+                q_start=tuple(float(value) for value in q_start),
+                q_goal=tuple(float(value) for value in q_goal),
+                obstacles=(obstacle,),
+                seed=seed,
             )
-        return True
+            return scene, rejected.frozen()
+        raise SceneGenerationError(
+            f"seed {seed}: no valid scene within {self._scene_config.max_pair_attempts} "
+            "start and goal pairs",
+            rejected.frozen(),
+        )
 
-    def _side(
+    def _place_obstacle(
         self,
-        model: mujoco.MjModel,
-        data: mujoco.MjData,
-        robot: RobotModel,
-        q: np.ndarray,
-        obstacle_azimuth: float,
-    ) -> float:
-        """Signed angle of the tool center point around the base, relative to an obstacle.
+        rng: np.random.Generator,
+        q_start: np.ndarray,
+        q_goal: np.ndarray,
+        rejected: _Rejected,
+    ) -> tuple[Obstacle, mujoco.MjModel, RobotModel, CollisionChecker] | None:
+        """Places a box on the direct motion of a pair that leaves start and goal clear.
 
-        Positive values lie counter-clockwise of the obstacle seen from above.
+        Where on the motion, the offset and the yaw are drawn once per pair;
+        the size is drawn again while a box touches the start or the goal.
+
+        Returns:
+            The obstacle with the model, the robot binding and the checker of
+            its scene, or ``None`` if no size of the budget fits.
         """
-        robot.set_configuration(data, q)
-        mujoco.mj_kinematics(model, data)
-        tcp_azimuth = self._azimuth(data.site_xpos[robot.end_effector_site_id])
-        return wrap_angle(tcp_azimuth - obstacle_azimuth)
+        ranges = self._scene_config.obstacle
+        fraction = sample_from_intervals(rng, ranges.path_fraction)
+        tool = self._tool_position(q_start + fraction * (q_goal - q_start))
+        # Offset of the tool position from the box center along the box axes, as fractions
+        # of the half extents: below 1, so the tool position lies inside the box.
+        offset = rng.uniform(-ranges.max_center_offset, ranges.max_center_offset, size=3)
+        # Facing the base from that tool position, turned by the sampled yaw.
+        yaw = wrap_angle(self._azimuth(tool) + sample_from_intervals(rng, ranges.yaw))
+        for _ in range(self._scene_config.max_size_attempts):
+            size = (
+                sample_from_intervals(rng, ranges.thickness),
+                sample_from_intervals(rng, ranges.width),
+                sample_from_intervals(rng, ranges.height),
+            )
+            along_x, along_y, along_z = offset * np.array(size) / 2.0
+            placed = Obstacle(
+                position=(
+                    float(tool[0] - (math.cos(yaw) * along_x - math.sin(yaw) * along_y)),
+                    float(tool[1] - (math.sin(yaw) * along_x + math.cos(yaw) * along_y)),
+                    float(tool[2] - along_z),
+                ),
+                size=size,
+                yaw=yaw,
+            )
+            obstacle = Obstacle(
+                position=placed.position,
+                size=size,
+                yaw=canonical_yaw(placed, self._base_position),
+            )
+            model = build_scene_model(self._robot_config, (obstacle,), self._root)
+            robot = RobotModel.from_model(model, self._robot_config)
+            checker = CollisionChecker(model, robot, self._collision_config)
+            if checker.is_free(q_start) and checker.is_free(q_goal):
+                return obstacle, model, robot, checker
+            rejected.obstacles_at_start_or_goal += 1
+        return None
+
+    def _tool_position(self, q: np.ndarray) -> np.ndarray:
+        """Position of the tool center point at a configuration, in the world frame [m]."""
+        self._robot.set_configuration(self._empty_data, q)
+        mujoco.mj_kinematics(self._empty_model, self._empty_data)
+        return self._empty_data.site_xpos[self._robot.end_effector_site_id].copy()
 
     def _azimuth(self, position: Sequence[float]) -> float:
         """Direction of a world position around the vertical axis of the base [rad]."""

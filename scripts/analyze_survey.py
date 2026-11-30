@@ -4,7 +4,7 @@ Reads a run of ``scripts/survey_scenes.py``, generates its scenes again from
 the configuration stored in the run, and writes a new run folder with:
 
 * the survey metrics per distance bin of the nearest obstacle (solved rate,
-  left / right / over shares);
+  left / right / over / under shares);
 * the smallest obstacle clearance of start and goal of every scene;
 * for the scenes that no planner seed solved (or for all scenes), whether the
   links moved by the first joints can get from start to goal at all

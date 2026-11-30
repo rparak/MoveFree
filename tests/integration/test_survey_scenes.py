@@ -1,9 +1,4 @@
-"""The scene survey script end to end, on the UR5e.
-
-The surveys use the shipped configs, except that the scene generator does not
-test goals for reachability: that test costs several seconds per scene, and
-these tests are about the script.
-"""
+"""The scene survey script end to end, on the UR5e with the shipped configs."""
 
 from __future__ import annotations
 
@@ -14,7 +9,6 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
 import yaml
 
 from movefree.config import RobotConfig, SceneConfig, from_dict, load_config
@@ -24,20 +18,13 @@ LONG_SURVEY = ("--name", "a", "--scene-count", "200", "--planner-seeds", "2", "-
 STARTUP_TIMEOUT_S = 60.0
 # An interrupted survey has to end within this time; it would otherwise run for seconds more.
 STOP_TIMEOUT_S = 5.0
-# "--scenes" with the scene config of the tests, filled in by the fixture below.
-SCENES: list[str] = []
 
-
-@pytest.fixture(scope="module", autouse=True)
-def scenes_without_goal_test(repo_root: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """Writes the shipped in-distribution scene config without the reachability test."""
-    shipped = repo_root / "configs" / "scenes" / "train.yaml"
-    data = yaml.safe_load(shipped.read_text(encoding="utf-8"))
-    assert data["reject_unreachable_goal"] is True
-    data["reject_unreachable_goal"] = False
-    path = tmp_path_factory.mktemp("configs") / "train_without_goal_test.yaml"
-    path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    SCENES[:] = ["--scenes", str(path)]
+REJECTION_REASONS = {
+    "pairs_blocked_without_obstacle",
+    "obstacles_at_start_or_goal",
+    "pairs_without_obstacle",
+    "pairs_unreachable_goal",
+}
 
 
 def run_script(repo_root: Path, *arguments: str) -> subprocess.CompletedProcess:
@@ -81,9 +68,10 @@ def worker_processes(process: subprocess.Popen) -> list[int]:
 
 
 def outcomes(run_dir: Path) -> list[dict]:
-    """The queries of a run in a fixed order, without their planning times."""
+    """The queries of a run in a fixed order, without the times, which differ between runs."""
     lines = (run_dir / "queries.jsonl").read_text(encoding="utf-8").splitlines()
-    queries = [json.loads(line) | {"planning_time": None} for line in lines]
+    times = {"planning_time": None, "scene_generation_time": None}
+    queries = [json.loads(line) | times for line in lines]
     return sorted(queries, key=lambda query: (query["scene_seed"], query["planner_seed"]))
 
 
@@ -92,8 +80,7 @@ def test_survey_writes_a_complete_run(ur5e: RobotConfig, repo_root: Path, tmp_pa
         repo_root,
         *("--runs-dir", str(tmp_path)),
         *("--name", "survey_test", "--scene-count", "4", "--first-scene-seed", "3"),
-        *("--planner-seeds", "2", "--workers", "2", "--obstacle-count", "2", "2"),
-        *SCENES,
+        *("--planner-seeds", "2", "--workers", "2"),
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -112,28 +99,33 @@ def test_survey_writes_a_complete_run(ur5e: RobotConfig, repo_root: Path, tmp_pa
     assert config["planner_seeds"] == [0, 1]
     assert config["time_limit_applied"] is False
     assert from_dict(RobotConfig, config["robot"]) == ur5e
-    # The stored scene config is the shipped one with the obstacle count that was asked for.
+    # The stored scene config is the shipped one.
     shipped = load_config(repo_root / "configs" / "scenes" / "train.yaml", SceneConfig)
-    stored = from_dict(SceneConfig, config["scenes"])
-    assert (stored.obstacle_count.min, stored.obstacle_count.max) == (2, 2)
-    assert stored.obstacle == shipped.obstacle
-    assert stored.reject_unreachable_goal is False
+    assert from_dict(SceneConfig, config["scenes"]) == shipped
 
     queries = outcomes(run_dir)
     assert [(query["scene_seed"], query["planner_seed"]) for query in queries] == [
         (scene_seed, planner_seed) for scene_seed in (3, 4, 5, 6) for planner_seed in (0, 1)
     ]
-    assert all(query["obstacle_count"] == 2 for query in queries)
+    assert all(query["obstacle_count"] == 1 for query in queries)
+    stored = (run_dir / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+    assert all(json.loads(line)["scene_generation_time"] > 0.0 for line in stored)
+    assert all(set(query["rejections"]) == REJECTION_REASONS for query in queries)
 
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
-    assert metrics["scenes"] == {"seeds": 4, "not_generated": 0, "by_obstacle_count": {"2": 4}}
+    assert metrics["scenes"] == {"seeds": 4, "not_generated": 0, "by_obstacle_count": {"1": 4}}
     assert metrics["queries"]["count"] == 8
     solved = metrics["queries"]["by_status"].get("success", 0)
     assert solved >= 6
-    # Two labels per solved path, one per obstacle.
+    # One label per solved path, of the four classes.
     labels = metrics["passages"]["all_obstacles"]
-    assert sum(label["count"] for label in labels.values()) == 2 * solved
+    assert set(labels) == {"left", "right", "over", "under"}
+    assert sum(label["count"] for label in labels.values()) == solved
     assert sum(metrics["classes"].values()) == solved
+    assert set(metrics["rejections"]) == REJECTION_REASONS | {
+        "scenes_with_an_unreachable_goal_rejected"
+    }
+    assert metrics["scene_generation_time_s"]["max"] > 0.0
 
 
 def test_interrupted_survey_is_resumed_from_its_run_folder(
@@ -142,7 +134,7 @@ def test_interrupted_survey_is_resumed_from_its_run_folder(
     arguments = ("--name", "a", "--scene-count", "4", "--planner-seeds", "2", "--workers", "2")
     reference_dir, runs_dir = tmp_path / "reference", tmp_path / "runs"
     for directory in (reference_dir, runs_dir):
-        completed = run_script(repo_root, "--runs-dir", str(directory), *arguments, *SCENES)
+        completed = run_script(repo_root, "--runs-dir", str(directory), *arguments)
         assert completed.returncode == 0, completed.stderr
     (reference,) = reference_dir.iterdir()
     (run_dir,) = runs_dir.iterdir()
@@ -168,7 +160,8 @@ def test_interrupted_survey_is_resumed_from_its_run_folder(
     assert outcomes(run_dir) == outcomes(reference)
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     expected = json.loads((reference / "metrics.json").read_text(encoding="utf-8"))
-    assert metrics | {"planning_time_s": None} == expected | {"planning_time_s": None}
+    times = {"planning_time_s": None, "scene_generation_time_s": None}
+    assert metrics | times == expected | times
     assert (run_dir / "config.yaml").read_text(encoding="utf-8") == (
         reference / "config.yaml"
     ).read_text(encoding="utf-8")
@@ -177,7 +170,7 @@ def test_interrupted_survey_is_resumed_from_its_run_folder(
 def test_ctrl_c_stops_a_running_survey_at_once_and_it_can_be_resumed(
     ur5e: RobotConfig, repo_root: Path, tmp_path: Path
 ) -> None:
-    process = start_script(repo_root, "--runs-dir", str(tmp_path), *LONG_SURVEY, *SCENES)
+    process = start_script(repo_root, "--runs-dir", str(tmp_path), *LONG_SURVEY)
     run_dir = wait_for_queries(tmp_path, 5, process)
 
     process.send_signal(signal.SIGINT)
@@ -207,7 +200,7 @@ def test_ctrl_c_stops_a_running_survey_at_once_and_it_can_be_resumed(
 def test_killed_worker_ends_the_survey_with_an_error(
     ur5e: RobotConfig, repo_root: Path, tmp_path: Path
 ) -> None:
-    process = start_script(repo_root, "--runs-dir", str(tmp_path), *LONG_SURVEY, *SCENES)
+    process = start_script(repo_root, "--runs-dir", str(tmp_path), *LONG_SURVEY)
     run_dir = wait_for_queries(tmp_path, 5, process)
     workers = worker_processes(process)
     assert len(workers) == 2
@@ -225,7 +218,7 @@ def test_killed_worker_ends_the_survey_with_an_error(
 def test_running_survey_cannot_be_resumed_by_a_second_process(
     ur5e: RobotConfig, repo_root: Path, tmp_path: Path
 ) -> None:
-    process = start_script(repo_root, "--runs-dir", str(tmp_path), *LONG_SURVEY, *SCENES)
+    process = start_script(repo_root, "--runs-dir", str(tmp_path), *LONG_SURVEY)
     try:
         run_dir = wait_for_queries(tmp_path, 5, process)
 
@@ -248,7 +241,7 @@ def test_resumed_survey_takes_no_arguments_of_a_new_one(
     ur5e: RobotConfig, repo_root: Path, tmp_path: Path
 ) -> None:
     arguments = ("--name", "a", "--scene-count", "1", "--planner-seeds", "1", "--workers", "1")
-    assert run_script(repo_root, "--runs-dir", str(tmp_path), *arguments, *SCENES).returncode == 0
+    assert run_script(repo_root, "--runs-dir", str(tmp_path), *arguments).returncode == 0
     (run_dir,) = tmp_path.iterdir()
     (run_dir / "metrics.json").unlink()
 
@@ -265,7 +258,7 @@ def test_run_started_from_other_code_is_not_resumed(
     ur5e: RobotConfig, repo_root: Path, tmp_path: Path
 ) -> None:
     arguments = ("--name", "a", "--scene-count", "1", "--planner-seeds", "1", "--workers", "1")
-    assert run_script(repo_root, "--runs-dir", str(tmp_path), *arguments, *SCENES).returncode == 0
+    assert run_script(repo_root, "--runs-dir", str(tmp_path), *arguments).returncode == 0
     (run_dir,) = tmp_path.iterdir()
     (run_dir / "metrics.json").unlink()
     commit_file = run_dir / "git_commit.txt"
@@ -306,23 +299,19 @@ def test_new_survey_needs_its_name_and_counts(repo_root: Path, tmp_path: Path) -
 def test_unsolved_scenes_of_a_survey_are_searched_again_with_another_limit(
     ur5e: RobotConfig, repo_root: Path, tmp_path: Path
 ) -> None:
-    # OOD scenes without the reachability test of the generator: the goals of scenes 2
-    # and 5 cannot be reached, so no limit solves them, and they stay to be searched again.
+    # A search of two samples solves none of the scenes; all are left to be searched again.
     configs = repo_root / "configs"
-    scenes = yaml.safe_load((configs / "scenes" / "ood.yaml").read_text(encoding="utf-8"))
-    scenes["reject_unreachable_goal"] = False
-    (tmp_path / "scenes.yaml").write_text(yaml.safe_dump(scenes), encoding="utf-8")
     planner = yaml.safe_load(
         (configs / "planners" / "rrt_connect.yaml").read_text(encoding="utf-8")
     )
-    planner["rrt_connect"]["max_iterations"] = 500
+    planner["rrt_connect"]["max_iterations"] = 2
     (tmp_path / "planner.yaml").write_text(yaml.safe_dump(planner), encoding="utf-8")
     runs_dir = tmp_path / "runs"
     first = run_script(
         repo_root,
         *("--runs-dir", str(runs_dir), "--name", "first", "--workers", "2"),
-        *("--scenes", str(tmp_path / "scenes.yaml"), "--planner", str(tmp_path / "planner.yaml")),
-        *("--scene-count", "6", "--planner-seeds", "2"),
+        *("--planner", str(tmp_path / "planner.yaml")),
+        *("--scene-count", "3", "--first-scene-seed", "4", "--planner-seeds", "2"),
     )
     assert first.returncode == 0, first.stderr
     (first_dir,) = runs_dir.iterdir()
@@ -335,7 +324,7 @@ def test_unsolved_scenes_of_a_survey_are_searched_again_with_another_limit(
     again = run_script(
         repo_root,
         *("--runs-dir", str(runs_dir), "--name", "again", "--planner-seeds", "1", "--workers", "2"),
-        *("--unsolved-scenes-of", str(first_dir), "--max-iterations", "800"),
+        *("--unsolved-scenes-of", str(first_dir), "--max-iterations", "1000"),
     )
 
     assert refused.returncode == 1
@@ -343,17 +332,25 @@ def test_unsolved_scenes_of_a_survey_are_searched_again_with_another_limit(
     assert again.returncode == 0, again.stderr
     (again_dir,) = (path for path in runs_dir.iterdir() if path.name.endswith("_again"))
     config = yaml.safe_load((again_dir / "config.yaml").read_text(encoding="utf-8"))
-    assert config["scene_seeds"] == {"list": [2, 5], "unsolved_scenes_of": first_dir.name}
+    assert config["scene_seeds"] == {"list": [4, 5, 6], "unsolved_scenes_of": first_dir.name}
     assert config["planner_seeds"] == [0]
-    assert config["planner"]["rrt_connect"]["max_iterations"] == 800
+    assert config["planner"]["rrt_connect"]["max_iterations"] == 1000
     # Everything else is the configuration of the first survey.
     earlier = yaml.safe_load((first_dir / "config.yaml").read_text(encoding="utf-8"))
-    assert earlier["planner"]["rrt_connect"]["max_iterations"] == 500
+    assert earlier["planner"]["rrt_connect"]["max_iterations"] == 2
     assert all(config[key] == earlier[key] for key in ("robot", "scenes", "collision"))
     queries = outcomes(again_dir)
-    assert [(query["scene_seed"], query["planner_seed"]) for query in queries] == [(2, 0), (5, 0)]
-    assert all(query["status"] == "iteration_limit" for query in queries)
-    assert all(query["iterations"] == 800 for query in queries)
+    assert [(query["scene_seed"], query["planner_seed"]) for query in queries] == [
+        (4, 0),
+        (5, 0),
+        (6, 0),
+    ]
+    # The same scenes, which the longer search solves.
+    first_queries = {query["scene_seed"]: query for query in outcomes(first_dir)}
+    for query in queries:
+        assert query["status"] == "success"
+        assert 2 < query["iterations"] <= 1000
+        assert query["rejections"] == first_queries[query["scene_seed"]]["rejections"]
 
     # A follow-up survey is resumed like any other.
     (again_dir / "metrics.json").unlink()
@@ -361,5 +358,5 @@ def test_unsolved_scenes_of_a_survey_are_searched_again_with_another_limit(
     log.write_text(log.read_text(encoding="utf-8").splitlines(keepends=True)[0], encoding="utf-8")
     resumed = run_script(repo_root, "--resume", str(again_dir), "--workers", "1")
     assert resumed.returncode == 0, resumed.stderr
-    assert "1 of 2 queries are finished, planning 1" in resumed.stderr
+    assert "1 of 3 queries are finished, planning 2" in resumed.stderr
     assert outcomes(again_dir) == queries

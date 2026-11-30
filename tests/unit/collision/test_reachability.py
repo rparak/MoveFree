@@ -337,27 +337,16 @@ def test_coarse_grid_proves_less_but_never_something_wrong(build: Build) -> None
 
 
 def test_scene_that_the_planner_solves_is_never_called_unreachable(
-    arm3: RobotConfig, fixtures_root: Path
+    arm3: RobotConfig, arm3_scenes: Callable[[], dict], fixtures_root: Path
 ) -> None:
-    scenes = from_dict(
-        SceneConfig,
-        {
-            "obstacle_count": {"min": 1, "max": 2},
-            "obstacle": {
-                "thickness": [{"min": 0.02, "max": 0.08}],
-                "width": [{"min": 0.2, "max": 0.4}],
-                "height": [{"min": 0.5, "max": 0.7}],
-                "distance_from_base": [{"min": 0.55, "max": 0.85}],
-                "azimuth": [{"min": -math.pi, "max": math.pi}],
-                "yaw": [{"min": -0.5, "max": 0.5}],
-            },
-            "direct_path": "blocked",
-            "reject_unreachable_goal": False,
-            "max_tool_angle_from_obstacle": 2.0,
-            "max_layout_attempts": 20,
-            "max_start_goal_attempts": 500,
-        },
-    )
+    # Large boxes on the direct path, some of which reach in to link_1.
+    data = arm3_scenes()
+    data["obstacle"] |= {
+        "width": [{"min": 0.4, "max": 0.9}],
+        "height": [{"min": 0.4, "max": 0.9}],
+        "yaw": [{"min": 1.2, "max": 1.6}],
+    }
+    scenes = from_dict(SceneConfig, data)
     collision = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
     generator = SceneGenerator(arm3, scenes, collision, fixtures_root)
     solved = 0
