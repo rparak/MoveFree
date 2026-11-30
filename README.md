@@ -10,7 +10,7 @@ MoveFree is an open-source Python library that plans collision-free motions of a
 
 The question is how much faster a learned model plans than RRT-Connect, and what success rate it keeps. Scope, methods, success criteria and the evaluation protocol are in [docs/PROJECT.md](docs/PROJECT.md).
 
-> **Status: pre-alpha, phase 1 (scene and collision checker).** The configuration loader, the model download, the random scene generator, the scene encoding and the collision checker work. The planners, the dataset pipeline and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Status: pre-alpha, phase 2 (expert, dataset and benchmark) in progress.** The configuration loader, the model download, the random scene generator, the scene encoding, the collision checker, the RRT-Connect search, shortcut and prune, the homotopy labels and the scene survey work. The planner with the shared interface, the dataset pipeline, the spline and time parametrization, the benchmark and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Requirements
 
