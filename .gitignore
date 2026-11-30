@@ -27,5 +27,6 @@ MUJOCO_LOG.TXT
 .idea/
 .vscode/
 
-# Claude Code local settings
+# Claude Code local settings and the worktrees of its agents
 .claude/settings.local.json
+.claude/worktrees/

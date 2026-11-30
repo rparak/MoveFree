@@ -4,8 +4,13 @@ A dataset is made from the scenes of one scene config. Every scene is planned
 with several planner seeds by the RRT-Connect planner, without a time limit,
 and **every** solved path is stored with its homotopy label, its scene seed
 and its planner seed. Nothing is selected at generation time; which paths a
-model trains on (all of them, or one per homotopy class and scene) is chosen
-when a split is loaded.
+model trains on (all of them, or one per homotopy class and scene) and how
+many waypoints K a target has are chosen when a split is loaded.
+
+The expert can plan with a larger safety margin than the one that paths are
+evaluated with (``expert_safety_margin`` of the dataset config), so that its
+paths keep some distance from the obstacle. The scenes are the same either
+way: they are generated with the evaluation margin.
 
 Files of a dataset folder:
 
@@ -19,11 +24,11 @@ Files of a dataset folder:
 Arrays of a split, one row per path, ordered by scene seed and planner seed:
 
 * ``inputs`` ``(n, 39)``: the encoding of the scene (``movefree.scenes.encode_scene``);
-* ``targets`` ``(n, K, dof)``: the path with waypoints added on its segments
-  until it has K of them (``movefree.planning.resample_path``) [rad];
 * ``waypoints`` ``(m, dof)`` and ``waypoint_offsets`` ``(n + 1,)``: the
   waypoints of all paths after shortcut and prune, one path after the other;
-  path ``i`` is ``waypoints[waypoint_offsets[i]:waypoint_offsets[i + 1]]``;
+  path ``i`` is ``waypoints[waypoint_offsets[i]:waypoint_offsets[i + 1]]`` [rad].
+  A target of K waypoints is made from them when the split is loaded
+  (``movefree.planning.resample_path``);
 * ``passages`` and ``raw_passages`` ``(n, 3)``: the homotopy label of the path
   and of its raw search path against every obstacle slot, as an index into
   ``PASSAGE_NAMES``, ``-1`` for an empty slot. A scene has one obstacle now;
@@ -31,8 +36,15 @@ Arrays of a split, one row per path, ordered by scene seed and planner seed:
   which are sorted by distance from the base, and the shares in the
   statistics, which are those of the first obstacle, would need a definition;
 * ``scene_seeds``, ``planner_seeds`` ``(n,)``;
-* ``min_clearance`` ``(n,)`` [m] and ``target_free`` ``(n,)``: whether the
-  collision checker accepts the segments between the K waypoints of the target.
+* ``min_clearance`` ``(n,)``: smallest obstacle clearance along the path [m];
+* ``target_free`` ``(n,)``: whether the collision checker with the evaluation
+  margin accepts the target of the path at the number of waypoints that the
+  dataset config names for this check: 1 yes, 0 no, ``-1`` for a path with
+  more waypoints than that, which was not checked;
+* ``target_min_clearance`` ``(n,)``: smallest obstacle clearance along that
+  target [m]; not a number where it was not checked. It is the distance to
+  the obstacle only, while ``target_free`` also looks at the floor and at the
+  robot itself.
 
 Units: angles in radians, lengths in meters, time in seconds.
 """
@@ -40,6 +52,7 @@ Units: angles in radians, lengths in meters, time in seconds.
 from __future__ import annotations
 
 import collections
+import dataclasses
 import hashlib
 import json
 import math
@@ -53,6 +66,7 @@ import numpy as np
 
 from movefree.bench.homotopy import Passage, homotopy_class, tool_path
 from movefree.bench.survey import NO_SCENE
+from movefree.collision import CollisionChecker
 from movefree.config import (
     MAX_OBSTACLES,
     CollisionConfig,
@@ -61,7 +75,12 @@ from movefree.config import (
     SceneConfig,
     SplitConfig,
 )
-from movefree.planning import RRTConnectPlanner, path_length, resample_path
+from movefree.planning import (
+    RRTConnectPlanner,
+    fraction_deviation,
+    path_length,
+    resample_path,
+)
 from movefree.scenes import (
     SceneGenerationError,
     SceneGenerator,
@@ -77,9 +96,15 @@ PASSAGE_NAMES = tuple(passage.value for passage in Passage)
 EMPTY_SLOT = -1
 """Stored label of an obstacle slot without an obstacle."""
 
+NOT_CHECKED = -1
+"""Stored ``target_free`` of a path whose target was not checked."""
+
 Selection = Literal["all", "one_per_class"]
 SELECTIONS: tuple[Selection, ...] = ("all", "one_per_class")
 
+# A target keeps the two ends of its path.
+_MIN_WAYPOINTS = 2
+_P05 = 5.0
 _P95 = 95.0
 _HASH_SEPARATOR = b"\0"
 
@@ -113,9 +138,12 @@ class DatasetRecord:
         raw_passages: Homotopy label of the raw search path.
         min_clearance: Smallest distance between the robot and the obstacles
             along the path [m].
-        target_free: Whether the collision checker accepts the segments
-            between the K waypoints of the target. ``None`` without a path,
-            and for a path with more than K waypoints, which has no target.
+        target_free: Whether the collision checker with the evaluation margin
+            accepts the segments between the waypoints of the target that was
+            checked. ``None`` without a path, and for a path with more
+            waypoints than the checked target has, which was not checked.
+        target_min_clearance: Smallest distance between the robot and the
+            obstacles along that target [m]; ``None`` where ``target_free`` is.
     """
 
     scene_seed: int
@@ -133,6 +161,7 @@ class DatasetRecord:
     raw_passages: tuple[str, ...] | None
     min_clearance: float | None
     target_free: bool | None
+    target_min_clearance: float | None
 
 
 class DatasetWorker:
@@ -144,7 +173,8 @@ class DatasetWorker:
         scenes: SceneConfig,
         collision: CollisionConfig,
         planner: RRTConnectPlannerConfig,
-        waypoints: int,
+        checked_waypoints: int,
+        expert_safety_margin: float | None,
         root: Path,
     ) -> None:
         """Prepares the worker.
@@ -152,14 +182,23 @@ class DatasetWorker:
         Args:
             robot: Robot config.
             scenes: Distribution of the scenes.
-            collision: Parameters of the shared collision checker.
+            collision: Parameters of the shared collision checker, with the
+                safety margin of the evaluation. Scenes are generated and
+                targets are checked with it.
             planner: Parameters of the planner; its time limit is not used.
-            waypoints: Number K of waypoints of a target.
+            checked_waypoints: Number of waypoints of the target of every
+                path that is checked with the evaluation margin.
+            expert_safety_margin: Safety margin with which the expert plans
+                [m]; ``None`` for the margin of ``collision``.
             root: Directory that ``robot.mjcf_path`` is relative to.
         """
-        self._waypoints = waypoints
+        self._collision = collision
+        self._checked_waypoints = checked_waypoints
         self._generator = SceneGenerator(robot, scenes, collision, Path(root))
-        self._planner = RRTConnectPlanner(robot, collision, planner, Path(root))
+        expert = collision
+        if expert_safety_margin is not None:
+            expert = dataclasses.replace(collision, safety_margin=expert_safety_margin)
+        self._planner = RRTConnectPlanner(robot, expert, planner, Path(root))
 
     def generate(
         self,
@@ -194,6 +233,7 @@ class DatasetWorker:
             "raw_passages": None,
             "min_clearance": None,
             "target_free": None,
+            "target_min_clearance": None,
         }
         started = time.perf_counter()
         try:
@@ -217,6 +257,8 @@ class DatasetWorker:
             float(value) for value in encode_scene(scene, self._generator.base_position)
         )
         prepared = self._planner.prepare(scene)
+        # The checker of the evaluation: the same model, with the evaluation margin.
+        evaluation = CollisionChecker(prepared.model, prepared.robot, self._collision)
 
         def passages_of(path: np.ndarray) -> tuple[str, ...]:
             tool = tool_path(
@@ -230,14 +272,20 @@ class DatasetWorker:
             )
             path_fields = dict(no_path)
             if result.path is not None and result.raw_path is not None:
-                # A path with more waypoints than a target holds has no target: it is
-                # recorded, left out of the arrays and counted in the manifest.
-                target_free = None
-                if len(result.path) <= self._waypoints:
-                    target = resample_path(result.path, self._waypoints)
+                # A path with more waypoints than the checked target has is recorded
+                # without that check.
+                target_free = target_min_clearance = None
+                if len(result.path) <= self._checked_waypoints:
+                    target = resample_path(result.path, self._checked_waypoints)
                     target_free = all(
-                        prepared.checker.is_segment_free(start, end)
+                        evaluation.is_segment_free(start, end)
                         for start, end in zip(target[:-1], target[1:], strict=True)
+                    )
+                    target_min_clearance = float(
+                        min(
+                            evaluation.obstacle_clearance(q)
+                            for q in evaluation.path_configurations(target)
+                        )
                     )
                 path_fields = {
                     "waypoints": tuple(tuple(float(q) for q in point) for point in result.path),
@@ -247,6 +295,7 @@ class DatasetWorker:
                     "raw_passages": passages_of(result.raw_path),
                     "min_clearance": result.min_clearance,
                     "target_free": target_free,
+                    "target_min_clearance": target_min_clearance,
                 }
             finish(
                 planner_seed=planner_seed,
@@ -266,7 +315,8 @@ def dataset_worker(
     scenes: SceneConfig,
     collision: CollisionConfig,
     planner: RRTConnectPlannerConfig,
-    waypoints: int,
+    checked_waypoints: int,
+    expert_safety_margin: float | None,
     root: Path,
 ) -> Callable[..., list[DatasetRecord]]:
     """Makes the function with which a worker process plans the queries of one scene.
@@ -274,51 +324,50 @@ def dataset_worker(
     Args:
         robot: Robot config.
         scenes: Distribution of the scenes.
-        collision: Parameters of the shared collision checker.
+        collision: Parameters of the shared collision checker, with the
+            safety margin of the evaluation.
         planner: Parameters of the planner.
-        waypoints: Number K of waypoints of a target.
+        checked_waypoints: Number of waypoints of the targets that are checked.
+        expert_safety_margin: Safety margin with which the expert plans [m],
+            or ``None`` for the margin of ``collision``.
         root: Directory that ``robot.mjcf_path`` is relative to.
 
     Returns:
         ``DatasetWorker.generate`` of a new worker, for ``movefree.bench.workers``.
     """
-    return DatasetWorker(robot, scenes, collision, planner, waypoints, root).generate
+    worker = DatasetWorker(
+        robot, scenes, collision, planner, checked_waypoints, expert_safety_margin, root
+    )
+    return worker.generate
 
 
-def split_arrays(
-    records: Sequence[DatasetRecord], split: SplitConfig, waypoints: int
-) -> dict[str, np.ndarray]:
+def split_arrays(records: Sequence[DatasetRecord], split: SplitConfig) -> dict[str, np.ndarray]:
     """Builds the arrays of one split from the records of a dataset.
 
     Args:
         records: Records of the dataset, of all its splits. Those of other
-            splits, those without a path and those whose path has more
-            waypoints than a target holds are left out.
+            splits and those without a path are left out.
         split: The split.
-        waypoints: Number K of waypoints of a target.
 
     Returns:
         The arrays that the module docstring lists, one row per path of the
-        split that has a target, ordered by scene seed and planner seed. A
-        split without such a path has arrays without rows, with the row
-        shapes of the other splits.
+        split, ordered by scene seed and planner seed. A split without a path
+        has arrays without rows, with the row shapes of the other splits.
     """
-    with_target = [record for record in records if record.target_free is not None]
+    solved = [record for record in records if record.waypoints is not None]
     rows = sorted(
-        (record for record in with_target if record.scene_seed in split.scene_seeds),
+        (record for record in solved if record.scene_seed in split.scene_seeds),
         key=lambda record: (record.scene_seed, record.planner_seed),
     )
     paths = [np.array(record.waypoints, dtype=float) for record in rows]
     # The sizes of a row from any path of the dataset, so that a split without paths
     # has arrays of the same row shape.
-    dof = len(with_target[0].waypoints[0]) if with_target else 0
-    input_size = len(with_target[0].scene_input) if with_target else 0
+    dof = len(solved[0].waypoints[0]) if solved else 0
+    input_size = len(solved[0].scene_input) if solved else 0
+    checked = [record.target_free is not None for record in rows]
     return {
         "inputs": np.array([record.scene_input for record in rows], dtype=float).reshape(
             len(rows), input_size
-        ),
-        "targets": np.array([resample_path(path, waypoints) for path in paths]).reshape(
-            len(rows), waypoints, dof
         ),
         "waypoints": np.concatenate(paths) if paths else np.empty((0, dof)),
         "waypoint_offsets": np.cumsum([0, *(len(path) for path in paths)]),
@@ -327,7 +376,20 @@ def split_arrays(
         "scene_seeds": np.array([record.scene_seed for record in rows], dtype=np.int64),
         "planner_seeds": np.array([record.planner_seed for record in rows], dtype=np.int64),
         "min_clearance": np.array([record.min_clearance for record in rows], dtype=float),
-        "target_free": np.array([record.target_free for record in rows], dtype=bool),
+        "target_free": np.array(
+            [
+                int(record.target_free) if was_checked else NOT_CHECKED
+                for record, was_checked in zip(rows, checked, strict=True)
+            ],
+            dtype=np.int8,
+        ),
+        "target_min_clearance": np.array(
+            [
+                record.target_min_clearance if was_checked else math.nan
+                for record, was_checked in zip(rows, checked, strict=True)
+            ],
+            dtype=float,
+        ),
     }
 
 
@@ -352,11 +414,13 @@ def content_hash(arrays: Mapping[str, np.ndarray]) -> str:
     return digest.hexdigest()
 
 
-def summarize_paths(records: Iterable[DatasetRecord]) -> dict[str, Any]:
+def summarize_paths(records: Iterable[DatasetRecord], checked_waypoints: int) -> dict[str, Any]:
     """Condenses the queries of a dataset, or of one of its splits, into statistics.
 
     Args:
         records: The records of the queries.
+        checked_waypoints: Number of waypoints of the targets that were
+            checked at generation; the statistics of targets are for it.
 
     Returns:
         JSON-serializable statistics:
@@ -373,15 +437,29 @@ def summarize_paths(records: Iterable[DatasetRecord]) -> dict[str, Any]:
           count of every change as ``"<raw> to <shortened>"``;
         * ``distinct_classes_per_scene`` and ``raw_distinct_classes_per_scene``:
           number of scenes whose paths fall into 0, 1, 2, ... classes;
-        * ``targets_free``: number and fraction of paths whose target the
-          collision checker accepts, and ``paths_without_target``: paths with
-          more waypoints than a target holds, which are not in the arrays;
+        * ``path_length_rad`` and ``path_length_ratio``: mean, median and 95th
+          percentile of the length of a path in joint space, and of that
+          length divided by the straight line from its start to its goal;
+        * ``min_clearance_m`` and ``target_min_clearance_m``: minimum, 5th
+          percentile, median and 95th percentile of the smallest obstacle
+          clearance along the paths, and along their checked targets;
+        * ``targets_free``: number and fraction of the checked targets that
+          the collision checker accepts with the evaluation margin, and
+          ``targets_not_checked``: paths with more waypoints than a checked
+          target has;
+        * ``target_fraction_deviation``: how far the waypoints of the checked
+          targets are from equal spacing: the median and the maximum, over all
+          waypoints of all targets but their two ends, of the difference
+          between the fraction of the path length at which a waypoint lies
+          and the fraction at which it would lie with equal spacing;
+        * ``waypoints_per_path``: mean, median and maximum;
         * ``work_time_s``: the summed planning time of all queries and the
           summed generation time of all scenes, which do not depend on the
           number of workers or on a resume;
-        * ``waypoints_per_path``: mean, median and maximum;
         * ``planning_time_s`` and ``scene_generation_time_s``: mean, median,
           95th percentile and maximum, per path and per generated scene.
+
+        A statistic of several values is ``None`` without any.
     """
     by_scene = collections.defaultdict(list)
     for record in sorted(records, key=lambda record: (record.scene_seed, record.planner_seed)):
@@ -389,12 +467,21 @@ def summarize_paths(records: Iterable[DatasetRecord]) -> dict[str, Any]:
     generated = {seed: scene for seed, scene in by_scene.items() if scene[0].status != NO_SCENE}
     queries = [record for scene in generated.values() for record in scene]
     paths = [record for record in queries if record.waypoints is not None]
+    checked = [record for record in paths if record.target_free is not None]
     changes = collections.Counter(
         f"{','.join(record.raw_passages)} to {','.join(record.passages)}"
         for record in paths
         if record.passages != record.raw_passages
     )
-    counts = np.array([len(record.waypoints) for record in paths])
+    waypoints = [np.array(record.waypoints, dtype=float) for record in paths]
+    counts = np.array([len(path) for path in waypoints])
+    lengths = np.array([path_length(path) for path in waypoints])
+    straight = np.array([float(np.linalg.norm(path[-1] - path[0])) for path in waypoints])
+    # Without the two ends of a target, which lie where they would with equal spacing.
+    deviations = [
+        fraction_deviation(resample_path(np.array(record.waypoints), checked_waypoints))[1:-1]
+        for record in checked
+    ]
     return {
         "scenes": {
             "seeds": len(by_scene),
@@ -419,19 +506,27 @@ def summarize_paths(records: Iterable[DatasetRecord]) -> dict[str, Any]:
         },
         "distinct_classes_per_scene": _distinct(generated.values(), "passages"),
         "raw_distinct_classes_per_scene": _distinct(generated.values(), "raw_passages"),
+        "path_length_rad": _statistics(lengths),
+        "path_length_ratio": _statistics(lengths[straight > 0.0] / straight[straight > 0.0]),
+        "min_clearance_m": _clearance_statistics(
+            np.array([record.min_clearance for record in paths])
+        ),
+        "target_min_clearance_m": _clearance_statistics(
+            np.array([record.target_min_clearance for record in checked])
+        ),
         "targets_free": {
-            "count": sum(bool(record.target_free) for record in paths),
-            "fraction": sum(bool(record.target_free) for record in paths) / len(paths)
-            if paths
+            "count": sum(bool(record.target_free) for record in checked),
+            "fraction": sum(bool(record.target_free) for record in checked) / len(checked)
+            if checked
             else 0.0,
         },
-        "paths_without_target": sum(record.target_free is None for record in paths),
-        "work_time_s": {
-            "planning": float(sum(record.planning_time for record in queries)),
-            "scene_generation": float(
-                sum(scene[0].scene_generation_time for scene in by_scene.values())
-            ),
-        },
+        "targets_not_checked": len(paths) - len(checked),
+        "target_fraction_deviation": {
+            "median": float(np.median(np.concatenate(deviations))),
+            "max": float(np.max(np.concatenate(deviations))),
+        }
+        if deviations and len(np.concatenate(deviations))
+        else None,
         "waypoints_per_path": {
             "mean": float(counts.mean()),
             "median": float(np.median(counts)),
@@ -439,6 +534,12 @@ def summarize_paths(records: Iterable[DatasetRecord]) -> dict[str, Any]:
         }
         if paths
         else None,
+        "work_time_s": {
+            "planning": float(sum(record.planning_time for record in queries)),
+            "scene_generation": float(
+                sum(scene[0].scene_generation_time for scene in by_scene.values())
+            ),
+        },
         "planning_time_s": _time_statistics(np.array([record.planning_time for record in paths])),
         "scene_generation_time_s": _time_statistics(
             np.array([scene[0].scene_generation_time for scene in generated.values()])
@@ -450,7 +551,7 @@ def write_dataset(
     dataset_dir: Path,
     records: Sequence[DatasetRecord],
     splits: Sequence[SplitConfig],
-    waypoints: int,
+    checked_waypoints: int,
     provenance: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Writes the arrays of every split and, last, the manifest of a dataset.
@@ -459,14 +560,16 @@ def write_dataset(
         dataset_dir: Folder of the dataset; it holds the query log already.
         records: The records of all queries.
         splits: The splits of the dataset.
-        waypoints: Number K of waypoints of a target.
+        checked_waypoints: Number of waypoints of the targets that were
+            checked at generation.
         provenance: What the manifest says about the origin of the dataset:
             its configuration, git commit and generation time, as plain data.
 
     Returns:
         The manifest: ``content_hash`` of the whole dataset, the provenance,
-        ``passage_names``, the statistics of all queries, and per split its
-        file, its hash, its number of paths and its statistics.
+        ``checked_waypoints``, ``passage_names``, the statistics of all
+        queries, and per split its file, its hash, its number of paths and
+        its statistics.
 
     Raises:
         FileExistsError: If the manifest or the arrays of a split exist
@@ -486,7 +589,7 @@ def write_dataset(
     # In the order of the names, so that the hash of the dataset does not depend on the
     # order in which the config lists its splits.
     for split in sorted(splits, key=lambda split: split.name):
-        arrays = split_arrays(records, split, waypoints)
+        arrays = split_arrays(records, split)
         # Under another name until all arrays are written.
         with _partial(files[split.name]).open("wb") as file:
             np.savez(file, **arrays)
@@ -498,15 +601,16 @@ def write_dataset(
             "scene_seeds": {"first": split.first_scene_seed, "count": split.scene_count},
             "paths": len(arrays["scene_seeds"]),
             "statistics": summarize_paths(
-                record for record in records if record.scene_seed in split.scene_seeds
+                (record for record in records if record.scene_seed in split.scene_seeds),
+                checked_waypoints,
             ),
         }
     manifest = {
         "content_hash": hashes.hexdigest(),
         **provenance,
-        "waypoints": waypoints,
+        "checked_waypoints": checked_waypoints,
         "passage_names": list(PASSAGE_NAMES),
-        "statistics": summarize_paths(records),
+        "statistics": summarize_paths(records, checked_waypoints),
         "splits": {split.name: entries[split.name] for split in splits},
     }
     manifest_text = json.dumps(manifest, indent=2, allow_nan=False) + "\n"
@@ -554,7 +658,8 @@ class DatasetSplit:
 
     Attributes:
         inputs: Scene encodings, shape ``(n, 39)``.
-        targets: Paths as K waypoints, shape ``(n, K, dof)`` [rad].
+        targets: Paths as K waypoints, shape ``(n, K, dof)`` [rad]: every
+            waypoint of a path, with waypoints added on its segments.
         passages: Homotopy labels as indices into ``PASSAGE_NAMES``, shape
             ``(n, 3)``; ``EMPTY_SLOT`` for an obstacle slot without an obstacle.
         scene_seeds: Scene seed of every path, shape ``(n,)``.
@@ -570,12 +675,18 @@ class DatasetSplit:
     dataset_version: str
 
 
-def load_split(dataset_dir: Path, split: str, *, selection: Selection = "all") -> DatasetSplit:
-    """Loads one split of a finished dataset.
+def load_split(
+    dataset_dir: Path, split: str, *, waypoints: int, selection: Selection = "all"
+) -> DatasetSplit:
+    """Loads one split of a finished dataset and makes the targets of its paths.
 
     Args:
         dataset_dir: Folder of the dataset.
         split: Name of the split.
+        waypoints: Number K of waypoints of a target. The dataset stores the
+            waypoints of every path; a target keeps them and gets waypoints
+            added on its segments until it has K
+            (``movefree.planning.resample_path``).
         selection: ``"all"`` loads every path. ``"one_per_class"`` keeps, for
             every scene, one path per homotopy class: the one with the lowest
             planner seed.
@@ -585,12 +696,18 @@ def load_split(dataset_dir: Path, split: str, *, selection: Selection = "all") -
 
     Raises:
         DatasetError: If the folder is not a finished dataset, it has no such
-            split, the selection is unknown, or the file of the split does
-            not have the content that the manifest records.
+            split, the selection is unknown, ``waypoints`` is not an integer
+            of at least 2, the file of the split does not have the content
+            that the manifest records, or a selected path has more than
+            ``waypoints`` waypoints.
     """
     dataset_dir = Path(dataset_dir)
     if selection not in SELECTIONS:
         raise DatasetError(f"selection must be one of {', '.join(SELECTIONS)}, got {selection!r}")
+    if isinstance(waypoints, bool) or not isinstance(waypoints, int) or waypoints < _MIN_WAYPOINTS:
+        raise DatasetError(
+            f"waypoints must be an integer of at least {_MIN_WAYPOINTS}, got {waypoints!r}"
+        )
     try:
         manifest = json.loads((dataset_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
     except FileNotFoundError as err:
@@ -625,9 +742,24 @@ def load_split(dataset_dir: Path, split: str, *, selection: Selection = "all") -
             key = (int(scene_seed), tuple(int(code) for code in passages))
             keep[row] = key not in seen
             seen.add(key)
+    offsets = arrays["waypoint_offsets"]
+    selected = np.flatnonzero(keep)
+    longest = max((int(offsets[row + 1] - offsets[row]) for row in selected), default=0)
+    if longest > waypoints:
+        raise DatasetError(
+            f"a path of the split {split!r} has {longest} waypoints, which a target of "
+            f"{waypoints} cannot keep: load it with at least {longest}"
+        )
+    dof = arrays["waypoints"].shape[1]
+    targets = np.array(
+        [
+            resample_path(arrays["waypoints"][offsets[row] : offsets[row + 1]], waypoints)
+            for row in selected
+        ]
+    ).reshape(len(selected), waypoints, dof)
     return DatasetSplit(
         inputs=arrays["inputs"][keep],
-        targets=arrays["targets"][keep],
+        targets=targets,
         passages=arrays["passages"][keep],
         scene_seeds=arrays["scene_seeds"][keep],
         planner_seeds=arrays["planner_seeds"][keep],
@@ -673,6 +805,29 @@ def _shares(labels: Sequence[str]) -> dict[str, dict[str, float | int]]:
 def _sorted_counts(counter: collections.Counter[str]) -> dict[str, int]:
     """Counts as a dictionary with sorted keys, independent of the order of the records."""
     return {key: counter[key] for key in sorted(counter)}
+
+
+def _statistics(values: np.ndarray) -> dict[str, float] | None:
+    """Mean, median and 95th percentile of some values; ``None`` without any."""
+    if not len(values):
+        return None
+    return {
+        "mean": float(values.mean()),
+        "median": float(np.median(values)),
+        "p95": float(np.percentile(values, _P95)),
+    }
+
+
+def _clearance_statistics(values: np.ndarray) -> dict[str, float] | None:
+    """Minimum, 5th percentile, median and 95th percentile; ``None`` without any value."""
+    if not len(values):
+        return None
+    return {
+        "min": float(values.min()),
+        "p05": float(np.percentile(values, _P05)),
+        "median": float(np.median(values)),
+        "p95": float(np.percentile(values, _P95)),
+    }
 
 
 def _time_statistics(times: np.ndarray) -> dict[str, float] | None:

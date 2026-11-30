@@ -137,15 +137,15 @@ A dataset holds expert paths for the scenes of a scene config: every scene is pl
 python scripts/generate_dataset.py --config configs/datasets/development.yaml --name development
 ```
 
-This writes a new folder under `data/` with one line per query in `queries.jsonl`, the arrays of every split and, last, `manifest.json` with the content hash, the configuration, the git commit and the statistics. An interrupted generation is continued with `--resume <folder>`; an existing dataset is never overwritten. Load a split in Python:
+This writes a new folder under `data/` with one line per query in `queries.jsonl`, the arrays of every split and, last, `manifest.json` with the content hash, the configuration, the git commit and the statistics. The arrays hold the waypoints of every path as it was planned; the number of waypoints of a target is chosen when a split is loaded, and a target keeps the waypoints of its path. An interrupted generation is continued with `--resume <folder>`; an existing dataset is never overwritten. Load a split in Python:
 
 ```python
 from movefree.learning import load_split
 
-train = load_split("data/<folder>", "train")  # every path
-one_each = load_split(
-    "data/<folder>", "train", selection="one_per_class"
-)  # one path per class and scene
+# Every path, as targets of 16 waypoints.
+train = load_split("data/<folder>", "train", waypoints=16)
+# One path per class and scene.
+one_each = load_split("data/<folder>", "train", waypoints=16, selection="one_per_class")
 print(train.inputs.shape, train.targets.shape)  # (n, 39) (n, 16, 6)
 ```
 

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _SPLIT_NAME = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
-# A resampled path keeps its two ends.
+# A target keeps the two ends of its path.
 _MIN_WAYPOINTS = 2
 
 
@@ -61,8 +61,17 @@ class DatasetConfig:
         planner_seeds: Number of planner seeds per scene; the seeds are
             0, 1, ... Every solved path is stored, so a scene has up to this
             many paths.
-        waypoints: Number K of waypoints to which the target of every path is
-            resampled.
+        checked_waypoints: Number of waypoints at which the target of every
+            path is checked when the dataset is generated: the target is made
+            as it would be loaded with this number, and the collision checker
+            with the evaluation margin says whether it accepts it. The dataset
+            stores the waypoints of every path; the number K of waypoints of a
+            target is chosen when a split is loaded.
+        expert_safety_margin: Safety margin with which the expert plans [m],
+            or ``None`` for the margin of the collision config, with which
+            paths are evaluated. A larger margin keeps the paths of the
+            expert further from the obstacle; the scenes do not change, they
+            are generated with the evaluation margin.
         splits: The sets of scenes; their seed ranges must not overlap.
     """
 
@@ -71,14 +80,21 @@ class DatasetConfig:
     collision: Path
     planner: Path
     planner_seeds: int
-    waypoints: int
+    checked_waypoints: int
+    expert_safety_margin: float | None
     splits: tuple[SplitConfig, ...]
 
     def __post_init__(self) -> None:
         if self.planner_seeds < 1:
             raise ValueError(f"planner_seeds must be at least 1, got {self.planner_seeds}")
-        if self.waypoints < _MIN_WAYPOINTS:
-            raise ValueError(f"waypoints must be at least {_MIN_WAYPOINTS}, got {self.waypoints}")
+        if self.checked_waypoints < _MIN_WAYPOINTS:
+            raise ValueError(
+                f"checked_waypoints must be at least {_MIN_WAYPOINTS}, got {self.checked_waypoints}"
+            )
+        if self.expert_safety_margin is not None and not self.expert_safety_margin >= 0.0:
+            raise ValueError(
+                f"expert_safety_margin must not be negative, got {self.expert_safety_margin}"
+            )
         if not self.splits:
             raise ValueError("splits must list at least one set of scenes")
         names = [split.name for split in self.splits]

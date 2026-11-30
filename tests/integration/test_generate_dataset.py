@@ -21,7 +21,8 @@ DATASET = {
     "collision": "collision/checker.yaml",
     "planner": "planners/rrt_connect.yaml",
     "planner_seeds": 2,
-    "waypoints": 16,
+    "checked_waypoints": 16,
+    "expert_safety_margin": None,
     "splits": [
         {"name": "train", "first_scene_seed": 0, "scene_count": 6},
         {"name": "test", "first_scene_seed": 10, "scene_count": 3},
@@ -70,7 +71,8 @@ def test_dataset_is_generated_with_a_manifest_and_can_be_loaded(
     ]
     config = yaml.safe_load((dataset_dir / "config.yaml").read_text(encoding="utf-8"))
     assert config["script"] == "generate_dataset.py"
-    assert config["dataset"]["waypoints"] == 16
+    assert config["dataset"]["checked_waypoints"] == 16
+    assert config["dataset"]["expert_safety_margin"] is None
     assert config["planner_seeds"] == [0, 1]
     assert config["time_limit_applied"] is False
     # The configs that the dataset config names are stored with their content.
@@ -87,13 +89,24 @@ def test_dataset_is_generated_with_a_manifest_and_can_be_loaded(
     assert statistics["queries"] == {"count": 18, "by_status": {"success": 18}, "paths": 18}
     assert sum(share["count"] for share in statistics["passages"].values()) == 18
     assert statistics["targets_free"]["fraction"] == 1.0
+    # The expert planned with the margin of the evaluation, 1 cm, and its paths keep it.
+    assert manifest["expert_safety_margin"] == manifest["evaluation_safety_margin"] == 0.01
+    assert manifest["checked_waypoints"] == 16
+    assert statistics["min_clearance_m"]["min"] >= 0.01
+    assert statistics["path_length_ratio"]["median"] > 1.0
+    assert 0.0 <= statistics["target_fraction_deviation"]["median"] <= 0.5
     assert manifest["splits"]["train"]["paths"] == 12
     assert manifest["splits"]["test"]["scene_seeds"] == {"first": 10, "count": 3}
 
-    train = load_split(dataset_dir, "train")
-    test = load_split(dataset_dir, "test", selection="one_per_class")
+    train = load_split(dataset_dir, "train", waypoints=16)
+    test = load_split(dataset_dir, "test", waypoints=12, selection="one_per_class")
     assert train.inputs.shape == (12, 39)
     assert train.targets.shape == (12, 16, 6)
+    assert test.targets.shape[1:] == (12, 6)
+    # The files hold the waypoints of the paths, not targets of a fixed size.
+    with np.load(dataset_dir / "train.npz") as stored:
+        assert "targets" not in stored.files
+        assert stored["waypoint_offsets"][-1] == len(stored["waypoints"])
     assert train.dataset_version == manifest["content_hash"]
     assert train.scene_seeds.tolist() == [seed for seed in range(6) for _ in range(2)]
     assert set(test.scene_seeds.tolist()) == {10, 11, 12}
@@ -102,6 +115,52 @@ def test_dataset_is_generated_with_a_manifest_and_can_be_loaded(
     assert np.array_equal(train.targets[:, -1], train.inputs[:, 6:12])
     # No scene is in both splits.
     assert not set(train.scene_seeds.tolist()) & set(test.scene_seeds.tolist())
+
+
+def test_expert_margin_changes_the_paths_but_not_the_scenes(
+    ur5e: RobotConfig, repo_root: Path, tmp_path: Path, config_file: Path
+) -> None:
+    careful_file = tmp_path / "careful.yaml"
+    careful_file.write_text(
+        yaml.safe_dump(DATASET | {"expert_safety_margin": 0.02}), encoding="utf-8"
+    )
+    folders = {}
+    for name, file in (("plain", config_file), ("careful", careful_file)):
+        data_dir = tmp_path / name
+        done = run_script(
+            repo_root, "--config", str(file), "--name", name, "--data-dir", str(data_dir)
+        )
+        assert done.returncode == 0, done.stderr
+        (folders[name],) = data_dir.iterdir()
+    manifests = {
+        name: json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        for name, folder in folders.items()
+    }
+    plain, careful = manifests["plain"], manifests["careful"]
+
+    assert (careful["expert_safety_margin"], careful["evaluation_safety_margin"]) == (0.02, 0.01)
+    assert careful["content_hash"] != plain["content_hash"]
+    # The paths of the careful expert keep 2 cm, those of the plain one come closer; every
+    # target of the careful expert passes the check at the evaluation margin of 1 cm.
+    assert careful["statistics"]["min_clearance_m"]["min"] >= 0.02
+    assert plain["statistics"]["min_clearance_m"]["min"] < 0.02
+    assert careful["statistics"]["targets_free"]["fraction"] == 1.0
+    # The scenes are the same: every query that both solved has the same scene input.
+    inputs = {}
+    for name, folder in folders.items():
+        lines = (folder / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+        inputs[name] = {
+            (query["scene_seed"], query["planner_seed"]): query["scene_input"]
+            for query in map(json.loads, lines)
+        }
+    assert inputs["careful"] == inputs["plain"]
+    # A start or a goal that is closer than 2 cm to the box, the floor or the robot itself
+    # cannot be planned by the careful expert; nothing else fails.
+    assert set(careful["statistics"]["queries"]["by_status"]) <= {
+        "success",
+        "invalid_start",
+        "invalid_goal",
+    }
 
 
 def test_interrupted_generation_is_resumed_and_gives_the_same_dataset(
@@ -170,7 +229,7 @@ def test_generation_killed_while_it_wrote_its_arrays_is_resumed(
     assert "train.npz, which has no manifest" in resumed.stderr
     assert json.loads(manifest_file.read_text(encoding="utf-8"))["content_hash"] == expected
     assert (dataset_dir / "queries.jsonl").read_bytes() == log
-    assert load_split(dataset_dir, "train").targets.shape == (12, 16, 6)
+    assert load_split(dataset_dir, "train", waypoints=16).targets.shape == (12, 16, 6)
 
 
 def test_dataset_started_from_other_code_is_not_resumed(

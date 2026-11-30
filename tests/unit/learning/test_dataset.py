@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from movefree.config import (
 )
 from movefree.learning import (
     EMPTY_SLOT,
+    NOT_CHECKED,
     PASSAGE_NAMES,
     DatasetError,
     DatasetRecord,
@@ -54,7 +56,7 @@ def worker(
     arm3: RobotConfig, arm3_scenes: Callable[[], dict], fixtures_root: Path
 ) -> DatasetWorker:
     scenes = from_dict(SceneConfig, arm3_scenes())
-    return DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, fixtures_root)
+    return DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, None, fixtures_root)
 
 
 @pytest.fixture(scope="module")
@@ -88,6 +90,7 @@ def record(
         raw_passages=(raw_passage or passage,) if solved else None,
         min_clearance=0.02 if solved else None,
         target_free=True if solved else None,
+        target_min_clearance=0.015 if solved else None,
     )
 
 
@@ -122,8 +125,10 @@ def test_worker_records_every_query_with_its_path_and_labels(
         assert item.raw_waypoint_count >= len(path)
         assert item.raw_length >= path_length(path) - 1e-12
         assert item.min_clearance >= COLLISION.safety_margin
-        # A target is the same curve as its path, which the checker accepted.
+        # A target is the same curve as its path, which the checker accepted, and it
+        # comes as close to the box as the path does, up to the points that are measured.
         assert item.target_free is True
+        assert item.target_min_clearance == pytest.approx(item.min_clearance, abs=2e-3)
     # The raw label is that of the raw search path, not of the shortened one: for some
     # paths the two differ.
     assert any(item.passages != item.raw_passages for item in generated)
@@ -159,7 +164,7 @@ def test_seed_without_a_scene_is_recorded_without_paths(
     }
     data["max_pair_attempts"] = 3
     blocked = DatasetWorker(
-        arm3, from_dict(SceneConfig, data), COLLISION, PLANNER, WAYPOINTS, fixtures_root
+        arm3, from_dict(SceneConfig, data), COLLISION, PLANNER, WAYPOINTS, None, fixtures_root
     )
 
     records = blocked.generate(0, (0, 1))
@@ -178,21 +183,14 @@ def test_records_survive_the_query_log(tmp_path: Path, generated: list[DatasetRe
 
 
 def test_arrays_hold_the_solved_paths_of_a_split_in_order() -> None:
-    arrays = split_arrays(reversed(RECORDS), TRAIN, 5)
+    arrays = split_arrays(list(reversed(RECORDS)), TRAIN)
 
     assert arrays["scene_seeds"].tolist() == [0, 0, 0, 1]
     assert arrays["planner_seeds"].tolist() == [0, 1, 2, 0]
     assert arrays["inputs"].tolist() == [[0.0, 0.5], [0.0, 0.5], [0.0, 0.5], [1.0, 0.5]]
-    # The three waypoints of a path with one more on each of its two equal segments.
-    assert arrays["targets"].shape == (4, 5, 2)
-    assert arrays["targets"][0].tolist() == [
-        [0.0, 0.0],
-        [0.5, 0.0],
-        [1.0, 0.0],
-        [1.0, 0.5],
-        [1.0, 1.0],
-    ]
-    # The waypoints themselves, one path after the other.
+    # The waypoints of the paths as they were planned, one path after the other; no
+    # target of a fixed number of waypoints is stored.
+    assert "targets" not in arrays
     assert arrays["waypoint_offsets"].tolist() == [0, 3, 6, 9, 12]
     assert arrays["waypoints"][3:6].tolist() == [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]
     # Labels as indices into left, right, over, under; two obstacle slots are empty.
@@ -205,55 +203,105 @@ def test_arrays_hold_the_solved_paths_of_a_split_in_order() -> None:
     ]
     assert arrays["raw_passages"][:, 0].tolist() == [0, 0, 0, 1]
     assert arrays["min_clearance"].tolist() == [0.02] * 4
-    assert arrays["target_free"].tolist() == [True] * 4
+    assert arrays["target_free"].tolist() == [1] * 4
+    assert arrays["target_min_clearance"].tolist() == [0.015] * 4
 
 
 def test_split_without_paths_has_arrays_without_rows_in_the_shape_of_the_others() -> None:
-    arrays = split_arrays(RECORDS, SplitConfig("empty", 2, 2), 5)
+    arrays = split_arrays(RECORDS, SplitConfig("empty", 2, 2))
 
-    assert arrays["targets"].shape == (0, 5, 2)
     assert arrays["inputs"].shape == (0, 2)
     assert arrays["waypoints"].shape == (0, 2)
     assert arrays["passages"].shape == (0, 3)
     assert arrays["waypoint_offsets"].tolist() == [0]
     # A dataset without any path has nothing to take a shape from.
-    assert split_arrays([], TRAIN, 5)["targets"].shape == (0, 5, 0)
+    assert split_arrays([], TRAIN)["waypoints"].shape == (0, 0)
 
 
-def test_path_without_a_target_is_left_out_of_the_arrays_and_counted() -> None:
-    # A path with more waypoints than a target holds is recorded without a target.
+def test_path_whose_target_was_not_checked_is_stored_and_counted() -> None:
+    # A path with more waypoints than the checked target has is recorded without the check.
     long_path = tuple((0.1 * index, 0.0) for index in range(7))
-    without_target = dataclasses.replace(
-        record(1, 2, "over", waypoints=long_path), target_free=None
+    not_checked = dataclasses.replace(
+        record(1, 2, "over", waypoints=long_path), target_free=None, target_min_clearance=None
     )
-    records = [*RECORDS, without_target]
+    refused = dataclasses.replace(record(1, 3, "over"), target_free=False)
+    records = [*RECORDS, not_checked, refused]
 
-    arrays = split_arrays(records, TRAIN, 5)
-    statistics = summarize_paths(records)
+    arrays = split_arrays(records, TRAIN)
+    statistics = summarize_paths(records, 5)
 
-    assert arrays["scene_seeds"].tolist() == [0, 0, 0, 1]
-    assert arrays["planner_seeds"].tolist() == [0, 1, 2, 0]
-    # It is a path of the dataset all the same: it has a class and counts as solved.
-    assert statistics["queries"]["paths"] == 6
-    assert statistics["paths_without_target"] == 1
-    assert statistics["passages"]["over"]["count"] == 2
+    # Every path is in the arrays: it can be loaded with more waypoints.
+    assert arrays["planner_seeds"].tolist() == [0, 1, 2, 0, 2, 3]
+    assert arrays["target_free"].tolist() == [1, 1, 1, 1, NOT_CHECKED, 0]
+    assert np.isnan(arrays["target_min_clearance"][4])
+    assert arrays["waypoint_offsets"].tolist() == [0, 3, 6, 9, 12, 19, 22]
+    assert statistics["queries"]["paths"] == 7
+    assert statistics["targets_not_checked"] == 1
+    # Of the six targets that were checked, five were accepted.
     assert statistics["targets_free"] == {"count": 5, "fraction": 5 / 6}
-    assert summarize_paths(RECORDS)["paths_without_target"] == 0
+    assert statistics["waypoints_per_path"]["max"] == 7
+    assert summarize_paths(RECORDS, 5)["targets_not_checked"] == 0
 
 
-def test_worker_records_a_path_that_is_too_long_for_a_target_without_one(
+def test_worker_does_not_check_the_target_of_a_path_that_is_too_long_for_it(
     arm3: RobotConfig, arm3_scenes: Callable[[], dict], fixtures_root: Path
 ) -> None:
     # Two waypoints hold only a straight path, and the box is on the direct motion.
     scenes = from_dict(SceneConfig, arm3_scenes())
-    short = DatasetWorker(arm3, scenes, COLLISION, PLANNER, 2, fixtures_root)
+    short = DatasetWorker(arm3, scenes, COLLISION, PLANNER, 2, None, fixtures_root)
 
     records = short.generate(0, (0, 1))
 
     assert all(item.status == "success" and len(item.waypoints) > 2 for item in records)
     assert all(item.target_free is None for item in records)
+    assert all(item.target_min_clearance is None for item in records)
     assert all(item.passages is not None for item in records)
-    assert len(split_arrays(records, SplitConfig("all", 0, 1), 2)["scene_seeds"]) == 0
+    arrays = split_arrays(records, SplitConfig("all", 0, 1))
+    assert arrays["target_free"].tolist() == [NOT_CHECKED, NOT_CHECKED]
+
+
+def test_expert_with_a_larger_margin_keeps_its_paths_further_from_the_box(
+    arm3: RobotConfig,
+    arm3_scenes: Callable[[], dict],
+    fixtures_root: Path,
+    generated: list[DatasetRecord],
+) -> None:
+    scenes = from_dict(SceneConfig, arm3_scenes())
+    careful = DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, 0.04, fixtures_root)
+
+    records = [item for seed in range(6) for item in careful.generate(seed, (0, 1, 2))]
+
+    # The scenes are those of the expert with the evaluation margin of 0.01 m.
+    assert [item.scene_input for item in records] == [item.scene_input for item in generated]
+    solved = [item for item in records if item.status == "success"]
+    assert len(solved) >= 6
+    for item in solved:
+        assert item.min_clearance >= 0.04
+        # Checked with the evaluation margin, which every such target passes easily.
+        assert item.target_free is True
+        assert item.target_min_clearance >= 0.04 - 2e-3
+    # With the evaluation margin the expert comes closer than that.
+    assert min(item.min_clearance for item in generated) < 0.02
+    # A start or a goal that is closer to the box, the floor or the robot itself than the
+    # margin of the expert is not a query that this expert can plan; no other failure occurs.
+    assert {item.status for item in records} <= {"success", "invalid_start", "invalid_goal"}
+
+
+def test_targets_are_checked_with_the_evaluation_margin_not_with_that_of_the_expert(
+    arm3: RobotConfig, arm3_scenes: Callable[[], dict], fixtures_root: Path
+) -> None:
+    # An expert without a margin plans paths that graze the box.
+    scenes = from_dict(SceneConfig, arm3_scenes())
+    careless = DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, 0.0, fixtures_root)
+
+    records = [item for seed in range(6) for item in careless.generate(seed, (0, 1, 2))]
+
+    assert all(item.status == "success" for item in records)
+    too_close = [item for item in records if item.min_clearance < COLLISION.safety_margin - 1e-3]
+    assert len(too_close) >= 3
+    # The expert accepted these paths; the check with the evaluation margin of 1 cm does not.
+    assert all(item.target_free is False for item in too_close)
+    assert all(item.target_min_clearance < COLLISION.safety_margin for item in too_close)
 
 
 def test_content_hash_depends_on_names_values_shapes_and_types_only() -> None:
@@ -273,7 +321,7 @@ def test_content_hash_depends_on_names_values_shapes_and_types_only() -> None:
 
 
 def test_statistics_count_paths_classes_and_changes() -> None:
-    statistics = summarize_paths(RECORDS)
+    statistics = summarize_paths(RECORDS, 5)
 
     assert statistics["scenes"] == {"seeds": 5, "not_generated": 1, "without_a_path": 1}
     assert statistics["queries"] == {
@@ -300,6 +348,29 @@ def test_statistics_count_paths_classes_and_changes() -> None:
     assert statistics["distinct_classes_per_scene"] == {"0": 1, "1": 2, "2": 1}
     assert statistics["raw_distinct_classes_per_scene"] == {"0": 1, "1": 3}
     assert statistics["targets_free"] == {"count": 5, "fraction": 1.0}
+    assert statistics["targets_not_checked"] == 0
+    # Four paths of length 2 around a corner, whose straight line is the diagonal, and
+    # one straight path of length 2.
+    assert statistics["path_length_rad"] == {
+        "mean": pytest.approx(2.0),
+        "median": pytest.approx(2.0),
+        "p95": pytest.approx(2.0),
+    }
+    assert statistics["path_length_ratio"]["median"] == pytest.approx(math.sqrt(2.0))
+    assert statistics["path_length_ratio"]["mean"] == pytest.approx((4 * math.sqrt(2.0) + 1) / 5)
+    assert statistics["min_clearance_m"] == {
+        "min": pytest.approx(0.02),
+        "p05": pytest.approx(0.02),
+        "median": pytest.approx(0.02),
+        "p95": pytest.approx(0.02),
+    }
+    assert statistics["target_min_clearance_m"]["min"] == pytest.approx(0.015)
+    # A target of 5 waypoints of a path with a corner in its middle, or of a straight
+    # path, has its waypoints at equal distances.
+    assert statistics["target_fraction_deviation"] == {
+        "median": pytest.approx(0.0),
+        "max": pytest.approx(0.0, abs=1e-12),
+    }
     # Seven queries of 0.2 s, and the five scene seeds took 0.1 s each to generate.
     assert statistics["work_time_s"] == {
         "planning": pytest.approx(1.4),
@@ -311,12 +382,37 @@ def test_statistics_count_paths_classes_and_changes() -> None:
     json.dumps(statistics, allow_nan=False)
 
 
+def test_deviation_from_equal_spacing_is_that_of_the_targets_without_their_ends() -> None:
+    # Segments of lengths 1 and 3. As a target of 5 waypoints the path gets one new
+    # waypoint on each segment: they lie at 1/8, 1/4 and 5/8 of the path, where equal
+    # spacing would put them at 1/4, 1/2 and 3/4.
+    uneven = record(0, 0, "left", waypoints=((0.0, 0.0), (1.0, 0.0), (1.0, 3.0)))
+
+    statistics = summarize_paths([uneven], 5)
+
+    assert statistics["target_fraction_deviation"] == {
+        "median": pytest.approx(0.125),
+        "max": pytest.approx(0.25),
+    }
+    # With as many waypoints as the path has, only its corner is left to deviate.
+    assert summarize_paths([uneven], 3)["target_fraction_deviation"] == {
+        "median": pytest.approx(0.25),
+        "max": pytest.approx(0.25),
+    }
+    # A target of two waypoints has only its ends.
+    straight = record(0, 0, "left", waypoints=((0.0, 0.0), (1.0, 0.0)))
+    assert summarize_paths([straight], 2)["target_fraction_deviation"] is None
+
+
 def test_statistics_of_no_query_are_empty() -> None:
-    statistics = summarize_paths([])
+    statistics = summarize_paths([], 5)
 
     assert statistics["queries"] == {"count": 0, "by_status": {}, "paths": 0}
     assert statistics["class_changed_by_shortcut"]["fraction"] == 0.0
     assert statistics["waypoints_per_path"] is None
+    assert statistics["path_length_rad"] is None
+    assert statistics["target_min_clearance_m"] is None
+    assert statistics["target_fraction_deviation"] is None
     assert statistics["planning_time_s"] is None
     json.dumps(statistics, allow_nan=False)
 
@@ -335,21 +431,19 @@ def test_dataset_is_written_with_a_manifest_and_never_overwritten(dataset_dir: P
     ]
     manifest = json.loads((dataset_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["name"] == "hand_made"
-    assert manifest["waypoints"] == 5
+    assert manifest["checked_waypoints"] == 5
     assert manifest["passage_names"] == ["left", "right", "over", "under"]
     assert manifest["statistics"]["queries"]["paths"] == 5
     assert manifest["splits"]["train"]["paths"] == 4
     assert manifest["splits"]["train"]["scene_seeds"] == {"first": 0, "count": 4}
     # The statistics of a split are those of its own scenes.
     train, test = (manifest["splits"][name]["statistics"] for name in ("train", "test"))
-    assert train == summarize_paths(item for item in RECORDS if item.scene_seed < 4)
+    assert train == summarize_paths((item for item in RECORDS if item.scene_seed < 4), 5)
     assert (train["queries"]["count"], train["queries"]["paths"]) == (6, 4)
     assert train["passages"]["under"]["count"] == 0
     assert (test["queries"]["paths"], test["passages"]["under"]["count"]) == (1, 1)
     # The hash of a split is that of its arrays, and the dataset has its own.
-    assert manifest["splits"]["train"]["content_hash"] == content_hash(
-        split_arrays(RECORDS, TRAIN, 5)
-    )
+    assert manifest["splits"]["train"]["content_hash"] == content_hash(split_arrays(RECORDS, TRAIN))
     assert manifest["content_hash"] not in (
         manifest["splits"]["train"]["content_hash"],
         manifest["splits"]["test"]["content_hash"],
@@ -425,19 +519,50 @@ def test_same_records_give_the_same_content_hash(tmp_path: Path, dataset_dir: Pa
 
 
 def test_every_path_of_a_split_is_loaded_by_default(dataset_dir: Path) -> None:
-    split = load_split(dataset_dir, "train")
+    split = load_split(dataset_dir, "train", waypoints=5)
 
     assert split.scene_seeds.tolist() == [0, 0, 0, 1]
     assert split.planner_seeds.tolist() == [0, 1, 2, 0]
-    assert split.targets.shape == (4, 5, 2)
     assert split.inputs.shape == (4, 2)
     assert split.passages[:, 0].tolist() == [0, 0, 2, 1]
+    # The three waypoints of a path with one more on each of its two equal segments.
+    assert split.targets.shape == (4, 5, 2)
+    assert split.targets[0].tolist() == [
+        [0.0, 0.0],
+        [0.5, 0.0],
+        [1.0, 0.0],
+        [1.0, 0.5],
+        [1.0, 1.0],
+    ]
     manifest = json.loads((dataset_dir / "manifest.json").read_text(encoding="utf-8"))
     assert split.dataset_version == manifest["content_hash"]
 
 
+def test_number_of_waypoints_of_a_target_is_chosen_at_load_time(dataset_dir: Path) -> None:
+    exact = load_split(dataset_dir, "train", waypoints=3)
+    fine = load_split(dataset_dir, "train", waypoints=9)
+
+    # With as many waypoints as the path has, the target is the path.
+    assert exact.targets[0].tolist() == [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]
+    assert fine.targets.shape == (4, 9, 2)
+    # Every target keeps the waypoints of its path, whatever the number.
+    for targets in (exact.targets, fine.targets):
+        for point in ([0.0, 0.0], [1.0, 0.0], [1.0, 1.0]):
+            assert (targets[0] == point).all(axis=1).any()
+    # A path cannot be kept in fewer waypoints than it has.
+    with pytest.raises(DatasetError, match="has 3 waypoints, which a target of 2 cannot keep"):
+        load_split(dataset_dir, "train", waypoints=2)
+    for not_a_count in (1, 0, -3, 16.0, True):
+        with pytest.raises(DatasetError, match="waypoints must be an integer of at least 2"):
+            load_split(dataset_dir, "train", waypoints=not_a_count)
+    # The path of the other split has two waypoints.
+    assert load_split(dataset_dir, "test", waypoints=2).targets.tolist() == [
+        [[0.0, 0.0], [2.0, 0.0]]
+    ]
+
+
 def test_one_path_per_class_and_scene_can_be_selected_at_load_time(dataset_dir: Path) -> None:
-    split = load_split(dataset_dir, "train", selection="one_per_class")
+    split = load_split(dataset_dir, "train", waypoints=5, selection="one_per_class")
 
     # Scene 0 has two paths on the left: the one of the lowest planner seed is kept.
     assert split.scene_seeds.tolist() == [0, 0, 1]
@@ -449,25 +574,25 @@ def test_one_path_per_class_and_scene_can_be_selected_at_load_time(dataset_dir: 
 
 def test_what_is_not_a_finished_dataset_is_not_loaded(dataset_dir: Path, tmp_path: Path) -> None:
     with pytest.raises(DatasetError, match="has no split 'validation'; it has train, test"):
-        load_split(dataset_dir, "validation")
+        load_split(dataset_dir, "validation", waypoints=5)
     with pytest.raises(DatasetError, match="selection must be one of all, one_per_class"):
-        load_split(dataset_dir, "train", selection="shortest")
+        load_split(dataset_dir, "train", waypoints=5, selection="shortest")
     unfinished = tmp_path / "unfinished"
     unfinished.mkdir()
     with pytest.raises(DatasetError, match="is not a finished dataset: manifest.json is missing"):
-        load_split(unfinished, "train")
+        load_split(unfinished, "train", waypoints=5)
     (unfinished / "manifest.json").write_text('{"content_hash": "0"}', encoding="utf-8")
     with pytest.raises(DatasetError, match="is not that of a dataset"):
-        load_split(unfinished, "train")
+        load_split(unfinished, "train", waypoints=5)
 
 
 def test_file_that_was_changed_after_the_manifest_is_refused(dataset_dir: Path) -> None:
     with np.load(dataset_dir / "train.npz") as stored:
         arrays = {name: stored[name] for name in stored.files}
-    arrays["targets"][0, 0, 0] += 1e-9
+    arrays["waypoints"][0, 0] += 1e-9
     np.savez(dataset_dir / "train.npz", **arrays)
 
     with pytest.raises(DatasetError, match="does not have the content that the manifest records"):
-        load_split(dataset_dir, "train")
+        load_split(dataset_dir, "train", waypoints=5)
     # The other split is untouched.
-    assert load_split(dataset_dir, "test").planner_seeds.tolist() == [0]
+    assert load_split(dataset_dir, "test", waypoints=5).planner_seeds.tolist() == [0]

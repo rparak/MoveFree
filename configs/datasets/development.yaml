@@ -15,9 +15,15 @@ planner: planners/rrt_connect.yaml
 # label; which paths a model trains on is chosen when the dataset is loaded.
 planner_seeds: 5
 
-# Number K of waypoints of a target. A starting value; the manifest reports how
-# many targets stay collision-free at this K.
-waypoints: 16
+# The dataset stores the waypoints of every path; the number K of waypoints of a
+# target is chosen when a split is loaded (the training config will name it).
+# At generation the target of every path is made with this many waypoints and
+# checked with the evaluation margin; the manifest reports how many pass.
+checked_waypoints: 16
+
+# The safety margin with which the expert plans [m]; null is the margin of the
+# collision config, 0.01 m, with which paths are evaluated.
+expert_safety_margin: null
 
 # Split by scene: disjoint ranges of scene seeds, 1,000 scenes in all.
 splits:

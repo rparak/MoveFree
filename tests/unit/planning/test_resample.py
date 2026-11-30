@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from movefree.planning import path_length, resample_path
+from movefree.planning import fraction_deviation, path_length, resample_path
 
 # Segments of lengths 1 and 2, with a corner between them.
 PATH = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 2.0]])
@@ -105,3 +105,33 @@ def test_repeated_waypoints_and_paths_without_length() -> None:
 def test_invalid_input_is_rejected(path: np.ndarray, count: int, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         resample_path(path, count)
+
+
+def test_fraction_deviation_is_zero_for_equally_spaced_waypoints() -> None:
+    equal = np.linspace([0.0, 0.0], [3.0, 4.0], 7)
+
+    assert fraction_deviation(equal) == pytest.approx(np.zeros(7), abs=1e-12)
+    # A path without length, or with one waypoint, has nothing to deviate.
+    assert fraction_deviation(np.array([[0.5, 0.5]] * 3)).tolist() == [0.0, 0.0, 0.0]
+    assert fraction_deviation(PATH[:1]).tolist() == [0.0]
+
+
+def test_fraction_deviation_measures_the_distance_from_equal_spacing() -> None:
+    # Lengths 1 and 2: the corner lies at a third of the path, where the second of three
+    # equally spaced waypoints would lie at a half.
+    assert fraction_deviation(PATH) == pytest.approx([0.0, 1 / 2 - 1 / 3, 0.0])
+    # The 9 waypoints of the resampled path: two new ones on the short segment and four
+    # on the long one. Waypoint 3 is the corner, at 1/3 instead of 3/8.
+    deviation = fraction_deviation(resample_path(PATH, 9))
+    assert deviation[3] == pytest.approx(3 / 8 - 1 / 3)
+    assert deviation.max() == pytest.approx(3 / 8 - 1 / 3)
+    assert (deviation[0], deviation[-1]) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("path", "message"),
+    [(np.zeros(3), "expected a path of shape"), (np.array([[0.0, np.nan]]), "not finite")],
+)
+def test_fraction_deviation_rejects_invalid_paths(path: np.ndarray, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        fraction_deviation(path)

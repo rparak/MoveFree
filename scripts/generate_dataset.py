@@ -8,9 +8,12 @@ the arrays of every split in ``<split>.npz`` and, last, ``manifest.json``
 with the content hash and the statistics of the dataset
 (``movefree.learning.dataset``).
 
-Every solved path is stored, with its homotopy label, scene seed and planner
-seed. The planner runs without a time limit, so a path is a pure function of
-its two seeds and the dataset is the same on every machine.
+Every solved path is stored with its waypoints, its homotopy label, scene seed
+and planner seed; the number of waypoints of a target is chosen when a split
+is loaded. The planner runs without a time limit, so a path is a pure function
+of its two seeds and the dataset is the same on every machine. The expert can
+plan with a larger safety margin than the evaluation uses
+(``expert_safety_margin`` of the dataset config).
 
 Every query is written to disk as soon as it has finished. A folder without
 ``manifest.json`` is not a finished dataset; ``--resume`` continues it with
@@ -127,9 +130,11 @@ def worker_arguments(config: dict[str, Any]) -> tuple[Any, ...]:
         RobotModelError: If the robot model is missing or does not match its config.
             Both are ``ValueError``s.
     """
+    dataset = from_dict(DatasetConfig, config["dataset"])
     arguments = (
         *(from_dict(schema, config[name]) for name, schema in SUB_CONFIGS.items()),
-        from_dict(DatasetConfig, config["dataset"]).waypoints,
+        dataset.checked_waypoints,
+        dataset.expert_safety_margin,
         REPO_ROOT,
     )
     DatasetWorker(*arguments)
@@ -216,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         dataset_dir, config = _unfinished_dataset(args) if args.resume else _new_dataset(args)
         arguments = worker_arguments(config)
         dataset = from_dict(DatasetConfig, config["dataset"])
+        evaluation_margin = from_dict(CollisionConfig, config["collision"]).safety_margin
         code = stored_git_state(dataset_dir)
         log = QueryLog(dataset_dir / QUERIES_FILE, DatasetRecord)
     # Config, query log and robot model errors are ValueErrors.
@@ -247,11 +253,16 @@ def main(argv: list[str] | None = None) -> int:
                 dataset_dir,
                 log.read(),
                 dataset.splits,
-                dataset.waypoints,
+                dataset.checked_waypoints,
                 {
                     "name": dataset_dir.name,
                     "git_commit": code.commit,
                     "work_tree_modified": code.modified,
+                    # The margin of the expert, and that of the check of the targets.
+                    "expert_safety_margin": evaluation_margin
+                    if dataset.expert_safety_margin is None
+                    else dataset.expert_safety_margin,
+                    "evaluation_safety_margin": evaluation_margin,
                     # Of the invocation that finished the dataset; an earlier, interrupted
                     # one is not counted.
                     "generation": {
@@ -279,7 +290,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     logger.info("distinct classes per scene: %s", statistics["distinct_classes_per_scene"])
     logger.info("class changed by shortcut and prune: %s", statistics["class_changed_by_shortcut"])
-    logger.info("targets accepted by the collision checker: %s", statistics["targets_free"])
+    logger.info("path length over the straight line: %s", statistics["path_length_ratio"])
+    logger.info("smallest clearance of the targets [m]: %s", statistics["target_min_clearance_m"])
+    logger.info("targets accepted with the evaluation margin: %s", statistics["targets_free"])
     logger.info("paths per split: %s", {n: s["paths"] for n, s in manifest["splits"].items()})
     logger.info("content hash: %s", manifest["content_hash"])
     logger.info("wrote %s", dataset_dir)

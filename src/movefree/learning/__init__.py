@@ -3,6 +3,7 @@
 from movefree.learning.dataset import (
     EMPTY_SLOT,
     MANIFEST_FILE,
+    NOT_CHECKED,
     PASSAGE_NAMES,
     QUERIES_FILE,
     DatasetError,
@@ -21,6 +22,7 @@ from movefree.learning.dataset import (
 __all__ = [
     "EMPTY_SLOT",
     "MANIFEST_FILE",
+    "NOT_CHECKED",
     "PASSAGE_NAMES",
     "QUERIES_FILE",
     "DatasetError",

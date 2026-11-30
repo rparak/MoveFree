@@ -64,3 +64,30 @@ def resample_path(path: np.ndarray, count: int) -> np.ndarray:
         pieces.append(start + fractions[:, None] * (end - start))
     pieces.append(waypoints[-1:])
     return np.concatenate(pieces)
+
+
+def fraction_deviation(path: np.ndarray) -> np.ndarray:
+    """Tells how far the waypoints of a path are from being equally spaced along it.
+
+    Args:
+        path: Waypoints of shape ``(n, dof)`` with ``n >= 1`` [rad].
+
+    Returns:
+        For every waypoint the absolute difference between the fraction of the
+        length of the path at which it lies and the fraction at which it would
+        lie if the waypoints were equally spaced, ``i / (n - 1)``; shape
+        ``(n,)``, zero at both ends. A path without length, or with one
+        waypoint, gives zeros.
+
+    Raises:
+        ValueError: If the path has the wrong shape or values that are not finite.
+    """
+    waypoints = np.asarray(path, dtype=float)
+    if waypoints.ndim != _PATH_NDIM or len(waypoints) < 1:
+        raise ValueError(f"expected a path of shape (n, dof), got {waypoints.shape}")
+    if not np.all(np.isfinite(waypoints)):
+        raise ValueError("the path has values that are not finite")
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(waypoints, axis=0), axis=1))])
+    if along[-1] == 0.0:
+        return np.zeros(len(waypoints))
+    return np.abs(along / along[-1] - np.linspace(0.0, 1.0, len(waypoints)))
