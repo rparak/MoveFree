@@ -170,7 +170,7 @@ class _SceneAnalyzer:
             facts["prefix_connected"] = reachability.connected
             facts["prefix_connected_by_full_turns"] = reachability.connected_by_full_turns
             facts["prefix_slack"] = reachability.slack
-            facts["prefix_blocked_cells"] = reachability.blocked_cells
+            facts["prefix_measured_cells"] = reachability.measured_cells
             facts["prefix_cells"] = reachability.cells
         return facts
 

@@ -125,3 +125,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-30 – Unsolved scenes are tested for a proof that the goal cannot be reached
 - 2026-11-30 – The scene generator rejects goals that are proven unreachable
 - 2026-11-30 – Integration tests also on pushes to main
+- 2026-11-30 – The reachability test searches lazily
