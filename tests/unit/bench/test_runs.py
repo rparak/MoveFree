@@ -182,6 +182,27 @@ def test_digest_tells_two_modified_work_trees_apart(repository: Path) -> None:
     assert len(set(digests)) == 4
 
 
+def test_untracked_links_and_nested_repositories_do_not_break_the_digest(
+    repository: Path, tmp_path: Path
+) -> None:
+    (repository / "broken").symlink_to(repository / "missing")
+    first = git_state(repository).digest
+    (repository / "broken").unlink()
+    (repository / "broken").symlink_to(repository / "elsewhere")
+    second = git_state(repository).digest
+    (repository / "to_directory").symlink_to(tmp_path)
+    nested = repository / "nested"
+    nested.mkdir()
+    git(nested, "init", "--quiet")
+    (nested / "file.txt").write_text("x\n", encoding="utf-8")
+    git(nested, "add", "file.txt")
+    git(nested, "commit", "--quiet", "-m", "nested")
+    third = git_state(repository).digest
+
+    # Another target of a link and a new entry both change the digest.
+    assert len({first, second, third}) == 3
+
+
 def test_git_state_outside_a_repository_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(RunError, match="git rev-parse HEAD failed"):
         git_state(tmp_path)

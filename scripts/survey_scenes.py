@@ -179,28 +179,46 @@ def _survey_all(pending: list[Scene], log: QueryLog, workers: int, configs: Conf
         if written % report_every == 0:
             logger.info("%d of %d queries", written, total)
 
-    for process in processes:
-        process.start()
-    try:
-        while written < total:
-            try:
-                write(finished.get(timeout=POLL_INTERVAL_S))
-            except queue.Empty:
-                died = [process.exitcode for process in processes if process.exitcode]
-                if died:
-                    raise SurveyError(f"a worker died with exit code {died[0]}") from None
-    except KeyboardInterrupt:
-        # Keep what has finished already and has not been read yet.
+    def write_what_has_arrived() -> None:
         while True:
             try:
                 write(finished.get_nowait())
             except queue.Empty:
-                break
-        raise
+                return
+
+    # Ctrl-C only sets a flag, which the loop below reads between two queries; an
+    # exception at an arbitrary point could leave a queue half read.
+    interrupted = False
+
+    def interrupt(*_: object) -> None:
+        nonlocal interrupted
+        interrupted = True
+
+    previous_handler = signal.signal(signal.SIGINT, interrupt)
+    try:
+        for process in processes:
+            process.start()
+        while written < total and not interrupted:
+            try:
+                write(finished.get(timeout=POLL_INTERVAL_S))
+            except queue.Empty:
+                if not any(process.is_alive() for process in processes):
+                    raise SurveyError("all workers ended before the survey was finished") from None
+            died = [process.exitcode for process in processes if process.exitcode]
+            if died:
+                # A worker that failed has sent its traceback; writing it raises the error.
+                write_what_has_arrived()
+                raise SurveyError(f"a worker died with exit code {died[0]}")
+        if interrupted:
+            # Keep what has finished already and has not been read yet.
+            write_what_has_arrived()
+            raise KeyboardInterrupt
     finally:
-        for process in processes:
+        signal.signal(signal.SIGINT, previous_handler)
+        started = [process for process in processes if process.pid is not None]
+        for process in started:
             process.terminate()
-        for process in processes:
+        for process in started:
             process.join()
         # Nothing is read from the queues any more; do not wait for them at exit.
         scenes.cancel_join_thread()
@@ -343,6 +361,9 @@ def main(argv: list[str] | None = None) -> int:
     resume_hint = f"continue with: python scripts/{Path(__file__).name} --resume {run_dir}"
     with log:
         try:
+            if (run_dir / METRICS_FILE).exists():
+                # Another survey finished the run between the first look and the lock.
+                raise SurveyError(f"{run_dir} is finished: it has {METRICS_FILE}")
             pending = pending_queries(
                 range(first, first + count), config["planner_seeds"], log.read()
             )
@@ -354,14 +375,15 @@ def main(argv: list[str] | None = None) -> int:
             _survey_all(pending, log, args.workers, configs)
         except (SurveyError, ValueError) as err:
             logger.error("error: %s", err)
-            logger.error(resume_hint)
+            if not (run_dir / METRICS_FILE).exists():
+                logger.error(resume_hint)
             return 1
         except KeyboardInterrupt:
             logger.error("interrupted; %s", resume_hint)
             return 1
         metrics = summarize(log.read())
+        write_json(run_dir / METRICS_FILE, metrics)
 
-    write_json(run_dir / METRICS_FILE, metrics)
     logger.info("queries: %s", metrics["queries"])
     logger.info("solvability: %s", metrics["solvability"])
     logger.info("passages: %s", metrics["passages"])

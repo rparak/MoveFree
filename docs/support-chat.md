@@ -110,3 +110,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-30 – Scene surveys and run folders
 - 2026-11-30 – Shortcut and prune: prune, 50 random shortcuts, prune
 - 2026-11-30 – Surveys write every query at once and can be resumed
+- 2026-11-30 – Unsolved scenes are tested for a proof that the goal cannot be reached

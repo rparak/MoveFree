@@ -1,6 +1,7 @@
-"""Benchmark, metrics, homotopy labels, scene surveys and run folders."""
+"""Benchmark, metrics, homotopy labels, scene surveys, reachability and run folders."""
 
 from movefree.bench.homotopy import Passage, classify_passage, homotopy_class, tool_path
+from movefree.bench.reachability import PrefixReachability, prefix_reachability
 from movefree.bench.runs import (
     GitState,
     RunError,
@@ -17,6 +18,7 @@ from movefree.bench.survey import (
     QueryRecord,
     SceneSurveyor,
     pending_queries,
+    read_queries,
     summarize,
 )
 
@@ -24,6 +26,7 @@ __all__ = [
     "NO_SCENE",
     "GitState",
     "Passage",
+    "PrefixReachability",
     "QueryLog",
     "QueryLogError",
     "QueryRecord",
@@ -35,6 +38,8 @@ __all__ = [
     "git_state",
     "homotopy_class",
     "pending_queries",
+    "prefix_reachability",
+    "read_queries",
     "stored_git_state",
     "summarize",
     "tool_path",

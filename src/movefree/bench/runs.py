@@ -103,7 +103,11 @@ class GitState:
             so that the commit alone does not describe the code.
         digest: Hash of those modifications, which tells two modified work
             trees apart; ``None`` for a clean work tree, and for a modified
-            one of a run that was made before digests were stored.
+            one of a run that was made before digests were stored. It covers
+            the changes of tracked files against the commit and the content
+            of untracked files that git does not ignore. It also changes when
+            an untracked file is added to the index, although the code is
+            the same.
     """
 
     commit: str
@@ -126,12 +130,27 @@ def git_state(repo_root: Path) -> GitState:
     commit = _git(repo_root, "rev-parse", "HEAD").decode().strip()
     if not _git(repo_root, "status", "--porcelain"):
         return GitState(commit=commit, modified=False, digest=None)
-    digest = hashlib.sha256(_git(repo_root, "diff", "HEAD", "--binary"))
+    # Without the diff tools of the user, so that the digest depends on the files only.
+    changes = _git(repo_root, "diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv")
+    digest = hashlib.sha256(changes)
     untracked = _git(repo_root, "ls-files", "--others", "--exclude-standard", "-z")
     for name in sorted(filter(None, untracked.split(b"\0"))):
         digest.update(name + b"\0")
-        digest.update(hashlib.sha256((Path(repo_root) / os.fsdecode(name)).read_bytes()).digest())
+        digest.update(_untracked_content(Path(repo_root) / os.fsdecode(name)))
     return GitState(commit=commit, modified=True, digest=digest.hexdigest())
+
+
+def _untracked_content(path: Path) -> bytes:
+    """Hash of what an untracked entry holds: a file, a link or a nested repository."""
+    try:
+        if path.is_symlink():
+            return hashlib.sha256(b"link:" + os.fsencode(os.readlink(path))).digest()
+        if path.is_dir():
+            # git lists a nested repository by its directory; its name stands for it.
+            return hashlib.sha256(b"directory").digest()
+        return hashlib.sha256(path.read_bytes()).digest()
+    except OSError as err:
+        raise RunError(f"cannot read the untracked file {path}: {err}") from err
 
 
 def stored_git_state(run_dir: Path) -> GitState:

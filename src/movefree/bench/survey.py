@@ -104,14 +104,17 @@ class QueryLog:
         self._path = Path(path)
         self._file = self._path.open("ab")
         try:
-            fcntl.flock(self._file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as err:
+            try:
+                fcntl.flock(self._file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as err:
+                raise QueryLogError(f"{self._path} is in use by another survey") from err
+            content = self._path.read_bytes()
+            complete = content.rfind(b"\n") + 1
+            if complete < len(content):
+                os.truncate(self._path, complete)
+        except BaseException:
             self._file.close()
-            raise QueryLogError(f"{self._path} is in use by another survey") from err
-        content = self._path.read_bytes()
-        complete = content.rfind(b"\n") + 1
-        if complete < len(content):
-            os.truncate(self._path, complete)
+            raise
 
     def __enter__(self) -> QueryLog:
         return self
@@ -132,23 +135,7 @@ class QueryLog:
         Raises:
             QueryLogError: If a line is not a query record, or a query occurs twice.
         """
-        records = []
-        seen = set()
-        lines = self._path.read_text(encoding="utf-8").splitlines()
-        for number, line in enumerate(lines, start=1):
-            try:
-                record = from_dict(QueryRecord, json.loads(line), source=str(self._path))
-            except (json.JSONDecodeError, ConfigError) as err:
-                raise QueryLogError(f"{self._path}: line {number} is not a query: {err}") from err
-            key = (record.scene_seed, record.planner_seed)
-            if key in seen:
-                raise QueryLogError(
-                    f"{self._path}: line {number} repeats the query of scene seed {key[0]} "
-                    f"and planner seed {key[1]}"
-                )
-            seen.add(key)
-            records.append(record)
-        return records
+        return read_queries(self._path)
 
     def append(self, record: QueryRecord) -> None:
         """Adds a finished query and makes sure it is on disk.
@@ -160,6 +147,41 @@ class QueryLog:
         self._file.write(line.encode("utf-8") + b"\n")
         self._file.flush()
         os.fsync(self._file.fileno())
+
+
+def read_queries(path: Path) -> list[QueryRecord]:
+    """Reads the finished queries of a query log without opening it for writing.
+
+    Args:
+        path: File of the log.
+
+    Returns:
+        The records in the order in which they were written.
+
+    Raises:
+        QueryLogError: If the file cannot be read, a line is not a query
+            record, or a query occurs twice.
+    """
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as err:
+        raise QueryLogError(f"cannot read {path}: {err}") from err
+    records = []
+    seen = set()
+    for number, line in enumerate(lines, start=1):
+        try:
+            record = from_dict(QueryRecord, json.loads(line), source=str(path))
+        except (json.JSONDecodeError, ConfigError) as err:
+            raise QueryLogError(f"{path}: line {number} is not a query: {err}") from err
+        key = (record.scene_seed, record.planner_seed)
+        if key in seen:
+            raise QueryLogError(
+                f"{path}: line {number} repeats the query of scene seed {key[0]} "
+                f"and planner seed {key[1]}"
+            )
+        seen.add(key)
+        records.append(record)
+    return records
 
 
 def pending_queries(
