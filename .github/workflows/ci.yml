@@ -49,3 +49,51 @@ jobs:
 
       - name: Unit tests
         run: pytest tests/unit
+
+  integration:
+    name: Integration tests (ubuntu-latest)
+    # Only for pull requests into main: the phase branches reach main this way.
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install CPU-only PyTorch
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install MoveFree
+        run: python -m pip install -e ".[dev]"
+
+      # The robot config pins the model to a commit, so its hash identifies the files.
+      # A cache saved by a pull-request run is visible only to later runs of the same
+      # pull request (docs/DECISIONS.md).
+      - name: Restore robot model cache
+        id: model-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: third_party
+          key: robot-model-${{ hashFiles('configs/robots/*.yaml') }}
+
+      # Verifies cached files against their hashes and downloads only what is missing.
+      - name: Fetch robot model
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/fetch_models.py
+
+      # Saved right after the download, so a failing test does not lose the cache.
+      - name: Save robot model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: third_party
+          key: ${{ steps.model-cache.outputs.cache-primary-key }}
+
+      - name: Integration tests
+        run: pytest tests/integration

@@ -2,14 +2,14 @@
 Updated: 2026-11-30
 
 ## Current phase
-Phase 1 – Scene and collision checker (delivered on the branch `phase-1-scene-collision`; waiting for the owner's pull request)
+Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`)
 
 ## Phases
 | Phase | Status | Note |
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
-| 1. Scene and collision checker | done | on the branch `phase-1-scene-collision`, not yet merged; solvability of the scenes is measured in phase 2 |
-| 2. Expert, dataset and benchmark | pending | (1) measure the homotopy class distribution (left / right / over) as soon as RRT-Connect runs, and adjust the obstacle ranges if one class is strongly underrepresented; (2) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
+| 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`); solvability of the scenes is measured in phase 2 |
+| 2. Expert, dataset and benchmark | in progress | (1) measure the homotopy class distribution (left / right / over) as soon as RRT-Connect runs, and adjust the obstacle ranges if one class is strongly underrepresented; (2) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | |
@@ -37,8 +37,7 @@ Phase 1 – Scene and collision checker (delivered on the branch `phase-1-scene-
 - Collision checker fixed before the commit: MuJoCo reports a link that passes through a thin plate as not colliding, so the checker now tests the link axis against every obstacle box itself. Found by the reviewer agent; 40 of 300 OOD scenes had been affected. Over 4,000 scenes generated afterwards, independent geometry finds no start or goal closer than the safety margin to an obstacle.
 
 ## Next step
-- Owner: push `phase-1-scene-collision`, open the pull request and merge it after CI is green.
-- Phase 2 on the branch `phase-2-expert-dataset-benchmark`: RRT-Connect on the shared collision checker with `configs/planners/rrt_connect.yaml`, then shortcut and prune, then the solvability measurement of the scene ranges, homotopy labels and their distribution, dataset generation with manifest, spline + TOPP-RA with the limit check, and the benchmark script.
+- Phase 2 on the branch `phase-2-expert-dataset`: RRT-Connect on the shared collision checker with `configs/planners/rrt_connect.yaml`, then shortcut and prune, then the solvability measurement of the scene ranges, homotopy labels and their distribution, dataset generation with manifest, spline + TOPP-RA with the limit check, and the benchmark script.
 
 ## Known issues
 - Whether most scenes are solvable by RRT-Connect is unknown until the planner exists. The scene ranges, the start and goal ranges and the safety margin of 0.01 m are starting values.

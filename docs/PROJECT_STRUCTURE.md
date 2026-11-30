@@ -35,7 +35,7 @@ movefree/
 ├── pyproject.toml                # dependencies, Ruff, pytest (mujoco>=4.0,<5)
 ├── .gitignore
 │
-├── .github/workflows/ci.yml      # Ruff + unit tests on every push and pull request
+├── .github/workflows/ci.yml      # Ruff + unit tests on every push and pull request; integration tests on pull requests to main
 │
 ├── .claude/
 │   ├── skills/
@@ -85,8 +85,8 @@ movefree/
 │   └── repro_mujoco_box_capsule.py # plain-MuJoCo reproduction of a distance issue, for an upstream report
 │
 ├── tests/
-│   ├── unit/                     # fast tests, run in CI
-│   ├── integration/              # full pipeline on small scenes, run locally
+│   ├── unit/                     # fast tests, run in CI on every push and pull request
+│   ├── integration/              # full pipeline on small scenes, run locally and in CI on pull requests to main
 │   └── fixtures/                 # fixed scenes with known collision outcomes, analytic test arm
 │
 ├── third_party/mujoco_menagerie/ # downloaded, not committed; keeps its own LICENSE
@@ -109,8 +109,8 @@ movefree/
 |---|---|
 | Configuration | YAML in `configs/`, loaded with `PyYAML` into typed dataclasses; unknown keys and invalid values raise an error |
 | Code style | PEP 8, Google docstrings, type hints, Ruff (lint + format) |
-| Tests | pytest; unit tests in CI, integration tests locally; collision checker covered by fixtures with known outcomes |
-| CI | GitHub Actions: Ruff + unit tests on every push and pull request |
+| Tests | pytest; unit tests in CI on every push and pull request, integration tests locally and in CI on pull requests to `main`; collision checker covered by fixtures with known outcomes and by the oracle test; a unit test fails if `docs/support-chat.md` differs from the output of its script |
+| CI | GitHub Actions: Ruff + unit tests on every push and pull request (ubuntu-latest and macos-latest); integration tests on pull requests to `main` (ubuntu-latest, robot model cached) |
 | Reproducibility | explicit seeds; datasets with manifest and content hash; every run stores config, commit, dataset version and environment |
 | Shared components | one collision checker, one expert pipeline (also the RRT baseline), one post-processing, one benchmark script |
 | Long runs | dataset generation, training and ablations run overnight on all CPU cores |
@@ -149,13 +149,14 @@ Load the project-manager skill.
 ## Rules
 - Nothing outside the scope in docs/PROJECT.md; ideas go to docs/BACKLOG.md.
 - Before a commit: unit tests pass, Ruff is clean, review by the reviewer agent.
+- From phase 2 on: the reviewer agent runs after each module or major change, with a narrow brief, not once on the whole phase; each reviewed increment is committed on the phase branch.
 - From phase 1 on: work on one branch per phase (e.g. phase-1-scene-collision); never commit directly to main and never push.
 - Never merge into main. At the end of a phase: commit on the phase branch and tell the owner; the owner pushes the branch, opens a pull request on GitHub and merges it after CI is green.
 - Datasets only through scripts/generate_dataset.py, experiments only through scripts/, outputs only to data/ and runs/.
 - Never overwrite an existing dataset or run.
 
 ## Commands
-- Tests: `pytest tests/unit` (CI), `pytest tests/` (full)
+- Tests: `pytest tests/unit` (CI, every push), `pytest tests/integration` (CI, pull requests to main), `pytest tests/` (full)
 - Lint: `ruff check . && ruff format --check .`
 - Models: `python scripts/fetch_models.py`
 - Dataset: `python scripts/generate_dataset.py --config ...`
@@ -305,8 +306,8 @@ A list of findings sorted by severity: file, line, problem, suggested fix.
 ```
 Start        → project-manager: PROGRESS.md → phase and next step
 Development  → main agent, conventions from CLAUDE.md
-Review       → reviewer: tests, replay, findings → fixes by the main agent
-Commit       → unit tests + Ruff green; CI repeats the checks on push
+Review       → reviewer after each module or major change: tests, replay, findings → fixes by the main agent
+Commit       → unit tests + Ruff green; CI repeats the checks on push and runs the integration tests on the pull request to main
 Long runs    → started in the evening (experiment-runner or scripts directly)
 End          → project-manager: PROGRESS.md, DECISIONS.md, make_support_chat.py
 ```
