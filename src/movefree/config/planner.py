@@ -40,8 +40,9 @@ class ShortcutConfig:
     """Parameters of the random shortcut.
 
     Attributes:
-        max_iterations: Number of random shortcuts that are tried on a path,
-            between the two prune steps.
+        max_iterations: Number of iterations of the random shortcut, between
+            the two prune steps. Each draws two points on the path and tries
+            to join them, unless both lie on the same segment.
     """
 
     max_iterations: int

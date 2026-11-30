@@ -67,8 +67,8 @@ def shortcut_and_prune(
         input. Without a time limit it is a pure function of the seed.
 
     Raises:
-        ValueError: If the path has fewer than two waypoints, or if the time
-            budget is negative or not a number.
+        ValueError: If the path has fewer than two waypoints or a value that
+            is not finite, or if the time budget is negative or not a number.
     """
     deadline = _deadline(time_budget)
 
@@ -94,7 +94,8 @@ def shortcut(
         checker: Collision checker of the scene.
         path: Waypoints of shape ``(n, dof)`` with ``n >= 2`` [rad], whose
             segments the checker accepts.
-        config: Parameters of the shortcut.
+        config: Parameters of the shortcut. An iteration whose two points fall
+            on the same segment tries nothing.
         seed: Seed of the random choice of the points.
         time_budget: Wall-clock time after which no further shortcut is tried
             [s]; ``math.inf`` means no time limit.
@@ -104,15 +105,15 @@ def shortcut(
         input. Without a time limit it is a pure function of the seed.
 
     Raises:
-        ValueError: If the path has fewer than two waypoints, or if the time
-            budget is negative or not a number.
+        ValueError: If the path has fewer than two waypoints or a value that
+            is not finite, or if the time budget is negative or not a number.
     """
     path = _without_repeats(_as_path(path))
     deadline = _deadline(time_budget)
     rng = np.random.default_rng(seed)
     for _ in range(config.max_iterations):
-        if time.perf_counter() >= deadline:
-            break
+        if len(path) == _PATH_MIN_WAYPOINTS or time.perf_counter() >= deadline:
+            break  # One straight segment cannot be shortened.
         cumulative = np.concatenate(
             [[0.0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
         )
@@ -157,8 +158,8 @@ def prune(checker: CollisionChecker, path: np.ndarray, *, time_budget: float) ->
         A subset of the waypoints, in order, with the same ends.
 
     Raises:
-        ValueError: If the path has fewer than two waypoints, or if the time
-            budget is negative or not a number.
+        ValueError: If the path has fewer than two waypoints or a value that
+            is not finite, or if the time budget is negative or not a number.
     """
     path = _without_repeats(_as_path(path))
     deadline = _deadline(time_budget)
@@ -185,17 +186,23 @@ def _deadline(time_budget: float) -> float:
 
 
 def _as_path(path: np.ndarray) -> np.ndarray:
-    """Checks the shape of a path and returns it as a float array."""
+    """Checks the shape and the values of a path and returns it as a float array."""
     array = np.asarray(path, dtype=float)
     if array.ndim != _PATH_NDIM or len(array) < _PATH_MIN_WAYPOINTS:
         raise ValueError(
             f"expected a path of shape (n, dof) with n >= {_PATH_MIN_WAYPOINTS}, got {array.shape}"
         )
+    if not np.all(np.isfinite(array)):
+        raise ValueError("expected a path of finite values")
     return array
 
 
 def _segment_at(cumulative: np.ndarray, distance: float) -> int:
-    """Index of the segment that holds the point at a distance along the path."""
+    """Index of the segment that holds the point at a distance along the path.
+
+    A point at a waypoint belongs to the segment that starts there; the end of
+    the path belongs to the last segment.
+    """
     segment = int(np.searchsorted(cumulative, distance, side="right")) - 1
     return min(segment, len(cumulative) - 2)
 
@@ -203,10 +210,14 @@ def _segment_at(cumulative: np.ndarray, distance: float) -> int:
 def _point_at(
     path: np.ndarray, cumulative: np.ndarray, segment: int, distance: float
 ) -> np.ndarray:
-    """Point of a segment at a distance along the path."""
-    length = cumulative[segment + 1] - cumulative[segment]
-    fraction = (distance - cumulative[segment]) / length
-    return path[segment] + fraction * (path[segment + 1] - path[segment])
+    """Point of a segment at a distance along the path, never beyond the ends of the segment."""
+    offset = path[segment + 1] - path[segment]
+    length = float(np.linalg.norm(offset))
+    if length == 0.0:
+        # Shorter than the smallest number whose square is not zero.
+        return path[segment].copy()
+    fraction = min(max((distance - cumulative[segment]) / length, 0.0), 1.0)
+    return path[segment] + fraction * offset
 
 
 def _without_repeats(path: np.ndarray) -> np.ndarray:

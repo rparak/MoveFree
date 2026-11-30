@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import types
+import zlib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -338,3 +339,159 @@ def test_shortcut_and_prune_without_time_returns_the_path(make_checker: MakeChec
     assert np.array_equal(shortcut_and_prune(checker, path, CONFIG, seed=0, time_budget=0.0), path)
     with pytest.raises(ValueError, match="time_budget must not be negative"):
         shortcut_and_prune(checker, path, CONFIG, seed=0, time_budget=-1.0)
+
+
+class RecordingChecker:
+    """Accepts a segment by a hash of its two ends and remembers what it accepted.
+
+    A piece of an accepted segment is a different segment for this checker, as it can be
+    for the real one, which samples every segment anew.
+    """
+
+    def __init__(self) -> None:
+        self.accepted: set[tuple[bytes, bytes]] = set()
+
+    def is_segment_free(self, q_from: np.ndarray, q_to: np.ndarray) -> bool:
+        ends = (np.asarray(q_from).tobytes(), np.asarray(q_to).tobytes())
+        free = zlib.crc32(ends[0] + ends[1]) % 4 != 0
+        if free:
+            self.accepted.add(ends)
+        return free
+
+
+def test_every_segment_of_a_result_was_accepted_as_exactly_that_segment() -> None:
+    rng = np.random.default_rng(0)
+    shortcuts = 0
+    for trial in range(200):
+        path = rng.uniform(-1.0, 1.0, size=(int(rng.integers(3, 9)), 3))
+        given = {(a.tobytes(), b.tobytes()) for a, b in zip(path[:-1], path[1:], strict=True)}
+        for shorten_path in (shortcut, shortcut_and_prune):
+            checker = RecordingChecker()
+
+            result = shorten_path(checker, path, CONFIG, seed=trial, time_budget=NO_TIME_LIMIT)
+
+            assert result[0].tolist() == path[0].tolist()
+            assert result[-1].tolist() == path[-1].tolist()
+            assert path_length(result) <= path_length(path) + 1e-12
+            segments = {
+                (a.tobytes(), b.tobytes()) for a, b in zip(result[:-1], result[1:], strict=True)
+            }
+            # A segment of the input, or one the checker accepted with these two ends.
+            assert segments <= given | checker.accepted
+            shortcuts += len(segments - given)
+    assert shortcuts > 200
+
+
+def test_shortcut_of_one_segment_and_of_repeated_waypoints(make_checker: MakeChecker) -> None:
+    _, _, checker = make_checker(PLATE)
+    doubled = np.repeat(with_midpoints(AROUND_THE_PLATE, 3), 2, axis=0)
+
+    same_place = shortcut(
+        checker, np.array([LEFT, LEFT]), CONFIG, seed=0, time_budget=NO_TIME_LIMIT
+    )
+    one_segment = shortcut(
+        checker, np.array([LEFT, LEFT + 0.1]), CONFIG, seed=0, time_budget=NO_TIME_LIMIT
+    )
+    shortened = shortcut(checker, doubled, CONFIG, seed=0, time_budget=NO_TIME_LIMIT)
+
+    assert same_place.tolist() == [LEFT.tolist(), LEFT.tolist()]
+    assert one_segment.tolist() == [LEFT.tolist(), (LEFT + 0.1).tolist()]
+    # No waypoint repeats its predecessor, and the path is as valid as without the repeats.
+    assert np.all(np.any(np.diff(shortened, axis=0) != 0.0, axis=1))
+    assert every_segment_is_accepted(checker, shortened)
+    assert path_length(shortened) < path_length(doubled)
+
+
+def test_one_segment_is_returned_without_asking_the_checker() -> None:
+    checker = RecordingChecker()
+    path = np.array([LEFT, RIGHT])
+
+    result = shortcut(checker, path, ShortcutConfig(1000), seed=0, time_budget=NO_TIME_LIMIT)
+
+    assert np.array_equal(result, path)
+    assert checker.accepted == set()
+
+
+def test_point_on_a_path_by_its_distance_from_the_start() -> None:
+    path = np.array([[0.0, 0.0], [3.0, 4.0], [3.0, 6.0], [3.0, 6.0 + 1e-200]])
+    # The last segment is too short to change the sum.
+    cumulative = np.array([0.0, 5.0, 7.0, 7.0])
+
+    def point(distance: float) -> list[float]:
+        segment = shorten._segment_at(cumulative, distance)
+        return shorten._point_at(path, cumulative, segment, distance).tolist()
+
+    assert shorten._segment_at(cumulative, 0.0) == 0
+    assert shorten._segment_at(cumulative, 4.999) == 0
+    # A point at a waypoint belongs to the segment that starts there.
+    assert shorten._segment_at(cumulative, 5.0) == 1
+    # The end of the path belongs to the last segment, also when that is very short.
+    assert shorten._segment_at(cumulative, 7.0) == 2
+    assert point(0.0) == [0.0, 0.0]
+    assert point(2.5) == [1.5, 2.0]
+    assert point(5.0) == [3.0, 4.0]
+    assert point(6.0) == [3.0, 5.0]
+    assert point(7.0) == [3.0, 6.0]
+
+
+def test_time_budget_stops_the_pruning_midway(
+    make_checker: MakeChecker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, checker = make_checker(PLATE)
+    path = with_midpoints(AROUND_THE_PLATE, 4)
+    complete = prune(checker, path, time_budget=NO_TIME_LIMIT)
+    ticks = iter(range(10**6))
+    monkeypatch.setattr(
+        shorten, "time", types.SimpleNamespace(perf_counter=lambda: float(next(ticks)))
+    )
+
+    # The clock advances by one second per reading, and it is read before every segment
+    # that is tried. From the start six waypoints are tried in vain before the middle of
+    # the raised stretch is reached with the seventh; then the time is over.
+    partial = prune(checker, path, time_budget=7.5)
+
+    assert len(complete) < len(partial) < len(path)
+    assert partial[0].tolist() == LEFT.tolist() and partial[-1].tolist() == RIGHT.tolist()
+    positions = [path.tolist().index(q) for q in partial.tolist()]
+    assert positions == sorted(positions)
+    # Waypoints are dropped at the start only; from where the time ran out all are kept.
+    gaps = np.diff(positions)
+    first_kept_run = int(np.argmax(gaps == 1))
+    assert np.any(gaps > 1)
+    assert np.all(gaps[first_kept_run:] == 1)
+    assert every_segment_is_accepted(checker, partial)
+
+
+def test_shortcut_and_prune_shares_one_time_budget(
+    make_checker: MakeChecker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, checker = make_checker(PLATE)
+    path = with_midpoints(AROUND_THE_PLATE, 4)
+    reads = []
+
+    def perf_counter() -> float:
+        reads.append(1)
+        return float(len(reads))
+
+    monkeypatch.setattr(shorten, "time", types.SimpleNamespace(perf_counter=perf_counter))
+    budget = 200.0
+
+    result = shortcut_and_prune(checker, path, ShortcutConfig(10**6), seed=0, time_budget=budget)
+
+    # The clock advances by one second per reading. The first prune finishes within the
+    # budget, the shortcut uses up the rest, and the last prune finds no time left: it
+    # reads the clock once per waypoint and tries nothing. Three budgets of 200 s, one
+    # per step, would take more than 400 readings.
+    assert len(reads) <= budget + len(path) + 10
+    assert result[0].tolist() == LEFT.tolist() and result[-1].tolist() == RIGHT.tolist()
+    assert every_segment_is_accepted(checker, result)
+
+
+def test_path_with_a_value_that_is_not_finite_is_rejected(make_checker: MakeChecker) -> None:
+    _, _, checker = make_checker()
+    path = np.array([LEFT, [0.0, math.nan, 0.0], RIGHT])
+
+    with pytest.raises(ValueError, match="expected a path of finite values"):
+        shortcut(checker, path, CONFIG, seed=0, time_budget=NO_TIME_LIMIT)
+    with pytest.raises(ValueError, match="expected a path of finite values"):
+        prune(checker, path[[0, 1]], time_budget=NO_TIME_LIMIT)
