@@ -1,0 +1,71 @@
+# Rendering of scenes and motions: scripts/replay.py and movefree.viz.
+# Schema: movefree.config.RenderConfig. Units: rad, m, s; colours as "#rrggbb".
+# Everything that decides the look of a rendered scene is in this file; plots
+# take the colours of the homotopy classes from palette.passages.
+
+image:
+  width: 1280
+  height: 960
+  # Multisample anti-aliasing of the offscreen buffer, samples per pixel.
+  antialiasing_samples: 8
+  shadow_map_size: 8192
+
+# The fixed default camera. It looks at a point above the robot base, from the
+# front right and from above: in the picture the world x-axis points toward the
+# viewer and to the left, the y-axis away from the viewer and to the left.
+camera:
+  lookat: [0.0, 0.0, 0.35]
+  distance: 2.2
+  azimuth: 2.356194490192345 # 135 deg
+  elevation: -0.3839724354387525 # -22 deg, looking down
+  field_of_view: 0.7853981633974483 # 45 deg
+
+# Ambient light, a fill light at the camera without shadows, and a directional
+# key light from above that casts the shadows.
+lighting:
+  ambient: 0.45
+  fill: 0.35
+  key: 0.55
+  key_specular: 0.15
+  key_direction: [-0.4, 0.4, -1.0]
+
+palette:
+  background: "#ffffff"
+  floor: "#f4f5f6"
+  floor_grid: "#dbdee2"
+  # The box: a dark neutral, so that no path colour is mistaken for it.
+  obstacle: "#454d5c"
+  obstacle_opacity: 0.8
+  # The robot at the goal configuration: one light tint, see-through. The robot
+  # at the start keeps the colours of its model.
+  ghost: "#8594a8"
+  ghost_opacity: 0.35
+  raw_path: "#9aa0a6"
+  unlabelled_path: "#5f6368"
+  # Homotopy labels, in this fixed order. The four colours pass the checks for
+  # neighbours in this order (lightness band, chroma, separation under simulated
+  # protanopia and deuteranopia, separation in normal vision); orange, aqua and
+  # yellow have less than 3:1 contrast on white, so a plot labels its marks.
+  passages:
+    left: "#257de0"
+    right: "#f47230"
+    over: "#00b894"
+    under: "#f2a600"
+  # A waypoint marker is this much darker than its path.
+  waypoint_shade: 0.55
+
+overlay:
+  floor_grid_spacing: 0.25
+  # Pixels of the texture of one grid cell; its border, about two pixels wide,
+  # is the grid line: about 4 mm here. Fewer pixels give a thicker line.
+  floor_grid_cell_pixels: 128
+  path_radius: 0.005
+  raw_path_radius: 0.0025
+  waypoint_radius: 0.016
+
+# Until the spline and the time parametrization exist, a path is played back at
+# a constant speed along its straight joint-space segments.
+playback:
+  joint_speed: 1.5
+  frames_per_second: 30
+  hold_time: 0.5

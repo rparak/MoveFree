@@ -21,8 +21,9 @@ from movefree.scenes.scene import Obstacle
 FLOOR_GEOM_NAME = "floor"
 OBSTACLE_GEOM_PREFIX = "obstacle_"
 
-# Spacing of the grid drawn on the floor plane [m]; it affects rendering only,
-# a MuJoCo plane is infinite.
+# Third size of the floor plane [m]: for MuJoCo the spacing of the grid that its
+# default drawing of a plane uses. A plane is infinite, so the value changes no
+# geometry; rendered scenes draw their own grid (movefree.viz).
 _FLOOR_GRID_SPACING = 0.05
 
 
@@ -31,20 +32,24 @@ def obstacle_geom_name(index: int) -> str:
     return f"{OBSTACLE_GEOM_PREFIX}{index}"
 
 
-def build_scene_model(
+def build_scene_spec(
     robot: RobotConfig,
     obstacles: Sequence[Obstacle],
     root: Path,
     *,
     with_visuals: bool = False,
-) -> mujoco.MjModel:
-    """Compiles the model of a scene.
+) -> mujoco.MjSpec:
+    """Describes the model of a scene, before it is compiled.
 
-    The floor is the plane z = 0 of the world frame. Every obstacle becomes a
-    static box geom named by ``obstacle_geom_name``. If the robot config sets
+    The floor is the plane z = 0 of the world frame, a geom named
+    ``FLOOR_GEOM_NAME``. Every obstacle becomes a static box geom named by
+    ``obstacle_geom_name``. If the robot config sets
     ``collision.cylinders_as_capsules``, every collision cylinder of the robot
     becomes a capsule of the same radius and half length; visual geoms are
     left as they are.
+
+    Rendering adds lights and materials to the result before it compiles it
+    (``movefree.viz``); everything else uses ``build_scene_model``.
 
     Args:
         robot: Robot config; its MJCF is loaded unchanged.
@@ -54,7 +59,7 @@ def build_scene_model(
             does not need them, and compiling without them is much faster.
 
     Returns:
-        The compiled model.
+        The editable model description.
 
     Raises:
         RobotModelError: If the robot MJCF is missing.
@@ -80,4 +85,29 @@ def build_scene_model(
             size=[extent / 2.0 for extent in obstacle.size],
             quat=[math.cos(obstacle.yaw / 2.0), 0.0, 0.0, math.sin(obstacle.yaw / 2.0)],
         )
-    return spec.compile()
+    return spec
+
+
+def build_scene_model(
+    robot: RobotConfig,
+    obstacles: Sequence[Obstacle],
+    root: Path,
+    *,
+    with_visuals: bool = False,
+) -> mujoco.MjModel:
+    """Compiles the model of a scene, as ``build_scene_spec`` describes it.
+
+    Args:
+        robot: Robot config; its MJCF is loaded unchanged.
+        obstacles: Obstacles of the scene.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+        with_visuals: Keep the visual meshes of the robot. Collision checking
+            does not need them, and compiling without them is much faster.
+
+    Returns:
+        The compiled model.
+
+    Raises:
+        RobotModelError: If the robot MJCF is missing.
+    """
+    return build_scene_spec(robot, obstacles, root, with_visuals=with_visuals).compile()

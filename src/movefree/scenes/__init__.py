@@ -16,6 +16,7 @@ from movefree.scenes.model import (
     FLOOR_GEOM_NAME,
     OBSTACLE_GEOM_PREFIX,
     build_scene_model,
+    build_scene_spec,
     obstacle_geom_name,
 )
 from movefree.scenes.scene import Obstacle, ObstaclePlacement, Scene, SceneRejections
@@ -32,6 +33,7 @@ __all__ = [
     "SceneGenerator",
     "SceneRejections",
     "build_scene_model",
+    "build_scene_spec",
     "canonical_yaw",
     "encode_scene",
     "encoding_size",

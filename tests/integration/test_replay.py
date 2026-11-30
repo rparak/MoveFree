@@ -1,0 +1,194 @@
+"""The replay script end to end, on the UR5e with the shipped scene configs."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+from matplotlib import image as mpl_image
+
+from movefree.config import RobotConfig
+
+RunScript = Callable[..., subprocess.CompletedProcess]
+
+# Two renders of the same scene can differ by one of 255 levels in a few pixels; a
+# visible change is far above that.
+ROUNDING = 2 / 255
+VISIBLE = 8 / 255
+
+
+def difference(first: np.ndarray, second: np.ndarray) -> np.ndarray:
+    """Largest difference of a channel in every pixel of two images read from files."""
+    return np.abs(first[..., :3] - second[..., :3]).max(axis=2)
+
+
+@pytest.fixture
+def replay(repo_root: Path, tmp_path: Path, render_config_data: Callable[[], dict]) -> RunScript:
+    """Runs scripts/replay.py with a small render config and runs under ``tmp_path``."""
+    render_file = tmp_path / "render.yaml"
+    render_file.write_text(yaml.safe_dump(render_config_data()), encoding="utf-8")
+
+    def run(*arguments: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(repo_root / "scripts" / "replay.py"),
+                *("--runs-dir", str(tmp_path / "runs"), "--render", str(render_file)),
+                *arguments,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    return run
+
+
+@pytest.mark.usefixtures("offscreen_rendering")
+def test_images_of_scenes_are_written_to_a_run(
+    ur5e: RobotConfig, replay: RunScript, tmp_path: Path
+) -> None:
+    done = replay(
+        *("--mode", "image", "--name", "render", "--scene-seeds", "0", "1"),
+        *("--planner-seed", "0", "--raw-path"),
+    )
+
+    assert done.returncode == 0, done.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    assert run_dir.name.endswith("_render")
+    assert sorted(path.name for path in run_dir.iterdir()) == [
+        "config.yaml",
+        "environment.json",
+        "figures",
+        "git_commit.txt",
+        "metrics.json",
+    ]
+    config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert config["script"] == "replay.py"
+    assert (config["mode"], config["scene_seeds"], config["planner_seed"]) == ("image", [0, 1], 0)
+    assert config["raw_path"] is True
+    assert config["render"]["image"] == {
+        "width": 160,
+        "height": 120,
+        "antialiasing_samples": 0,
+        "shadow_map_size": 512,
+    }
+    assert config["scenes"]["obstacle"]["path_fraction"] == [{"min": 0.5, "max": 0.5}]
+
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert "timing" not in metrics
+    assert [scene["scene_seed"] for scene in metrics["scenes"]] == [0, 1]
+    for scene in metrics["scenes"]:
+        assert scene["status"] == "success"
+        assert scene["shortened_path"]["length"] <= scene["raw_path"]["length"]
+        assert scene["shortened_path"]["waypoints"] <= scene["raw_path"]["waypoints"]
+        assert scene["shortened_path"]["passages"][0] in ("left", "right", "over", "under")
+        assert scene["image"] == f"figures/scene_{scene['scene_seed']:04d}.png"
+        image = mpl_image.imread(run_dir / scene["image"])
+        assert image.shape[:2] == (120, 160)
+        # Not an empty picture: mostly the light background, with the robot in it.
+        assert image[..., :3].max() == 1.0
+        assert 0.01 < (image[..., :3].max(axis=2) < 0.6).mean() < 0.6
+    first, second = (mpl_image.imread(run_dir / scene["image"]) for scene in metrics["scenes"])
+    assert (difference(first, second) > VISIBLE).any()
+
+
+@pytest.mark.usefixtures("offscreen_rendering")
+def test_frames_follow_the_path_at_constant_speed(
+    ur5e: RobotConfig, replay: RunScript, tmp_path: Path
+) -> None:
+    done = replay(
+        *("--mode", "frames", "--name", "frames", "--scene-seeds", "0", "--planner-seed", "0")
+    )
+
+    assert done.returncode == 0, done.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert "constant joint-space speed" in metrics["timing"]
+    (scene,) = metrics["scenes"]
+    frames = sorted((run_dir / scene["frames"]["directory"]).iterdir())
+    assert [path.name for path in frames[:2]] == ["frame_0000.png", "frame_0001.png"]
+    # 2 rad/s at 10 frames per second, plus 0.2 s at rest at each end: the length of the
+    # path decides the number of frames.
+    steps = -(-scene["shortened_path"]["length"] * 10 // 2)
+    assert scene["frames"]["count"] == len(frames) == steps + 1 + 4
+    # At rest at the start, then moving.
+    first, second, middle = (mpl_image.imread(frames[index]) for index in (0, 1, len(frames) // 2))
+    assert difference(first, second).max() <= ROUNDING
+    assert (difference(first, middle) > VISIBLE).any()
+
+
+@pytest.mark.usefixtures("offscreen_rendering")
+def test_unsolved_scene_is_drawn_without_a_path_and_reported(
+    ur5e: RobotConfig, replay: RunScript, repo_root: Path, tmp_path: Path
+) -> None:
+    # One sample cannot solve a scene whose direct motion is blocked.
+    planner = yaml.safe_load(
+        (repo_root / "configs" / "planners" / "rrt_connect.yaml").read_text(encoding="utf-8")
+    )
+    planner["rrt_connect"]["max_iterations"] = 1
+    planner_file = tmp_path / "planner.yaml"
+    planner_file.write_text(yaml.safe_dump(planner), encoding="utf-8")
+    scene = ("--scene-seeds", "0", "--planner-seed", "0")
+    one_sample = (*scene, "--planner", str(planner_file))
+
+    solved = replay("--mode", "image", "--name", "solved", *scene)
+    unsolved = replay("--mode", "image", "--name", "unsolved", "--raw-path", *one_sample)
+    frames = replay("--mode", "frames", "--name", "still", *one_sample)
+
+    assert (solved.returncode, unsolved.returncode, frames.returncode) == (0, 0, 0)
+    assert "warning: scene 0: no path (iteration_limit after 1 samples)" in unsolved.stderr
+    assert "warning" not in solved.stderr
+    # A run folder is named <date>_<time>_<name>.
+    runs = {path.name.split("_", 2)[2]: path for path in (tmp_path / "runs").iterdir()}
+    (drawn,) = json.loads((runs["unsolved"] / "metrics.json").read_text(encoding="utf-8"))["scenes"]
+    assert drawn["status"] == "iteration_limit"
+    assert drawn["raw_path"] is None and drawn["shortened_path"] is None
+    # The same scene with and without its path: the pictures differ where the path is.
+    with_path = mpl_image.imread(runs["solved"] / "figures" / "scene_0000.png")
+    without_path = mpl_image.imread(runs["unsolved"] / drawn["image"])
+    assert (difference(with_path, without_path) > VISIBLE).any()
+    # No motion: the start at rest for the two hold times of 0.2 s at 10 frames per second.
+    (still,) = json.loads((runs["still"] / "metrics.json").read_text(encoding="utf-8"))["scenes"]
+    assert still["frames"]["count"] == 5
+    first, last = (
+        mpl_image.imread(runs["still"] / still["frames"]["directory"] / f"frame_{index:04d}.png")
+        for index in (0, 4)
+    )
+    assert difference(first, last).max() <= ROUNDING
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (("--mode", "image", "--scene-seeds", "0"), "the image mode writes a run and needs --name"),
+        (("--mode", "frames", "--scene-seeds", "0"), "the frames mode writes a run"),
+        (
+            ("--mode", "image", "--name", "render", "--scene-seeds", "0", "--loops", "2"),
+            "--loops belongs to the window mode",
+        ),
+        (("--mode", "window", "--scene-seeds", "0", "1"), "the window mode shows one scene"),
+        (
+            ("--mode", "window", "--scene-seeds", "0", "--name", "render"),
+            "the window mode stores nothing",
+        ),
+        (("--mode", "window", "--scene-seeds", "0", "--loops", "0"), "--loops must be at least 1"),
+        (("--mode", "image", "--name", "render", "--scene-seeds", "2", "2"), "names a seed twice"),
+        (("--mode", "image", "--name", "render", "--scene-seeds", "-1"), "must not be negative"),
+        (("--mode", "image", "--name", "Render", "--scene-seeds", "0"), "run name must consist"),
+    ],
+)
+def test_arguments_that_do_not_fit_are_refused_before_anything_is_written(
+    ur5e: RobotConfig, replay: RunScript, tmp_path: Path, arguments: tuple[str, ...], message: str
+) -> None:
+    done = replay(*arguments, "--planner-seed", "0")
+
+    assert done.returncode == 1
+    assert message in done.stderr
+    assert not (tmp_path / "runs").exists()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -85,6 +86,58 @@ def arm3_scene_data() -> dict:
         "reject_unreachable_goal": False,
         "max_pair_attempts": 200,
         "max_size_attempts": 5,
+    }
+
+
+def render_data() -> dict:
+    """A small render config as plain data: quick to draw, with the shipped look."""
+    return {
+        "image": {
+            "width": 160,
+            "height": 120,
+            "antialiasing_samples": 0,
+            "shadow_map_size": 512,
+        },
+        "camera": {
+            "lookat": [0.0, 0.0, 0.35],
+            "distance": 2.2,
+            "azimuth": 2.35,
+            "elevation": -0.38,
+            "field_of_view": 0.785,
+        },
+        "lighting": {
+            "ambient": 0.45,
+            "fill": 0.35,
+            "key": 0.55,
+            "key_specular": 0.15,
+            "key_direction": [-0.4, 0.4, -1.0],
+        },
+        "palette": {
+            "background": "#ffffff",
+            "floor": "#f4f5f6",
+            "floor_grid": "#dbdee2",
+            "obstacle": "#454d5c",
+            "obstacle_opacity": 0.8,
+            "ghost": "#8594a8",
+            "ghost_opacity": 0.35,
+            "raw_path": "#9aa0a6",
+            "unlabelled_path": "#5f6368",
+            "passages": {
+                "left": "#257de0",
+                "right": "#f47230",
+                "over": "#00b894",
+                "under": "#f2a600",
+            },
+            "waypoint_shade": 0.5,
+        },
+        "overlay": {
+            "floor_grid_spacing": 0.25,
+            "floor_grid_cell_pixels": 64,
+            "path_radius": 0.005,
+            "raw_path_radius": 0.0025,
+            "waypoint_radius": 0.016,
+        },
+        "playback": {"joint_speed": 2.0, "frames_per_second": 10, "hold_time": 0.2},
     }
 
 
@@ -281,6 +334,27 @@ def arm3_data() -> Callable[[], dict]:
 def arm3_scenes() -> Callable[[], dict]:
     """Returns a function that gives a fresh, editable copy of the test arm's scene config."""
     return arm3_scene_data
+
+
+@pytest.fixture(scope="session")
+def offscreen_rendering() -> None:
+    """Skips a test on a machine that cannot render offscreen.
+
+    Asked in another process, because MuJoCo can end the process instead of raising
+    when no graphics context can be made (a Linux machine without EGL or OSMesa).
+    """
+    probe = (
+        "import mujoco; mujoco.Renderer(mujoco.MjModel.from_xml_string('<mujoco/>'), 8, 8).render()"
+    )
+    result = subprocess.run([sys.executable, "-c", probe], capture_output=True, check=False)
+    if result.returncode != 0:
+        pytest.skip("no graphics context for offscreen rendering on this machine")
+
+
+@pytest.fixture(scope="session")
+def render_config_data() -> Callable[[], dict]:
+    """Returns a function that gives a fresh, editable copy of a small render config."""
+    return render_data
 
 
 @pytest.fixture(scope="session")
