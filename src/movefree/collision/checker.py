@@ -34,6 +34,9 @@ from movefree.config import CollisionConfig
 from movefree.robots import RobotModel
 
 _WORLD_BODY_ID = 0
+# A path is an array of waypoints with two ends.
+_PATH_NDIM = 2
+_PATH_MIN_WAYPOINTS = 2
 _ROBOT_GEOM = "robot geom"
 
 
@@ -303,6 +306,33 @@ class CollisionChecker:
         largest_change = float(np.max(np.abs(q_to - q_from)))
         steps = max(1, math.ceil(largest_change / self._config.max_joint_step))
         return np.linspace(q_from, q_to, steps + 1)
+
+    def path_configurations(self, waypoints: np.ndarray) -> np.ndarray:
+        """Samples a path of straight joint-space segments densely enough to check it.
+
+        Args:
+            waypoints: Waypoints of shape ``(n, dof)`` with ``n >= 2`` [rad].
+
+        Returns:
+            Configurations of shape ``(m, dof)`` along the path: every waypoint
+            once, and between two waypoints the samples of
+            ``segment_configurations``.
+
+        Raises:
+            ValueError: If the waypoints do not have the shape of a path.
+        """
+        waypoints = np.asarray(waypoints, dtype=float)
+        if waypoints.ndim != _PATH_NDIM or len(waypoints) < _PATH_MIN_WAYPOINTS:
+            raise ValueError(
+                f"expected a path of shape (n, {self._robot.dof}) with n >= "
+                f"{_PATH_MIN_WAYPOINTS}, got {waypoints.shape}"
+            )
+        pieces = [self._robot.as_configuration(waypoints[0])[None, :]]
+        pieces += [
+            self.segment_configurations(q_from, q_to)[1:]
+            for q_from, q_to in zip(waypoints[:-1], waypoints[1:], strict=True)
+        ]
+        return np.concatenate(pieces)
 
     def is_segment_free(self, q_from: np.ndarray, q_to: np.ndarray) -> bool:
         """Tells whether a straight joint-space segment is collision-free.

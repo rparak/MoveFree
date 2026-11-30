@@ -152,6 +152,37 @@ def load_config(path: str | Path, cls: type[T]) -> T:
     return from_dict(cls, load_yaml(path), source=str(path))
 
 
+def to_data(config: object) -> Any:  # noqa: ANN401
+    """Converts a config back to plain data that YAML and JSON can store.
+
+    The inverse of ``from_dict``: ``from_dict(type(config), to_data(config))``
+    equals ``config``.
+
+    Args:
+        config: A config dataclass instance, or a value of one of its fields.
+
+    Returns:
+        Nested dictionaries, lists and scalars; paths become strings with
+        forward slashes.
+
+    Raises:
+        TypeError: If a value has a type that no config schema supports.
+    """
+    if dataclasses.is_dataclass(config) and not isinstance(config, type):
+        return {
+            field.name: to_data(getattr(config, field.name))
+            for field in dataclasses.fields(config)
+            if field.init
+        }
+    if isinstance(config, tuple):
+        return [to_data(item) for item in config]
+    if isinstance(config, Path):
+        return config.as_posix()
+    if config is None or isinstance(config, bool | int | float | str):
+        return config
+    raise TypeError(f"cannot convert {type(config).__name__} to config data")
+
+
 def _build_dataclass(cls: type[T], data: object, source: str, where: str) -> T:
     """Converts a mapping into an instance of the dataclass ``cls``."""
     if not isinstance(data, Mapping):

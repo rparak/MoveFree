@@ -321,6 +321,39 @@ def test_segment_of_zero_length_checks_its_configuration(make_checker: MakeCheck
     assert not checker.is_segment_free(np.array([0.0, math.pi / 2, 0.0]), np.array([0.0, 1.57, 0]))
 
 
+def test_path_is_sampled_segment_by_segment_without_repeating_waypoints(
+    make_checker: MakeChecker,
+) -> None:
+    checker = make_checker(max_joint_step=0.1)
+    waypoints = np.array(
+        [[0.0, 0.0, 0.0], [0.25, 0.0, 0.0], [0.25, -0.1, 0.05], [0.25, -0.1, 0.05]]
+    )
+
+    configurations = checker.path_configurations(waypoints)
+
+    # Three steps for 0.25 rad, one for 0.1 rad and one for the repeated waypoint.
+    assert configurations.shape == (1 + 3 + 1 + 1, 3)
+    assert configurations[[0, 3, 4, 5]].tolist() == waypoints.tolist()
+    assert configurations[:4, 0] == pytest.approx([0.0, 0.25 / 3, 0.5 / 3, 0.25])
+    assert np.max(np.abs(np.diff(configurations, axis=0))) <= 0.1 + 1e-12
+
+
+def test_path_of_one_segment_is_sampled_like_the_segment(make_checker: MakeChecker) -> None:
+    checker = make_checker()
+
+    configurations = checker.path_configurations(np.array([SWEEP_FROM, SWEEP_TO]))
+
+    assert np.array_equal(configurations, checker.segment_configurations(SWEEP_FROM, SWEEP_TO))
+
+
+@pytest.mark.parametrize(
+    "waypoints", [np.zeros((1, 3)), np.zeros(3), np.zeros((2, 2)), np.zeros((2, 2, 3))]
+)
+def test_malformed_path_is_rejected(make_checker: MakeChecker, waypoints: np.ndarray) -> None:
+    with pytest.raises(ValueError, match="expected a (path|configuration) of shape"):
+        make_checker().path_configurations(waypoints)
+
+
 def test_segment_through_a_thin_plate_is_blocked(make_checker: MakeChecker) -> None:
     checker = make_checker([PLATE_ACROSS_THE_SWEEP])
 

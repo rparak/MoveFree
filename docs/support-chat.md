@@ -106,3 +106,5 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-30 – Reviews in small increments
 - 2026-11-30 – Integration tests in CI on pull requests to main
 - 2026-11-30 – RRT-Connect samples the joint limits and has an iteration limit
+- 2026-11-30 – Homotopy labels from the tool path seen from above
+- 2026-11-30 – Scene surveys and run folders
