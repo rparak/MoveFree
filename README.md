@@ -10,7 +10,7 @@ MoveFree is an open-source Python library that plans collision-free motions of a
 
 The question is how much faster a learned model plans than RRT-Connect, and what success rate it keeps. Scope, methods, success criteria and the evaluation protocol are in [docs/PROJECT.md](docs/PROJECT.md).
 
-> **Status: pre-alpha, phase 2 (expert, dataset and benchmark) in progress.** The configuration loader, the model download, the random scene generator, the scene encoding, the collision checker, the RRT-Connect search, shortcut and prune, the homotopy labels and the scene survey work. The planner with the shared interface, the dataset pipeline, the spline and time parametrization, the benchmark and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Status: pre-alpha, phase 2 (expert, dataset and benchmark) in progress.** The configuration loader, the model download, the random scene generator, the scene encoding, the collision checker, the RRT-Connect search, shortcut and prune, the homotopy labels, the scene survey, and the rendering and replay of scenes work. The planner with the shared interface, the dataset pipeline, the spline and time parametrization, the benchmark and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -100,6 +100,43 @@ print(checker.check_segment(q_start, q_goal))  # the direct motion is blocked
 print(encode_scene(scene, generator.base_position).shape)  # (39,)
 ```
 
+## Look at a scene and a planned path
+
+`scripts/replay.py` generates a scene from a scene config and a seed, plans a path with RRT-Connect and shortcut and prune, and draws it: the robot at the start, a see-through ghost of the robot at the goal, the box, the floor, the tool path in the colour of its homotopy class (left, right, over, under) and its waypoints. `--raw-path` adds the raw search path as a thin grey line.
+
+Still images, written to a new run folder under `runs/`:
+
+```bash
+python scripts/replay.py --mode image --name render_train --scene-seeds 7 8 --planner-seed 0
+```
+
+The motion as a sequence of frames, here for an out-of-distribution scene:
+
+```bash
+python scripts/replay.py --mode frames --name frames_ood --scenes configs/scenes/ood.yaml --scene-seeds 388 --planner-seed 0
+```
+
+The motion in a viewer window, played in a loop until the window is closed:
+
+```bash
+mjpython scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0   # macOS
+python scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0     # Linux
+```
+
+**macOS needs `mjpython` for the window.** The MuJoCo viewer must run on the main thread there, which the `mjpython` launcher arranges; it is installed together with `mujoco` into the same environment as `python` and takes the same arguments. With plain `python` the window mode stops with an error that says so. The offscreen modes (`image`, `frames`) and everything else run with plain `python` on both systems.
+
+Until the spline and the time parametrization exist, the motion is played at a constant joint-space speed along the straight segments of the path; it is not a timed trajectory. Camera, lights, colours and playback speed are set in `configs/viz/render.yaml`.
+
+## Scenes and homotopy classes
+
+Every scene has one box on the direct motion from start to goal, so every query needs a way around it. A survey plans 1,000 scenes with 5 planner seeds each and labels how the tool passes the box. The numbers and the runs are in [docs/PROGRESS.md](docs/PROGRESS.md).
+
+![Shares of the homotopy classes among the RRT-Connect paths of the training and the OOD scenes](docs/assets/survey_passage_shares.png)
+
+![Number of scenes by the number of different homotopy classes among their five paths](docs/assets/survey_distinct_classes.png)
+
+The figures are regenerated from stored runs by `python scripts/make_readme_assets.py`; [docs/assets/assets.json](docs/assets/assets.json) records the runs and commits they came from.
+
 ## Configuration
 
 All parameters live in YAML files under `configs/` and are loaded into typed, frozen dataclasses. Loading is strict: unknown keys, missing keys, wrong types and out-of-range values raise `movefree.config.ConfigError` with the file and the location of the entry. Units are radians, meters and seconds.
@@ -110,7 +147,9 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/scenes/train.yaml` | in-distribution scenes: size, yaw and place of the box on the direct path from start to goal; rejection of unreachable goals |
 | `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
 | `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
-| `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit |
+| `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit, shortcut iterations |
+| `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, playback speed |
+| `configs/viz/readme_assets.yaml` | the stored runs that the README figures are made from |
 
 Configs for the other planners and for training are added in the phases that need them.
 

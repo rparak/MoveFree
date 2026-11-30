@@ -183,7 +183,7 @@ The project has six phases, roughly 10–15 working days in total at full time w
 | --- | --- | --- | --- |
 | 0. Setup | repository, `LICENSE`, CI, YAML config loader, `CLAUDE.md`, `docs/`, project-manager, movefree-code-review, reviewer | working skeleton with green CI | 0.5–1 day |
 | 1. Scene and collision checker | UR5e from Menagerie, random scene generator (one box per scene), scene encoding, collision checker | valid scenes, configuration and segment checks | 1–2 days |
-| 2. Expert, dataset and benchmark | RRT-Connect, shortcut/prune, homotopy labels, parallel dataset generation with manifest, spline + TOPP-RA, benchmark script | versioned dataset, timed trajectories, baseline metrics | 2–3 days |
+| 2. Expert, dataset and benchmark | RRT-Connect, shortcut/prune, homotopy labels, parallel dataset generation with manifest, spline + TOPP-RA, benchmark script; minimal visualization (scene rendering and replay, plot style, README assets) | versioned dataset, timed trajectories, baseline metrics, pictures of scenes and paths | 2–3 days |
 | 3. IL models | MSE baseline, CVAE, training and tuning (small dataset first, then full) | trained CVAE, visualization of the MSE problem | 3–4 days |
 | 4. IL-Hybrid | check, local RRT repair, full fallback | planner with the same interface as RRT | 2 days |
 | 5. Evaluation | final runs of the three methods, ablations, plots, video, pass/fail against C1–C5 | results and demonstration | 2–3 days |

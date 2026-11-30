@@ -1,0 +1,68 @@
+{
+  "assets": {
+    "survey_passage_shares": {
+      "files": [
+        "survey_passage_shares.pdf",
+        "survey_passage_shares.png"
+      ],
+      "runs": [
+        {
+          "run": "2026-11-30_2030_survey_train",
+          "git_commit": "b07a313f9161db5aea0469aa8965765fb034e1d9",
+          "work_tree_modified": false
+        },
+        {
+          "run": "2026-11-30_2031_survey_ood",
+          "git_commit": "b07a313f9161db5aea0469aa8965765fb034e1d9",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "Training scenes": {
+          "left": 0.337,
+          "right": 0.3594,
+          "over": 0.2422,
+          "under": 0.0614
+        },
+        "OOD scenes": {
+          "left": 0.2354251012145749,
+          "right": 0.2663967611336032,
+          "over": 0.404251012145749,
+          "under": 0.09392712550607288
+        }
+      }
+    },
+    "survey_distinct_classes": {
+      "files": [
+        "survey_distinct_classes.pdf",
+        "survey_distinct_classes.png"
+      ],
+      "runs": [
+        {
+          "run": "2026-11-30_2030_survey_train",
+          "git_commit": "b07a313f9161db5aea0469aa8965765fb034e1d9",
+          "work_tree_modified": false
+        },
+        {
+          "run": "2026-11-30_2031_survey_ood",
+          "git_commit": "b07a313f9161db5aea0469aa8965765fb034e1d9",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "Training scenes": {
+          "1": 305,
+          "2": 555,
+          "3": 136,
+          "4": 4
+        },
+        "OOD scenes": {
+          "0": 12,
+          "1": 406,
+          "2": 545,
+          "3": 37
+        }
+      }
+    }
+  }
+}

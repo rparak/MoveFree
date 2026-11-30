@@ -25,3 +25,8 @@ Entry template:
 - **Idea:** scenes with up to three obstacles, as the project description first planned: the box on the direct path plus one or two further boxes, for example on the tool positions of other fractions of the motion or near the first path around the box.
 - **Why it is out of scope now:** the owner changed the scene design to one box on the direct path (`docs/DECISIONS.md`, 2026-11-30). The first surveys with 1–3 obstacles showed that the additional obstacles rarely lay between start and goal and got the same label from nearly every planner seed. The scene encoding keeps its three slots, so the model input does not change if this is taken up.
 - **Revisit when:** the models work on scenes with one box and the question is how they scale to more clutter.
+
+## 2026-11-30 – OOD sets that shift one factor each
+- **Idea:** two further OOD sets for the evaluation, each of which differs from the training scenes in one factor only: one with larger boxes only (size from the OOD ranges; yaw and place on the path as in training), and one with the yaw and the place on the path only (from the OOD ranges; box sizes as in training). The OOD set of today shifts all of them at once, so a failure on it cannot be attributed to the size, the yaw or the place of the box.
+- **Why it is out of scope now:** `docs/PROJECT.md` defines one OOD set (`configs/scenes/ood.yaml`) and the evaluation protocol with three scene sets. The two sets need only two more scene configs, but they add two columns to every result table.
+- **Revisit when:** the evaluation is prepared in phase 5, or as soon as a model fails on the OOD set and the cause is asked for.
