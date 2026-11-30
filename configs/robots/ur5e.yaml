@@ -30,7 +30,32 @@ model_source:
   commit: fb36886b3023db08c198264e1e9956ab202c3e3b
   directory: universal_robots_ur5e
 
+# Origin of the robot base frame; obstacle distances are measured from it.
+base_body: base
+# The shoulder link only turns about the vertical axis, 3 mm above the mounting
+# surface, so it is not checked against the floor.
+mount_bodies: [shoulder_link]
+
+# Collision model, derived from the MJCF in code; the MJCF and the visual meshes
+# are not changed.
+collision:
+  # The flange geom of wrist_3 is a cylinder (radius 0.04 m, half length 0.02 m).
+  # It is checked as a capsule of the same radius and half length, which contains
+  # the cylinder. MuJoCo's distance for capsules against boxes is verified in this
+  # project and corrected where it is wrong; its distance for cylinders is not
+  # (docs/DECISIONS.md).
+  cylinders_as_capsules: true
+
 end_effector_site: attachment_site
+
+# start_goal_min/max: range from which start and goal configurations are sampled.
+# Narrow enough that a motion is about avoiding the obstacle, not about large
+# base or wrist turns or a change of arm posture (docs/DECISIONS.md):
+#   base        any direction; the scene config keeps the tool near the obstacle
+#   shoulder    upper arm between level and upright, on the side of the tool
+#   elbow       one posture family, bent 0 to 150 deg
+#   wrists      +-90 deg
+# Used for in-distribution and OOD scenes alike.
 
 joints:
   - name: shoulder_pan_joint
@@ -38,28 +63,40 @@ joints:
     position_max: 6.283185307179586 # 360 deg [1]
     velocity_max: 3.141592653589793 # 180 deg/s [1]
     acceleration_max: 5.0 # [3]
+    start_goal_min: -3.141592653589793 # -180 deg
+    start_goal_max: 3.141592653589793 # 180 deg
   - name: shoulder_lift_joint
     position_min: -6.283185307179586 # -360 deg [1]
     position_max: 6.283185307179586 # 360 deg [1]
     velocity_max: 3.141592653589793 # 180 deg/s [1]
     acceleration_max: 5.0 # [3]
+    start_goal_min: -1.5707963267948966 # -90 deg, upright
+    start_goal_max: 0.0 # level
   - name: elbow_joint
     position_min: -3.141592653589793 # -180 deg [2], datasheet: -360 deg
     position_max: 3.141592653589793 # 180 deg [2], datasheet: 360 deg
     velocity_max: 3.141592653589793 # 180 deg/s [1]
     acceleration_max: 5.0 # [3]
+    start_goal_min: 0.0
+    start_goal_max: 2.6179938779914944 # 150 deg
   - name: wrist_1_joint
     position_min: -6.283185307179586 # -360 deg [1]
     position_max: 6.283185307179586 # 360 deg [1]
     velocity_max: 3.141592653589793 # 180 deg/s [1]
     acceleration_max: 5.0 # [3]
+    start_goal_min: -1.5707963267948966 # -90 deg
+    start_goal_max: 1.5707963267948966 # 90 deg
   - name: wrist_2_joint
     position_min: -6.283185307179586 # -360 deg [1]
     position_max: 6.283185307179586 # 360 deg [1]
     velocity_max: 3.141592653589793 # 180 deg/s [1]
     acceleration_max: 5.0 # [3]
+    start_goal_min: -1.5707963267948966 # -90 deg
+    start_goal_max: 1.5707963267948966 # 90 deg
   - name: wrist_3_joint
     position_min: -6.283185307179586 # -360 deg [1]
     position_max: 6.283185307179586 # 360 deg [1]
     velocity_max: 3.141592653589793 # 180 deg/s [1]
     acceleration_max: 5.0 # [3]
+    start_goal_min: -1.5707963267948966 # -90 deg
+    start_goal_max: 1.5707963267948966 # 90 deg

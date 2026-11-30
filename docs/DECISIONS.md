@@ -121,3 +121,63 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** every change to `main` passes CI on both runners before the owner merges it.
 - **Alternatives considered:** local merges by Claude Code at the end of a phase.
 - **Consequences:** replaces the last sentence of "One branch per phase, no direct commits to main, no pushes by Claude" (2026-11-29), which allowed a merge on request.
+
+## 2026-11-29 – Floor as a collision object
+- **Decision:** every scene has the floor, the plane z = 0 under the robot base, as a collision object.
+- **Rationale:** it matches a robot mounted on a table; without it planned paths can pass below the mounting surface.
+- **Alternatives considered:** obstacles and self-collision only.
+- **Consequences:** the shoulder link turns 3 mm above the plane, so the robot config lists it under `mount_bodies`, which are not checked against the floor.
+
+## 2026-11-29 – Scenes are generated obstacle first
+- **Decision:** an obstacle is a box that stands on the floor at a random direction around the robot base, at the configured distance, facing the base and turned by the configured yaw; its thickness is 0.02–0.10 m. A and B are sampled afterwards so that their tool positions lie on opposite sides of the vertical plane through the base axis and the nearest obstacle. Layouts whose obstacles overlap each other or the robot mount are rejected.
+- **Rationale:** "between A and B" becomes a construction rule; it matches the homotopy labels left, right and over, and the yaw has a natural reference (facing the base).
+- **Alternatives considered:** sampling A and B first and placing the obstacle at the midpoint between the two tool positions.
+- **Consequences:** `docs/PROJECT.md` gives width and height only; the thickness range is new. With 1–3 obstacles, crowded layouts are rejected more often, so fewer scenes have 3 obstacles than 1.
+
+## 2026-11-29 – Start and goal configurations from restricted joint ranges
+- **Decision:** A and B are sampled uniformly from per-joint ranges narrower than the limits: base and wrists ±180°, shoulder lift −180° to 0°, elbow ±150°.
+- **Rationale:** uniform samples over ±360° are mostly implausible poses, many of them below the floor or in self-collision, and lead to joint motions of more than one turn.
+- **Alternatives considered:** the full joint limits.
+- **Consequences:** the ranges are `start_goal_min` and `start_goal_max` of each joint in `configs/robots/ur5e.yaml`, not in `configs/scenes/`, because everything robot-specific belongs to the robot config. They are starting values; whether most scenes are solvable can be measured only with the planner in phase 2.
+
+## 2026-11-29 – Scenes with a free direct path are discarded
+- **Decision:** the main dataset and the benchmark keep only scenes whose straight joint-space motion from A to B comes closer to an obstacle than the safety margin. The scene config option `direct_path` selects `blocked` (default for the main sets), `free` or `any`.
+- **Rationale:** every scene then requires avoidance; a scene without it measures nothing. `free` generates a small "easy" evaluation set later.
+- **Alternatives considered:** keeping all scenes; keeping a fixed fraction of easy scenes; a boolean flag, which cannot select easy scenes only.
+- **Consequences:** a direct motion that collides only with the floor or the robot itself does not count as blocked, because the obstacle is not in the way.
+
+## 2026-11-29 – Collision checking by exact distances with a 1 cm safety margin
+- **Decision:** the shared checker measures signed distances with `mj_geomDistance` between explicit geom pairs (robot against obstacles, robot against the floor except mount bodies, robot against itself except bodies that are parent and child) and treats a configuration as free only if every pair is at least 0.01 m apart. Parameters are in `configs/collision/checker.yaml`.
+- **Rationale:** generated contacts are not a distance measure; between two samples of a segment checked in steps of 0.5° a point at the wrist can move about 2 cm, so it can come about 1 cm closer than at the samples.
+- **Alternatives considered:** contact generation with `mj_collision` (about four times faster, but boolean only and without a margin); a margin of zero.
+- **Consequences:** success rates and clearances of all methods depend on this margin, so it must be the same for all compared methods. `configs/collision/` is new in the layout. One check of a UR5e configuration costs about 15 µs in an empty scene and about 35 µs with one obstacle on the development machine.
+
+## 2026-11-29 – Details of the scene encoding
+- **Decision:** obstacle positions are encoded relative to the origin of the robot base; obstacles are sorted by the horizontal distance of their center from the base, with ties broken by position, size and yaw; of the two equivalent yaw angles of a box, the one whose thickness axis points away from the base is used.
+- **Rationale:** the same scene must always give the same input, also when a box is described with a yaw turned by 180° or the obstacles are listed in another order.
+- **Alternatives considered:** encoding the yaw as given.
+- **Consequences:** the encoding of a UR5e scene has 39 values: 6 + 6 joint angles and 3 slots of 9 values.
+
+## 2026-11-29 – Obstacle count drawn once per scene
+- **Decision:** the number of obstacles of a scene is drawn first, uniformly over the configured range, and stays fixed while obstacle layouts are retried.
+- **Rationale:** drawing the count anew for every layout favours small counts, because crowded layouts are rejected more often: 1,000 in-distribution scenes with 1–3 obstacles had 385, 375 and 240 scenes with 1, 2 and 3 obstacles. With the count fixed they have 327, 319 and 354.
+- **Alternatives considered:** accepting the skew; reweighting scenes afterwards.
+- **Consequences:** replaces the last sentence of "Scenes are generated obstacle first" (2026-11-29). A scene with many obstacles may need more layout attempts.
+
+## 2026-11-29 – Start and goal sampling narrowed to the avoidance task
+- **Decision:** start and goal are sampled from narrower joint ranges (base any direction, shoulder lift −90° to 0°, elbow 0° to 150°, wrists ±90°), and their tool positions must lie within ±90° of the direction to the nearest obstacle, seen from above around the robot base. OOD scenes use the same joint and tool-direction ranges as training; only the obstacle parameters differ.
+- **Rationale:** a motion should be about avoiding the obstacle, not about large base or wrist rotations or a change of arm posture. With the earlier ranges the median joint-space distance between start and goal was 5.76 rad (1,000 in-distribution scenes, 1 obstacle); with these it is 3.10 rad. The narrowed posture ranges intentionally leave only the obstacle-induced multimodality (passing left, right or over), which keeps the MSE vs. CVAE ablation clean: the averaging of paths that the MSE baseline shows then comes from the obstacle, not from mirrored arm postures.
+- **Alternatives considered:** restricting the base joint itself to ±90° of the obstacle direction, which needs robot-specific knowledge of where the arm points; keeping both elbow postures (median distance about 3.7 rad).
+- **Consequences:** replaces the joint ranges of "Start and goal configurations from restricted joint ranges" (2026-11-29). The joint ranges are in `configs/robots/ur5e.yaml`; the tool-direction angle is `max_tool_angle_from_obstacle` in `configs/scenes/`, with the same value for training and OOD. The tool rule is robot-independent; the base joint ends up within ±90° of the obstacle direction for about 90 % of start and goal poses, and still turns about 1.65 rad at the median, because the two tool positions lie on opposite sides of an obstacle that blocks the direct path.
+
+## 2026-11-30 – Explicit test for a link that passes through an obstacle
+- **Decision:** for every pair of a robot capsule and an obstacle box, the collision checker first tests whether the axis of the capsule passes through the box. If it does, the pair counts as a penetration of at least the capsule radius, whatever `mj_geomDistance` reports. All other distances still come from `mj_geomDistance`.
+- **Rationale:** MuJoCo 4.0.1 reports a positive distance, and generates no contact, for a capsule that is skewered through a wide, thin box with both ends outside, which is exactly a robot link through an obstacle plate. Against an independent calculation over 40,000 random poses, MuJoCo was exact (to 3e-16 m) whenever the capsule axis stayed outside the box and wrong in 327 of the 5,203 poses in which the axis crossed it. Before the fix, 40 of 300 OOD scenes had a start with a link through the plate. The reviewer agent found this before phase 1 was committed.
+- **Alternatives considered:** modelling obstacles as convex meshes, so that MuJoCo uses its general convex algorithm (slower, untested); implementing all distances outside MuJoCo.
+- **Consequences:** extends "Collision checking by exact distances with a 1 cm safety margin" (2026-11-29). The test is `movefree.collision.segments_cross_boxes`; a unit test documents the MuJoCo behaviour and will fail if an upgrade changes it. Tests of the checker and of generated scenes compare against geometry that does not use `mj_geomDistance`. The reported depth of such a penetration is minus the capsule radius, a lower bound. The workaround covers capsules against boxes only; a robot or obstacle with other shapes needs the same comparison first.
+
+## 2026-11-30 – Collision cylinders of the robot are checked as capsules
+- **Decision:** the robot config has the setting `collision.cylinders_as_capsules`. For the UR5e it is `true`: the flange geom of `wrist_3`, a cylinder of radius 0.04 m and half length 0.02 m in the Menagerie model, is checked as a capsule of the same radius and half length. The change is made in code when the scene model is built; the MJCF and the visual meshes stay as they are.
+- **Rationale:** after the capsule-through-box finding, every shape pair the checker relies on must be verified against independent geometry. That is done for capsules; MuJoCo's cylinder-to-box distance was not shown to be exact. The capsule contains the cylinder, so the replacement can only make the checker more cautious.
+- **Alternatives considered:** keeping the cylinder and verifying MuJoCo's cylinder distances; hard-coding the replacement in the scene model builder.
+- **Consequences:** all collision geoms of the UR5e are capsules, and the permanent oracle test (`tests/integration/test_checker_oracle.py`) compares the checker with independent geometry for every robot shape against every obstacle shape, the floor and the robot itself; it fails if a new shape enters the collision model without such geometry. The checker itself refuses a model whose robot collision geoms are not capsules or whose obstacles are not boxes. The rounded ends reach 0.04 m beyond the flange, a little more than its real extent, so a few more poses count as self-collision.

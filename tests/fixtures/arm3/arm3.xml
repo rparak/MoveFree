@@ -1,0 +1,31 @@
+<!--
+  Three-link test arm with simple, analytic geometry. Not a real robot.
+
+  At the zero configuration all links lie along the world x-axis at z = 0.5:
+    link_1: x from 0.0 to 0.4, capsule radius 0.05, turns about the vertical axis
+    link_2: x from 0.4 to 0.7, capsule radius 0.04, pitches about the y-axis
+    link_3: x from 0.7 to 1.0, capsule radius 0.03, pitches about the y-axis
+  A positive pitch angle turns a link downward. The tool center point is the
+  tip of link_3.
+-->
+<mujoco model="arm3">
+  <compiler angle="radian" autolimits="true"/>
+
+  <worldbody>
+    <body name="base">
+      <body name="link_1" pos="0 0 0.5">
+        <joint name="joint_1" axis="0 0 1" range="-3.0 3.0"/>
+        <geom name="link_1_geom" type="capsule" fromto="0 0 0 0.4 0 0" size="0.05"/>
+        <body name="link_2" pos="0.4 0 0">
+          <joint name="joint_2" axis="0 1 0" range="-2.5 2.5"/>
+          <geom name="link_2_geom" type="capsule" fromto="0 0 0 0.3 0 0" size="0.04"/>
+          <body name="link_3" pos="0.3 0 0">
+            <joint name="joint_3" axis="0 1 0" range="-3.0 3.0"/>
+            <geom name="link_3_geom" type="capsule" fromto="0 0 0 0.3 0 0" size="0.03"/>
+            <site name="tcp" pos="0.3 0 0"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

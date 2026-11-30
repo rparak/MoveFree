@@ -1,1 +1,33 @@
-"""Random scene generator and scene encoding with 3 obstacle slots and a mask (phase 1)."""
+"""Random scene generator and scene encoding with 3 obstacle slots and a mask."""
+
+from movefree.scenes.encoding import (
+    SLOT_SIZE,
+    canonical_yaw,
+    encode_scene,
+    encoding_size,
+    sort_obstacles,
+)
+from movefree.scenes.generator import SceneGenerationError, SceneGenerator
+from movefree.scenes.model import (
+    FLOOR_GEOM_NAME,
+    OBSTACLE_GEOM_PREFIX,
+    build_scene_model,
+    obstacle_geom_name,
+)
+from movefree.scenes.scene import Obstacle, Scene
+
+__all__ = [
+    "FLOOR_GEOM_NAME",
+    "OBSTACLE_GEOM_PREFIX",
+    "SLOT_SIZE",
+    "Obstacle",
+    "Scene",
+    "SceneGenerationError",
+    "SceneGenerator",
+    "build_scene_model",
+    "canonical_yaw",
+    "encode_scene",
+    "encoding_size",
+    "obstacle_geom_name",
+    "sort_obstacles",
+]
