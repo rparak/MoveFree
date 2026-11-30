@@ -377,6 +377,10 @@ model_source:
   repository: {SOURCE.repository}
   commit: {COMMIT}
   directory: {SOURCE.directory}
+base_body: base
+mount_bodies: []
+collision:
+  cylinders_as_capsules: false
 end_effector_site: tool
 joints:
   - name: joint_1
@@ -384,6 +388,8 @@ joints:
     position_max: 1.0
     velocity_max: 2.0
     acceleration_max: 4.0
+    start_goal_min: -1.0
+    start_goal_max: 1.0
 """
 
 

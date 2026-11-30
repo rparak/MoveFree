@@ -1,0 +1,29 @@
+# Out-of-distribution scenes for the generalization test.
+# Schema: movefree.config.SceneConfig. Units: m, rad.
+# Ranges from docs/PROJECT.md, "In-distribution vs. OOD scenes": larger plates,
+# nearer or farther from the base, turned further away from facing it. Start and
+# goal are sampled exactly as for training (configs/robots/ur5e.yaml and the
+# tool-direction window below).
+
+obstacle_count: {min: 1, max: 1}
+
+obstacle:
+  thickness: [{min: 0.02, max: 0.10}]
+  width: [{min: 0.50, max: 0.70}]
+  height: [{min: 0.50, max: 0.70}]
+  distance_from_base:
+    - {min: 0.25, max: 0.35}
+    - {min: 0.60, max: 0.70}
+  azimuth: [{min: -3.141592653589793, max: 3.141592653589793}]
+  # 30-60 deg to either side.
+  yaw:
+    - {min: -1.0471975511965976, max: -0.5235987755982988}
+    - {min: 0.5235987755982988, max: 1.0471975511965976}
+
+direct_path: blocked
+
+# Same as in train.yaml: only the obstacle parameters differ from training.
+max_tool_angle_from_obstacle: 1.5707963267948966
+
+max_layout_attempts: 20
+max_start_goal_attempts: 2000

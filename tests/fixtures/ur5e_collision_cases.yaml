@@ -1,0 +1,120 @@
+# Fixed UR5e scenes with known collision outcomes, checked by
+# tests/integration/test_collision_fixtures.py with the shipped configs
+# (safety margin 0.01 m, joint step 0.5 deg).
+#
+# Every outcome follows from the geometry of the Menagerie model, not from a
+# run of the checker. Facts used below, at the zero configuration:
+#   - the arm lies stretched out along the world -x axis, 0.163 m above the floor;
+#   - the long forearm capsule (radius 0.038) runs along x from -0.815 to -0.435
+#     at y = -0.007, z = 0.163;
+#   - the lowest robot geom is the lower wrist_2 capsule (radius 0.04), whose
+#     axis is level at z = 0.063.
+# Joint order: shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3.
+# A positive shoulder_lift lowers the arm; -pi/2 points it straight up.
+# Units: rad, m.
+
+configurations:
+  - name: zero_configuration
+    reason: The stretched arm is clear of the floor; the lowest capsule is 0.063 - 0.04 above it.
+    obstacles: []
+    q: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    free: true
+    min_distance: 0.023
+
+  - name: home_keyframe
+    reason: The home keyframe of the Menagerie model is a collision-free pose.
+    obstacles: []
+    q: [-1.5708, -1.5708, 1.5708, -1.5708, -1.5708, 0.0]
+    free: true
+
+  - name: upright
+    reason: The arm points straight up, away from the floor and from itself.
+    obstacles: []
+    q: [0.0, -1.5707963267948966, 0.0, -1.5707963267948966, 0.0, 0.0]
+    free: true
+
+  - name: arm_lowered_into_the_floor
+    reason: Lowering the 0.8 m long arm by 0.5 rad from 0.163 m puts the wrist far below z = 0.
+    obstacles: []
+    q: [0.0, 0.5, 0.0, 0.0, 0.0, 0.0]
+    free: false
+    blocked_by: floor
+
+  - name: elbow_folded_onto_the_upper_arm
+    reason: With the elbow at 3.0 rad the forearm lies back along the upper arm and the wrist ends up inside it.
+    obstacles: []
+    q: [0.0, -1.5707963267948966, 3.0, 0.0, 0.0, 0.0]
+    free: false
+    blocked_by: self
+
+  - name: elbow_beyond_its_limit
+    reason: The elbow limit is pi = 3.1416 rad.
+    obstacles: []
+    q: [0.0, -1.5707963267948966, 3.15, 0.0, 0.0, 0.0]
+    free: false
+    blocked_by: limits
+
+  - name: box_above_the_forearm
+    reason: >-
+      The top of the forearm capsule is at z = 0.163 + 0.038 = 0.201; the bottom
+      face of the box is at z = 0.301 - 0.05 = 0.251, 0.05 m above it.
+    obstacles:
+      - {position: [-0.625, -0.007, 0.301], size: [0.1, 0.1, 0.1], yaw: 0.0}
+    q: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    free: true
+    obstacle_clearance: 0.05
+
+  - name: box_around_the_forearm
+    reason: The box is centered on the axis of the forearm capsule.
+    obstacles:
+      - {position: [-0.625, -0.007, 0.163], size: [0.1, 0.1, 0.1], yaw: 0.0}
+    q: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    free: false
+    blocked_by: obstacle
+
+  - name: box_just_inside_the_safety_margin
+    reason: The box of the case box_above_the_forearm, lowered until the gap is 0.005 m, less than the margin of 0.01 m.
+    obstacles:
+      - {position: [-0.625, -0.007, 0.256], size: [0.1, 0.1, 0.1], yaw: 0.0}
+    q: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    free: false
+    blocked_by: obstacle
+    obstacle_clearance: 0.005
+
+  - name: thin_plate_across_the_forearm
+    reason: >-
+      The plate lies in the plane x = -0.625 and is 0.5 m wide and high; the
+      forearm capsule runs through it from x = -0.815 to x = -0.435 with both
+      ends outside. MuJoCo alone reports a positive distance for this pair.
+    obstacles:
+      - {position: [-0.625, -0.007, 0.25], size: [0.02, 0.5, 0.5], yaw: 0.0}
+    q: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    free: false
+    blocked_by: obstacle
+    obstacle_clearance: -0.038
+
+# A wall 0.5 m high stands 0.5 m from the base on the -x side, where the arm
+# points when shoulder_pan is 0. The segments turn shoulder_pan from -1 to 1 rad.
+segments:
+  - name: low_sweep_without_the_wall
+    reason: Nothing is in the way of the low arm.
+    obstacles: []
+    q_from: [-1.0, -0.4, 0.8, -1.5, 0.0, 0.0]
+    q_to: [1.0, -0.4, 0.8, -1.5, 0.0, 0.0]
+    free: true
+
+  - name: low_sweep_through_the_wall
+    reason: The wrist travels about 0.13 m above the floor at a radius of 0.87 m and must cross the wall.
+    obstacles:
+      - {position: [-0.5, 0.0, 0.25], size: [0.02, 0.3, 0.5], yaw: 3.141592653589793}
+    q_from: [-1.0, -0.4, 0.8, -1.5, 0.0, 0.0]
+    q_to: [1.0, -0.4, 0.8, -1.5, 0.0, 0.0]
+    free: false
+
+  - name: high_sweep_over_the_wall
+    reason: Raised by 1.4 rad the whole arm passes above the 0.5 m high wall.
+    obstacles:
+      - {position: [-0.5, 0.0, 0.25], size: [0.02, 0.3, 0.5], yaw: 3.141592653589793}
+    q_from: [-1.0, -1.4, 0.6, -1.5, 0.0, 0.0]
+    q_to: [1.0, -1.4, 0.6, -1.5, 0.0, 0.0]
+    free: true

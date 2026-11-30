@@ -3,20 +3,283 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
+import mujoco
+import numpy as np
 import pytest
 
+from movefree.config import CollisionConfig, RobotConfig, from_dict, load_config
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
+FIXTURES_ROOT = REPO_ROOT / "tests" / "fixtures"
+# Set by GitHub Actions; there the robot model must be present, so a skip would hide a failure.
+CI_ENV_VAR = "CI"
+
+
+def arm3_robot_data() -> dict:
+    """Robot config of the analytic test arm in ``tests/fixtures/arm3`` as plain data."""
+    joint_defaults = {"velocity_max": 2.0, "acceleration_max": 4.0}
+    return {
+        "name": "arm3",
+        "mjcf_path": "arm3/arm3.xml",
+        "model_source": {
+            "repository": "movefree/tests",
+            "commit": "0" * 40,
+            "directory": "arm3",
+        },
+        "base_body": "base",
+        "mount_bodies": [],
+        "collision": {"cylinders_as_capsules": False},
+        "end_effector_site": "tcp",
+        "joints": [
+            {
+                "name": "joint_1",
+                "position_min": -3.0,
+                "position_max": 3.0,
+                "start_goal_min": -3.0,
+                "start_goal_max": 3.0,
+                **joint_defaults,
+            },
+            {
+                "name": "joint_2",
+                "position_min": -2.5,
+                "position_max": 2.5,
+                "start_goal_min": -1.5,
+                "start_goal_max": 1.0,
+                **joint_defaults,
+            },
+            {
+                "name": "joint_3",
+                "position_min": -3.0,
+                "position_max": 3.0,
+                "start_goal_min": -2.0,
+                "start_goal_max": 2.0,
+                **joint_defaults,
+            },
+        ],
+    }
+
+
+def point_box_distance(point: np.ndarray, half_extents: np.ndarray) -> float:
+    """Distance from a point to an axis-aligned box centered at the origin."""
+    return float(np.linalg.norm(np.maximum(np.abs(point) - half_extents, 0.0)))
+
+
+def segment_box_distance(start: np.ndarray, end: np.ndarray, half_extents: np.ndarray) -> float:
+    """Distance from a segment to an axis-aligned box centered at the origin.
+
+    Independent of MuJoCo and of ``movefree.collision``: the distance from a point to a
+    convex set is convex along a line, so a ternary search finds its minimum. The smallest
+    value of all probes is returned, so that a segment with a stretch inside the box gives
+    exactly zero even when the search ends at the edge of that stretch.
+    """
+
+    def distance_at(parameter: float) -> float:
+        return point_box_distance(start + parameter * (end - start), half_extents)
+
+    low, high = 0.0, 1.0
+    best = min(distance_at(low), distance_at(high))
+    for _ in range(100):
+        first = low + (high - low) / 3.0
+        second = high - (high - low) / 3.0
+        at_first, at_second = distance_at(first), distance_at(second)
+        best = min(best, at_first, at_second)
+        if at_first <= at_second:
+            high = second
+        else:
+            low = first
+    return best
+
+
+def segment_segment_distance(
+    start_a: np.ndarray, end_a: np.ndarray, start_b: np.ndarray, end_b: np.ndarray
+) -> float:
+    """Distance between two segments, by the closest points of the two lines with clamping."""
+    along_a, along_b, offset = end_a - start_a, end_b - start_b, start_a - start_b
+    length_a, length_b = float(along_a @ along_a), float(along_b @ along_b)
+    projection_b = float(along_b @ offset)
+    if length_a == 0.0 and length_b == 0.0:
+        return float(np.linalg.norm(offset))
+    if length_a == 0.0:
+        on_a, on_b = 0.0, float(np.clip(projection_b / length_b, 0.0, 1.0))
+    else:
+        projection_a = float(along_a @ offset)
+        if length_b == 0.0:
+            on_a, on_b = float(np.clip(-projection_a / length_a, 0.0, 1.0)), 0.0
+        else:
+            mixed = float(along_a @ along_b)
+            denominator = length_a * length_b - mixed * mixed
+            on_a = 0.0
+            if denominator > 0.0:
+                on_a = (mixed * projection_b - projection_a * length_b) / denominator
+                on_a = float(np.clip(on_a, 0.0, 1.0))
+            on_b = (mixed * on_a + projection_b) / length_b
+            if on_b < 0.0:
+                on_a, on_b = float(np.clip(-projection_a / length_a, 0.0, 1.0)), 0.0
+            elif on_b > 1.0:
+                on_a = float(np.clip((mixed - projection_a) / length_a, 0.0, 1.0))
+                on_b = 1.0
+    return float(np.linalg.norm(start_a + on_a * along_a - start_b - on_b * along_b))
+
+
+@dataclass(frozen=True)
+class IndependentDistances:
+    """Smallest signed distances of a robot made of capsules, by independent geometry [m]."""
+
+    obstacles: float
+    floor: float
+    self_collision: float
+    axis_crossings: int
+    """Number of capsule and box pairs in which the capsule axis passes through the box."""
+
+    @property
+    def smallest(self) -> float:
+        """Smallest of the three distances."""
+        return min(self.obstacles, self.floor, self.self_collision)
+
+
+def independent_distances(
+    model: mujoco.MjModel, q: np.ndarray, mount_bodies: Sequence[str]
+) -> IndependentDistances:
+    """Measures a configuration without ``mj_geomDistance`` and without ``movefree.collision``.
+
+    Covers capsules on the robot, boxes as obstacles and the floor plane z = 0. MuJoCo is
+    used for the forward kinematics only. The pair rules are restated here: every capsule
+    against every box; every capsule that is not on a mount body against the floor;
+    capsules of different bodies that are not parent and child against each other.
+    """
+    data = mujoco.MjData(model)
+    data.qpos[:] = q
+    mujoco.mj_kinematics(model, data)
+    capsules = [
+        geom
+        for geom in range(model.ngeom)
+        if model.geom_bodyid[geom] != 0 and model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_CAPSULE
+    ]
+    boxes = [
+        geom
+        for geom in range(model.ngeom)
+        if model.geom_bodyid[geom] == 0 and model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_BOX
+    ]
+    ends, radii, bodies = {}, {}, {}
+    for capsule in capsules:
+        radii[capsule], half_length = model.geom_size[capsule][:2]
+        axis = data.geom_xmat[capsule].reshape(3, 3)[:, 2]
+        center = data.geom_xpos[capsule]
+        ends[capsule] = (center - half_length * axis, center + half_length * axis)
+        bodies[capsule] = int(model.geom_bodyid[capsule])
+
+    obstacles = floor = self_collision = float("inf")
+    axis_crossings = 0
+    for capsule in capsules:
+        for box in boxes:
+            rotation = data.geom_xmat[box].reshape(3, 3)
+            start, end = (rotation.T @ (point - data.geom_xpos[box]) for point in ends[capsule])
+            axis_distance = segment_box_distance(start, end, model.geom_size[box])
+            axis_crossings += axis_distance == 0.0
+            # An axis inside the box counts as minus the radius.
+            obstacles = min(obstacles, axis_distance - radii[capsule])
+        if model.body(bodies[capsule]).name not in mount_bodies:
+            lowest = min(ends[capsule][0][2], ends[capsule][1][2])
+            floor = min(floor, float(lowest) - radii[capsule])
+    for index, first in enumerate(capsules):
+        for second in capsules[index + 1 :]:
+            parent_first = int(model.body_parentid[bodies[first]])
+            parent_second = int(model.body_parentid[bodies[second]])
+            if bodies[first] in (bodies[second], parent_second) or parent_first == bodies[second]:
+                continue
+            distance = segment_segment_distance(*ends[first], *ends[second])
+            self_collision = min(self_collision, distance - radii[first] - radii[second])
+    return IndependentDistances(
+        obstacles=obstacles,
+        floor=floor,
+        self_collision=self_collision,
+        axis_crossings=axis_crossings,
+    )
+
+
+def independent_capsule_obstacle_clearance(model: mujoco.MjModel, q: np.ndarray) -> float:
+    """Smallest distance between the robot capsules and the box obstacles of a scene model.
+
+    Independent of ``mj_geomDistance`` and ``movefree.collision``; a capsule whose axis
+    passes through a box counts as minus its radius. Infinity without capsules or boxes.
+    """
+    return independent_distances(model, q, ()).obstacles
+
+
+@pytest.fixture(scope="session")
+def capsule_obstacle_clearance() -> Callable[[mujoco.MjModel, np.ndarray], float]:
+    """Independent robot-to-obstacle clearance for robots whose links are capsules."""
+    return independent_capsule_obstacle_clearance
+
+
+@pytest.fixture(scope="session")
+def oracle() -> Callable[[mujoco.MjModel, np.ndarray, Sequence[str]], IndependentDistances]:
+    """Independent distances of a capsule robot to obstacles, floor and itself."""
+    return independent_distances
+
+
+@pytest.fixture(scope="session")
+def segment_distance() -> Callable[[np.ndarray, np.ndarray, np.ndarray, np.ndarray], float]:
+    """Independent distance between two segments."""
+    return segment_segment_distance
+
+
+@pytest.fixture(scope="session")
+def box_distance() -> Callable[[np.ndarray, np.ndarray, np.ndarray], float]:
+    """Independent distance from a segment to an axis-aligned box at the origin."""
+    return segment_box_distance
 
 
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
     """Root directory of the repository."""
     return REPO_ROOT
+
+
+@pytest.fixture(scope="session")
+def fixtures_root() -> Path:
+    """Directory of the test fixtures; the root of the test arm's MJCF path."""
+    return FIXTURES_ROOT
+
+
+@pytest.fixture(scope="session")
+def arm3_data() -> Callable[[], dict]:
+    """Returns a function that gives a fresh, editable copy of the test arm config data."""
+    return arm3_robot_data
+
+
+@pytest.fixture(scope="session")
+def arm3() -> RobotConfig:
+    """Robot config of the analytic three-link test arm."""
+    return from_dict(RobotConfig, arm3_robot_data())
+
+
+@pytest.fixture(scope="session")
+def ur5e(repo_root: Path) -> RobotConfig:
+    """The shipped UR5e robot config; needs the downloaded model.
+
+    Without the model the test is skipped locally and fails in CI.
+    """
+    robot = load_config(repo_root / "configs" / "robots" / "ur5e.yaml", RobotConfig)
+    if not (repo_root / robot.mjcf_path).is_file():
+        message = f"{robot.mjcf_path} is missing; run `python scripts/fetch_models.py`"
+        if os.environ.get(CI_ENV_VAR):
+            pytest.fail(message)
+        pytest.skip(message)
+    return robot
+
+
+@pytest.fixture(scope="session")
+def collision_config(repo_root: Path) -> CollisionConfig:
+    """The shipped collision checker config."""
+    return load_config(repo_root / "configs" / "collision" / "checker.yaml", CollisionConfig)
 
 
 @pytest.fixture(scope="session")

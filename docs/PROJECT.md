@@ -35,8 +35,9 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | --- | --- |
 | Robot | UR5e (6 DOF), model from MuJoCo Menagerie |
 | Simulator | MuJoCo 4.x |
-| Task | motion from a random configuration A to B |
-| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation); development starts with 1 obstacle |
+| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges |
+| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation), standing on the floor around the robot base; development starts with 1 obstacle |
+| Floor | the plane z = 0 under the robot base, a collision object in every scene |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
 | Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits); elbow limited to ±180°, see `docs/DECISIONS.md` |
 
@@ -63,7 +64,7 @@ The expert is the same code as the RRT-Connect baseline. It is used in two modes
 - **Dataset generation** (fast): steps 1–3 only.
 - **Planning and evaluation** (full): steps 1–5, the same post-processing for all three methods.
 
-1. **Scene generator:** random A, B and obstacles. Scenes where A or B is in collision are discarded.
+1. **Scene generator:** obstacles first, then A and B. Each obstacle is a box that stands on the floor at a random direction around the robot base, facing the base and turned by a random yaw. A and B are then sampled from restricted joint ranges so that their tool positions lie on opposite sides of the nearest obstacle and near it. The number of obstacles is drawn first, uniformly, and kept while layouts are retried. Scenes where A or B is in collision are discarded, and so are scenes whose straight joint-space motion from A to B is not blocked by an obstacle; a config option keeps such scenes for a small "easy" evaluation set.
 2. **RRT-Connect** in joint space finds a collision-free path. It is seeded, so results are reproducible.
 3. **Shortcut and prune** remove detours and redundant waypoints; every segment is checked in steps of at most 0.5° per joint.
 4. **A cubic spline** is fitted through the waypoints and rechecked in steps of at most 0.5° per joint. Where it comes too close to an obstacle, a waypoint is inserted and the spline is refitted.
@@ -95,16 +96,20 @@ Obstacles are sorted in a fixed order (by distance from the robot base), so the 
 | Split | training, validation, test and OOD sets, split **by scene** |
 | Versioning | each dataset has a manifest (content hash, generator config, git commit); every run records the dataset version it used |
 
-**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`. Starting values:
+**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`; the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the obstacle parameters. Starting values:
 
 | Parameter | Training, validation, test | OOD |
 | --- | --- | --- |
 | Number of obstacles | 1–3 | 1–3 |
 | Plate size (width × height) | 0.20–0.50 m × 0.20–0.50 m | 0.50–0.70 m × 0.50–0.70 m |
+| Plate thickness | 0.02–0.10 m | 0.02–0.10 m |
 | Obstacle distance from base | 0.35–0.60 m | 0.25–0.35 m or 0.60–0.70 m |
-| Obstacle yaw | ±30° | ±30°–60° |
+| Obstacle direction around the base | any | any |
+| Obstacle yaw (relative to facing the base) | ±30° | ±30°–60° |
+| Joint ranges for A and B | base any direction, shoulder lift −90° to 0°, elbow 0° to 150°, wrists ±90° | same |
+| Tool position of A and B | within ±90° of the direction to the nearest obstacle, seen from above | same |
 
-The values will be refined in phase 1 so that most scenes remain solvable by RRT-Connect.
+The values will be refined so that most scenes remain solvable by RRT-Connect; this can be measured once the planner exists in phase 2.
 
 ## IL Models
 

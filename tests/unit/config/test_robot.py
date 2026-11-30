@@ -31,6 +31,9 @@ def valid_robot() -> dict:
             "commit": VALID_COMMIT,
             "directory": "arm",
         },
+        "base_body": "base",
+        "mount_bodies": ["link_1"],
+        "collision": {"cylinders_as_capsules": True},
         "end_effector_site": "tool",
         "joints": [
             {
@@ -39,6 +42,8 @@ def valid_robot() -> dict:
                 "position_max": 1.0,
                 "velocity_max": 2.0,
                 "acceleration_max": 4.0,
+                "start_goal_min": -0.5,
+                "start_goal_max": 1.0,
             },
             {
                 "name": "joint_2",
@@ -46,6 +51,8 @@ def valid_robot() -> dict:
                 "position_max": 2.0,
                 "velocity_max": 2.0,
                 "acceleration_max": 4.0,
+                "start_goal_min": -2.0,
+                "start_goal_max": 0.0,
             },
         ],
     }
@@ -69,6 +76,10 @@ def test_valid_robot_is_loaded() -> None:
     assert robot.model_source.commit == VALID_COMMIT
     assert robot.joint_names == ("joint_1", "joint_2")
     assert robot.joints[1].position_max == 2.0
+    assert robot.base_body == "base"
+    assert robot.mount_bodies == ("link_1",)
+    assert robot.collision.cylinders_as_capsules is True
+    assert (robot.joints[0].start_goal_min, robot.joints[0].start_goal_max) == (-0.5, 1.0)
 
 
 def test_nested_model_directory_is_accepted() -> None:
@@ -84,6 +95,21 @@ def test_nested_model_directory_is_accepted() -> None:
         (("mjcf_path",), "/abs/arm.xml", "mjcf_path must be relative"),
         (("mjcf_path",), "../arm.xml", "mjcf_path must be relative"),
         (("end_effector_site",), "", "end_effector_site must not be empty"),
+        (("base_body",), "", "base_body must not be empty"),
+        (("collision", "cylinders_as_capsules"), "yes", "expected bool, got str"),
+        (("collision", "cylinders_as_capsules"), 1, "expected bool, got int"),
+        (("collision",), {}, r"collision: missing key\(s\) cylinders_as_capsules"),
+        (
+            ("collision",),
+            {"cylinders_as_capsules": True, "spheres": 1},
+            r"unknown key\(s\) spheres",
+        ),
+        (("mount_bodies",), ["link_1", ""], "mount_bodies must not contain empty names"),
+        (("mount_bodies",), ["link_1", "link_1"], "mount_bodies must not contain duplicates"),
+        (("joints", 0, "start_goal_min"), -1.5, r"joints\[0\]: start_goal range .* within"),
+        (("joints", 0, "start_goal_max"), 1.5, r"joints\[0\]: start_goal range .* within"),
+        (("joints", 0, "start_goal_min"), 1.0, r"joints\[0\]: start_goal range .* non-empty"),
+        (("joints", 0, "start_goal_min"), 1.2, r"joints\[0\]: start_goal range .* non-empty"),
         (("joints",), [], "joints must list at least one joint"),
         (("joints", 1, "name"), "joint_1", "joint names must be unique, duplicated: joint_1"),
         (("joints", 0, "name"), "", r"joints\[0\]: name must not be empty"),
@@ -130,3 +156,26 @@ def test_shipped_ur5e_config_matches_the_documented_limits(repo_root: Path) -> N
         assert joint.position_max == pytest.approx(math.radians(range_deg))
         assert joint.velocity_max == pytest.approx(math.radians(180.0))
         assert joint.acceleration_max == pytest.approx(5.0)
+        assert joint.position_min <= joint.start_goal_min < joint.start_goal_max
+        assert joint.start_goal_max <= joint.position_max
+    start_goal_deg = {
+        joint.name: (math.degrees(joint.start_goal_min), math.degrees(joint.start_goal_max))
+        for joint in robot.joints
+    }
+    assert start_goal_deg == {
+        "shoulder_pan_joint": pytest.approx((-180.0, 180.0)),
+        "shoulder_lift_joint": pytest.approx((-90.0, 0.0)),
+        "elbow_joint": pytest.approx((0.0, 150.0)),
+        "wrist_1_joint": pytest.approx((-90.0, 90.0)),
+        "wrist_2_joint": pytest.approx((-90.0, 90.0)),
+        "wrist_3_joint": pytest.approx((-90.0, 90.0)),
+    }
+    assert robot.base_body == "base"
+    assert robot.mount_bodies == ("shoulder_link",)
+    assert robot.collision.cylinders_as_capsules is True
+
+
+def test_mount_bodies_may_be_empty() -> None:
+    robot = from_dict(RobotConfig, with_value(("mount_bodies",), []))
+
+    assert robot.mount_bodies == ()

@@ -10,7 +10,7 @@ MoveFree is an open-source Python library that plans collision-free motions of a
 
 The question is how much faster a learned model plans than RRT-Connect, and what success rate it keeps. Scope, methods, success criteria and the evaluation protocol are in [docs/PROJECT.md](docs/PROJECT.md).
 
-> **Status: pre-alpha, phase 0 (setup).** The repository skeleton, the configuration loader and the model download work. The planners, the dataset pipeline and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Status: pre-alpha, phase 1 (scene and collision checker).** The configuration loader, the model download, the random scene generator, the scene encoding and the collision checker work. The planners, the dataset pipeline and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -72,15 +72,46 @@ print(robot.joint_names)
 print(robot.joints[0].velocity_max)  # rad/s
 ```
 
+Generate a random scene and check it for collisions:
+
+```python
+from pathlib import Path
+
+import numpy as np
+
+from movefree.collision import CollisionChecker
+from movefree.config import CollisionConfig, RobotConfig, SceneConfig, load_config
+from movefree.robots import RobotModel
+from movefree.scenes import SceneGenerator, build_scene_model, encode_scene
+
+root = Path(".")
+robot = load_config("configs/robots/ur5e.yaml", RobotConfig)
+scenes = load_config("configs/scenes/train.yaml", SceneConfig)
+collision = load_config("configs/collision/checker.yaml", CollisionConfig)
+
+generator = SceneGenerator(robot, scenes, collision, root)
+scene = generator.generate(seed=0)  # the same seed always gives the same scene
+
+model = build_scene_model(robot, scene.obstacles, root)
+checker = CollisionChecker(model, RobotModel.from_model(model, robot), collision)
+q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
+print(checker.is_free(q_start), checker.is_free(q_goal))  # True True
+print(checker.check_segment(q_start, q_goal))  # the direct motion is blocked
+print(encode_scene(scene, generator.base_position).shape)  # (39,)
+```
+
 ## Configuration
 
 All parameters live in YAML files under `configs/` and are loaded into typed, frozen dataclasses. Loading is strict: unknown keys, missing keys, wrong types and out-of-range values raise `movefree.config.ConfigError` with the file and the location of the entry. Units are radians, meters and seconds.
 
 | File | Content |
 | --- | --- |
-| `configs/robots/ur5e.yaml` | MJCF path, model source, joint names, position, velocity and acceleration limits, end effector |
+| `configs/robots/ur5e.yaml` | MJCF path, model source, joint names, position, velocity and acceleration limits, start and goal ranges, collision model, end effector |
+| `configs/scenes/train.yaml` | in-distribution scene ranges: obstacle count, size, distance, direction and yaw |
+| `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
+| `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
 
-Configs for scenes, planners and training are added in the phases that need them.
+Configs for planners and training are added in the phases that need them.
 
 The PyTorch device will be a value in the training config (`cpu`, `mps` or `cuda`), never a hard-coded choice. There is no CUDA on Apple Silicon; use `cpu` or `mps` there.
 

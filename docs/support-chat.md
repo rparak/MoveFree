@@ -22,26 +22,27 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | --- | --- |
 | Robot | UR5e (6 DOF), model from MuJoCo Menagerie |
 | Simulator | MuJoCo 4.x |
-| Task | motion from a random configuration A to B |
-| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation); development starts with 1 obstacle |
+| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges |
+| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation), standing on the floor around the robot base; development starts with 1 obstacle |
+| Floor | the plane z = 0 under the robot base, a collision object in every scene |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
 | Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits); elbow limited to ±180°, see `docs/DECISIONS.md` |
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
-## Status (updated 2026-11-29)
+## Status (updated 2026-11-30)
 
 ### Current phase
 
-Phase 0 – Setup (all items delivered; waiting for the first green CI run)
+Phase 1 – Scene and collision checker (delivered on the branch `phase-1-scene-collision`; waiting for the owner's pull request)
 
 ### Phases
 
 | Phase | Status | Note |
 |---|---|---|
-| 0. Setup | in progress | skeleton committed and reviewed; done once CI is green after the first push |
-| 1. Scene and collision checker | pending | |
-| 2. Expert, dataset and benchmark | pending | requirement: every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
+| 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
+| 1. Scene and collision checker | done | on the branch `phase-1-scene-collision`, not yet merged; solvability of the scenes is measured in phase 2 |
+| 2. Expert, dataset and benchmark | pending | (1) measure the homotopy class distribution (left / right / over) as soon as RRT-Connect runs, and adjust the obstacle ranges if one class is strongly underrepresented; (2) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | |
@@ -57,13 +58,17 @@ Phase 0 – Setup (all items delivered; waiting for the first green CI run)
 
 ### Next step
 
-- Owner pushes `main`; once CI is green on both runners, mark phase 0 as done.
-- Phase 1 on the branch `phase-1-scene-collision` (merged by the owner through a pull request), starting with 1 obstacle: scene config schema and `configs/scenes/train.yaml`, robot loading from the config (`movefree.robots`), then the shared collision checker on a separate `MjData` with fixtures of known collision outcomes, then the random scene generator and the scene encoding.
+- Owner: push `phase-1-scene-collision`, open the pull request and merge it after CI is green.
+- Phase 2 on the branch `phase-2-expert-dataset-benchmark`: RRT-Connect on the shared collision checker with `configs/planners/rrt_connect.yaml`, then shortcut and prune, then the solvability measurement of the scene ranges, homotopy labels and their distribution, dataset generation with manifest, spline + TOPP-RA with the limit check, and the benchmark script.
 
 ### Known issues
 
-- CI has not run yet; the workflow was checked only by running its steps locally on macOS arm64. On Linux `toppra` 0.6.3 is compiled from source for the first time there.
+- Whether most scenes are solvable by RRT-Connect is unknown until the planner exists. The scene ranges, the start and goal ranges and the safety margin of 0.01 m are starting values.
+- `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The verification covers capsules against boxes, the floor plane and other capsules, and boxes against boxes for the obstacle layout; the checker refuses any other collision shape, which needs independent geometry first. Reporting the issue upstream is in `docs/BACKLOG.md`, with `scripts/repro_mujoco_box_capsule.py` as the reproduction.
+- One collision check of a UR5e configuration costs about 35 µs with one obstacle (15 µs in an empty scene); to be measured against the planning time limit in phase 2.
 - Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings, 3-waypoint paths, UR5e limits) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points. These were throwaway checks without a stored script; in toppra 0.6.3 the acceleration constraint already uses the interpolation discretization by default, so the gridpoint count and the margin are the settings to look at. The resulting requirement is in the phase 2 row of the phase table.
+- The numbers on obstacle counts and start–goal distance in this file come from throwaway runs of 1,000 seeds (0–999) with the shipped configs and the final collision model (fixed checker, capsule wrist), not from a stored run; they can be regenerated with the scene generator.
+- `configs/scenes/train.yaml` and `configs/scenes/ood.yaml` still use 1 obstacle; the generator is tested with 1–3.
 
 ## Decisions
 
@@ -89,3 +94,13 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-29 – Project review skill named movefree-code-review
 - 2026-11-29 – One branch per phase, no direct commits to main, no pushes by Claude
 - 2026-11-29 – Phase branches reach main through pull requests
+- 2026-11-29 – Floor as a collision object
+- 2026-11-29 – Scenes are generated obstacle first
+- 2026-11-29 – Start and goal configurations from restricted joint ranges
+- 2026-11-29 – Scenes with a free direct path are discarded
+- 2026-11-29 – Collision checking by exact distances with a 1 cm safety margin
+- 2026-11-29 – Details of the scene encoding
+- 2026-11-29 – Obstacle count drawn once per scene
+- 2026-11-29 – Start and goal sampling narrowed to the avoidance task
+- 2026-11-30 – Explicit test for a link that passes through an obstacle
+- 2026-11-30 – Collision cylinders of the robot are checked as capsules
