@@ -34,12 +34,26 @@ def test_analysis_of_an_ood_survey(ur5e: RobotConfig, repo_root: Path, tmp_path:
     planner["rrt_connect"]["max_iterations"] = MAX_ITERATIONS
     planner_file = tmp_path / "planner.yaml"
     planner_file.write_text(yaml.safe_dump(planner), encoding="utf-8")
+    # Scenes as they are without the reachability test of the generator, so that the
+    # survey holds goals that cannot be reached; and a coarser search, which is faster.
+    scenes = yaml.safe_load(
+        (repo_root / "configs" / "scenes" / "ood.yaml").read_text(encoding="utf-8")
+    )
+    scenes["reject_unreachable_goal"] = False
+    scenes_file = tmp_path / "scenes.yaml"
+    scenes_file.write_text(yaml.safe_dump(scenes), encoding="utf-8")
+    robot = yaml.safe_load(
+        (repo_root / "configs" / "robots" / "ur5e.yaml").read_text(encoding="utf-8")
+    )
+    robot["reachability"]["max_cell_size"] = 0.035
+    robot_file = tmp_path / "robot.yaml"
+    robot_file.write_text(yaml.safe_dump(robot), encoding="utf-8")
     runs_dir = tmp_path / "runs"
     surveyed = run(
         repo_root,
         "survey_scenes.py",
         *("--runs-dir", str(runs_dir), "--name", "survey", "--workers", "2"),
-        *("--scenes", str(repo_root / "configs" / "scenes" / "ood.yaml")),
+        *("--scenes", str(scenes_file), "--robot", str(robot_file)),
         *("--planner", str(planner_file), "--scene-count", "6", "--planner-seeds", "2"),
     )
     assert surveyed.returncode == 0, surveyed.stderr
@@ -49,8 +63,7 @@ def test_analysis_of_an_ood_survey(ur5e: RobotConfig, repo_root: Path, tmp_path:
         repo_root,
         "analyze_survey.py",
         *("--runs-dir", str(runs_dir), "--run", str(survey_dir), "--name", "analysis"),
-        *("--distance-edges", *EDGES, "--reachability", "all"),
-        *("--prefix-joints", "2", "--max-cell-size", "0.035", "--workers", "2"),
+        *("--distance-edges", *EDGES, "--reachability", "all", "--workers", "2"),
     )
 
     assert analyzed.returncode == 0, analyzed.stderr
@@ -65,7 +78,8 @@ def test_analysis_of_an_ood_survey(ur5e: RobotConfig, repo_root: Path, tmp_path:
     config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
     assert config["survey_run"] == survey_dir.name
     assert config["survey"]["scene_seeds"] == {"first": 0, "count": 6}
-    assert (config["reachability"], config["prefix_joints"]) == ("all", 2)
+    assert config["reachability"] == "all"
+    assert config["survey"]["robot"]["reachability"] == {"joint_count": 2, "max_cell_size": 0.035}
 
     scenes = json.loads((run_dir / "scene_facts.json").read_text(encoding="utf-8"))
     assert [scene["scene_seed"] for scene in scenes] == [0, 1, 2, 3, 4, 5]
@@ -75,6 +89,7 @@ def test_analysis_of_an_ood_survey(ur5e: RobotConfig, repo_root: Path, tmp_path:
         # Start and goal of a generated scene keep the safety margin of 1 cm.
         assert scene["start_obstacle_clearance"] >= 0.01 - 1e-9
         assert scene["goal_obstacle_clearance"] >= 0.01 - 1e-9
+        assert scene["rejections"]["pairs_unreachable_goal"] == 0
 
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     near, gap, far = metrics["by_distance"]["bins"]
@@ -97,50 +112,6 @@ def test_analysis_of_an_ood_survey(ur5e: RobotConfig, repo_root: Path, tmp_path:
         "not_tested": 0,
     }
     assert metrics["smallest_start_goal_obstacle_clearance"]["all_scenes"] >= 0.01 - 1e-9
-
-
-def test_search_parameters_are_checked_before_a_run_is_created(
-    ur5e: RobotConfig, repo_root: Path, tmp_path: Path
-) -> None:
-    runs_dir = tmp_path / "runs"
-    arguments = ("--name", "survey", "--scene-count", "1", "--planner-seeds", "1", "--workers", "1")
-    assert (
-        run(repo_root, "survey_scenes.py", "--runs-dir", str(runs_dir), *arguments).returncode == 0
-    )
-    (survey_dir,) = runs_dir.iterdir()
-    common = ("--runs-dir", str(runs_dir), "--run", str(survey_dir), "--name", "analysis")
-    edges = ("--distance-edges", "0.2", "0.8")
-
-    for search, message in (
-        (
-            ("--prefix-joints", "0", "--max-cell-size", "0.035"),
-            "--prefix-joints must lie within 1 and 6",
-        ),
-        (
-            ("--prefix-joints", "7", "--max-cell-size", "0.035"),
-            "--prefix-joints must lie within 1 and 6",
-        ),
-        (("--prefix-joints", "2", "--max-cell-size", "0"), "--max-cell-size must be positive"),
-        (("--prefix-joints", "2"), "needs --prefix-joints and --max-cell-size"),
-    ):
-        analyzed = run(
-            repo_root, "analyze_survey.py", *common, *edges, "--reachability", "all", *search
-        )
-        assert analyzed.returncode == 1
-        assert message in analyzed.stderr
-    unused = run(
-        repo_root,
-        "analyze_survey.py",
-        *common,
-        *edges,
-        "--reachability",
-        "none",
-        "--prefix-joints",
-        "2",
-    )
-    assert unused.returncode == 1
-    assert "need a reachability search" in unused.stderr
-    assert [path.name for path in runs_dir.iterdir()] == [survey_dir.name]
 
 
 def test_unfinished_survey_is_not_analyzed(repo_root: Path, tmp_path: Path) -> None:

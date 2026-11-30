@@ -28,7 +28,7 @@ Load the project-manager skill.
 - Never overwrite an existing dataset or run.
 
 ## Commands
-- Tests: `pytest tests/unit` (CI, every push), `pytest tests/integration` (CI, pull requests to main), `pytest tests/` (full)
+- Tests: `pytest tests/unit` (CI, every push), `pytest tests/integration` (CI, pull requests and pushes to main), `pytest tests/` (full)
 - Lint: `ruff check . && ruff format --check .`
 - Models: `python scripts/fetch_models.py`
 - Dataset: `python scripts/generate_dataset.py --config ...`

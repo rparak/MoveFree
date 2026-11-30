@@ -42,7 +42,12 @@ from movefree.config import (
 )
 from movefree.planning import PlanStatus, rrt_connect
 from movefree.robots import RobotModel
-from movefree.scenes import SceneGenerationError, SceneGenerator, build_scene_model
+from movefree.scenes import (
+    SceneGenerationError,
+    SceneGenerator,
+    SceneRejections,
+    build_scene_model,
+)
 
 NO_SCENE = "no_scene"
 """Status of a query whose scene seed gave no valid scene."""
@@ -68,6 +73,8 @@ class QueryRecord:
         iterations: Number of samples the search used.
         passages: How the path passes every obstacle of the scene, as values of
             ``Passage`` in the order of the obstacles; ``None`` without a path.
+        rejections: What the scene generator rejected before it found the
+            scene, the same for every query of a scene; ``None`` without a scene.
     """
 
     scene_seed: int
@@ -77,6 +84,7 @@ class QueryRecord:
     planning_time: float
     iterations: int
     passages: tuple[str, ...] | None
+    rejections: SceneRejections | None
 
 
 class QueryLog:
@@ -276,7 +284,7 @@ class SceneSurveyor:
                 on_query(record)
 
         try:
-            scene = self._generator.generate(scene_seed)
+            scene, rejections = self._generator.generate_with_rejections(scene_seed)
         except SceneGenerationError:
             for planner_seed in planner_seeds:
                 finish(
@@ -288,6 +296,7 @@ class SceneSurveyor:
                         planning_time=0.0,
                         iterations=0,
                         passages=None,
+                        rejections=None,
                     )
                 )
             return records
@@ -317,6 +326,7 @@ class SceneSurveyor:
                     planning_time=result.planning_time,
                     iterations=result.iterations,
                     passages=passages,
+                    rejections=rejections,
                 )
             )
         return records
@@ -350,7 +360,12 @@ def summarize(records: Iterable[QueryRecord]) -> dict[str, Any]:
           goal are placed around, and its labels show what the planner chose;
         * ``classes``: counts of the homotopy classes (label tuples) of all paths;
         * ``distinct_classes_per_scene``: number of scenes whose paths fall
-          into 1, 2, ... different classes.
+          into 1, 2, ... different classes;
+        * ``rejections``: what the scene generator rejected before it found the
+          scenes: the sum of every count of ``SceneRejections`` over the
+          scenes, and the number of scenes with at least one pair rejected
+          for an unreachable goal and with at least one layout given up.
+          ``None`` if no scene was generated.
     """
     by_scene = collections.defaultdict(list)
     for record in sorted(records, key=lambda record: (record.scene_seed, record.planner_seed)):
@@ -409,6 +424,26 @@ def summarize(records: Iterable[QueryRecord]) -> dict[str, Any]:
             collections.Counter(",".join(query.passages) for query in solved)
         ),
         "distinct_classes_per_scene": {str(count): distinct[count] for count in sorted(distinct)},
+        "rejections": _rejections([scene[0].rejections for scene in generated.values()]),
+    }
+
+
+def _rejections(per_scene: Sequence[SceneRejections]) -> dict[str, int] | None:
+    """Sums the rejection counts of the generated scenes; ``None`` without a scene."""
+    if not per_scene:
+        return None
+    totals = {
+        field.name: sum(getattr(rejections, field.name) for rejections in per_scene)
+        for field in dataclasses.fields(SceneRejections)
+    }
+    return {
+        **totals,
+        "scenes_with_an_unreachable_goal_rejected": sum(
+            rejections.pairs_unreachable_goal > 0 for rejections in per_scene
+        ),
+        "scenes_with_a_layout_without_pair": sum(
+            rejections.layouts_without_pair > 0 for rejections in per_scene
+        ),
     }
 
 

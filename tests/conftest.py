@@ -36,6 +36,8 @@ def arm3_robot_data() -> dict:
         "base_body": "base",
         "mount_bodies": [],
         "collision": {"cylinders_as_capsules": False},
+        # joint_1 turns link_1 about the vertical axis; cells of about 1 degree.
+        "reachability": {"joint_count": 1, "max_cell_size": 0.02},
         "end_effector_site": "tcp",
         "joints": [
             {

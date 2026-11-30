@@ -64,7 +64,7 @@ The expert is the same code as the RRT-Connect baseline. It is used in two modes
 - **Dataset generation** (fast): steps 1–3 only.
 - **Planning and evaluation** (full): steps 1–5, the same post-processing for all three methods.
 
-1. **Scene generator:** obstacles first, then A and B. Each obstacle is a box that stands on the floor at a random direction around the robot base, facing the base and turned by a random yaw. A and B are then sampled from restricted joint ranges so that their tool positions lie on opposite sides of the nearest obstacle and near it. The number of obstacles is drawn first, uniformly, and kept while layouts are retried. Scenes where A or B is in collision are discarded, and so are scenes whose straight joint-space motion from A to B is not blocked by an obstacle; a config option keeps such scenes for a small "easy" evaluation set.
+1. **Scene generator:** obstacles first, then A and B. Each obstacle is a box that stands on the floor at a random direction around the robot base, facing the base and turned by a random yaw. A and B are then sampled from restricted joint ranges so that their tool positions lie on opposite sides of the nearest obstacle and near it. The number of obstacles is drawn first, uniformly, and kept while layouts are retried. A pair of A and B is rejected, and another pair drawn for the same obstacles, if A or B is in collision, if the straight joint-space motion from A to B is not blocked by an obstacle (a config option keeps such pairs for a small "easy" evaluation set), or if B is proven unreachable from A: the links that the first joints move cannot get from A to B past the obstacles, whatever the other joints do. A pair for which nothing is proven is kept; scenes are not selected by whether RRT-Connect solves them.
 2. **RRT-Connect** in joint space finds a collision-free path. It is seeded, so results are reproducible.
 3. **Shortcut and prune** remove detours and redundant waypoints; every segment is checked in steps of at most 0.5° per joint.
 4. **A cubic spline** is fitted through the waypoints and rechecked in steps of at most 0.5° per joint. Where it comes too close to an obstacle, a waypoint is inserted and the spline is refitted.
@@ -109,7 +109,7 @@ Obstacles are sorted in a fixed order (by distance from the robot base), so the 
 | Joint ranges for A and B | base any direction, shoulder lift −90° to 0°, elbow 0° to 150°, wrists ±90° | same |
 | Tool position of A and B | within ±90° of the direction to the nearest obstacle, seen from above | same |
 
-The values will be refined so that most scenes remain solvable by RRT-Connect; this can be measured once the planner exists in phase 2.
+Solvability was measured in phase 2 (`docs/PROGRESS.md`, "Scene surveys"): RRT-Connect solves every in-distribution scene. In the OOD set a plate close to the base can cut the way from A to B for good; such goals are replaced by the scene generator, and the scenes that remain unsolved without a proof stay in the set and count as failures of every method.
 
 ## IL Models
 

@@ -530,6 +530,7 @@ def test_visual_geoms_are_ignored(arm3: RobotConfig) -> None:
         "base_body": "base",
         "mount_bodies": [],
         "collision": {"cylinders_as_capsules": False},
+        "reachability": {"joint_count": 1, "max_cell_size": 0.02},
         "end_effector_site": "tcp",
         "joints": [
             {
@@ -561,6 +562,7 @@ ONE_LINK_ROBOT = {
     "base_body": "base",
     "mount_bodies": [],
     "collision": {"cylinders_as_capsules": False},
+    "reachability": {"joint_count": 1, "max_cell_size": 0.02},
     "end_effector_site": "tcp",
     "joints": [
         {

@@ -11,8 +11,16 @@ import mujoco
 import numpy as np
 import pytest
 
-from movefree.collision import CollisionChecker
-from movefree.config import CollisionConfig, Interval, RobotConfig, SceneConfig, from_dict
+from movefree.collision import CollisionChecker, prefix_reachability
+from movefree.config import (
+    CollisionConfig,
+    Interval,
+    RobotConfig,
+    RRTConnectConfig,
+    SceneConfig,
+    from_dict,
+)
+from movefree.planning import PlanStatus, rrt_connect
 from movefree.robots import RobotModel
 from movefree.scenes import (
     Obstacle,
@@ -23,6 +31,7 @@ from movefree.scenes import (
     canonical_yaw,
     sort_obstacles,
 )
+from movefree.scenes import generator as generator_module
 from movefree.scenes.encoding import horizontal_distance, wrap_angle
 from movefree.scenes.generator import sample_from_intervals
 
@@ -40,6 +49,7 @@ SCENE_DATA = {
         "yaw": [{"min": -0.5, "max": -0.2}, {"min": 0.2, "max": 0.5}],
     },
     "direct_path": "blocked",
+    "reject_unreachable_goal": False,
     "max_tool_angle_from_obstacle": 2.0,
     "max_layout_attempts": 20,
     "max_start_goal_attempts": 500,
@@ -371,3 +381,247 @@ def test_generated_obstacle_can_be_rebuilt_from_its_description(scenes: list[Sce
     obstacle = scenes[0].obstacles[0]
 
     assert Obstacle(position=obstacle.position, size=obstacle.size, yaw=obstacle.yaw) == obstacle
+
+
+# A wall that stands radially, from 0.2 m to 1.4 m from the base axis and 1.5 m high, in
+# the direction of 2 rad. link_1 cannot turn through it. Seen from the wall, joint_1
+# angles from 0 to 2 rad lie on one side and angles above 2 rad on the other; angles
+# below -2.28 rad point to that other side as well, and from the first side they are
+# reached the long way round, through 0, without passing the wall. Start and goal on
+# opposite sides are therefore sometimes unreachable from each other and sometimes not.
+RADIAL_WALL = {
+    "thickness": [{"min": 0.01, "max": 0.01}],
+    "width": [{"min": 1.2, "max": 1.2}],
+    "height": [{"min": 1.5, "max": 1.5}],
+    "distance_from_base": [{"min": 0.8, "max": 0.8}],
+    "azimuth": [{"min": 2.0, "max": 2.0}],
+    "yaw": [{"min": math.pi / 2, "max": math.pi / 2}],
+}
+WALL_SCENES = {
+    "obstacle_count": {"min": 1, "max": 1},
+    "obstacle": RADIAL_WALL,
+    "direct_path": "any",
+}
+WALL_SEEDS = range(12)
+
+
+def goal_is_reachable(arm3: RobotConfig, fixtures_root: Path, scene: Scene) -> bool:
+    """The reachability test of the test arm, computed apart from the generator."""
+    model = build_scene_model(arm3, scene.obstacles, fixtures_root)
+    return prefix_reachability(
+        model,
+        RobotModel.from_model(model, arm3),
+        np.array(scene.q_start),
+        np.array(scene.q_goal),
+        joint_count=arm3.reachability.joint_count,
+        max_cell_size=arm3.reachability.max_cell_size,
+    ).connected
+
+
+@pytest.fixture(scope="module")
+def wall_scenes(arm3: RobotConfig, fixtures_root: Path) -> dict[bool, list]:
+    """Scenes and rejection counts of the wall seeds, without and with the rejection."""
+    return {
+        reject: [
+            SceneGenerator(
+                arm3,
+                scene_config(**WALL_SCENES, reject_unreachable_goal=reject),
+                COLLISION,
+                fixtures_root,
+            ).generate_with_rejections(seed)
+            for seed in WALL_SEEDS
+        ]
+        for reject in (False, True)
+    }
+
+
+def test_scene_with_a_proven_unreachable_goal_is_rejected_and_a_reachable_one_kept(
+    wall_scenes: dict[bool, list], arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    kept = replaced = 0
+    for (plain, _), (filtered, rejections) in zip(
+        wall_scenes[False], wall_scenes[True], strict=True
+    ):
+        assert goal_is_reachable(arm3, fixtures_root, filtered)
+        # Another pair is drawn for the same obstacles.
+        assert filtered.obstacles == plain.obstacles
+        assert rejections.layouts_without_pair == 0
+        if goal_is_reachable(arm3, fixtures_root, plain):
+            assert filtered == plain
+            assert rejections.pairs_unreachable_goal == 0
+            kept += 1
+        else:
+            assert (filtered.q_start, filtered.q_goal) != (plain.q_start, plain.q_goal)
+            assert rejections.pairs_unreachable_goal >= 1
+            replaced += 1
+    # The seeds hold both kinds of scenes.
+    assert kept >= 2 and replaced >= 2
+
+
+def test_rejected_goals_are_really_out_of_reach_of_the_planner(
+    wall_scenes: dict[bool, list], arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    for kept, scenes in ((False, wall_scenes[False]), (True, wall_scenes[True])):
+        for scene, _ in scenes:
+            model = build_scene_model(arm3, scene.obstacles, fixtures_root)
+            robot = RobotModel.from_model(model, arm3)
+            found = rrt_connect(
+                CollisionChecker(model, robot, COLLISION),
+                robot,
+                np.array(scene.q_start),
+                np.array(scene.q_goal),
+                RRTConnectConfig(max_extension=0.2, max_iterations=400),
+                seed=0,
+                time_budget=math.inf,
+            )
+            solved = found.status is PlanStatus.SUCCESS
+            if kept:
+                assert solved, f"scene seed {scene.seed}"
+            else:
+                assert solved == goal_is_reachable(arm3, fixtures_root, scene)
+
+
+def test_generation_with_rejection_is_a_pure_function_of_the_seed(
+    wall_scenes: dict[bool, list], arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    generator = SceneGenerator(
+        arm3, scene_config(**WALL_SCENES, reject_unreachable_goal=True), COLLISION, fixtures_root
+    )
+
+    # In another order, and after other scenes, from a new generator.
+    again = [generator.generate_with_rejections(seed) for seed in reversed(WALL_SEEDS)]
+
+    assert again[::-1] == wall_scenes[True]
+    assert generator.generate(5) == wall_scenes[True][5][0]
+
+
+def test_rejections_are_counted_by_reason(wall_scenes: dict[bool, list]) -> None:
+    for _, rejections in wall_scenes[False]:
+        assert rejections.pairs_unreachable_goal == 0
+    with_test = [rejections for _, rejections in wall_scenes[True]]
+    without = [rejections for _, rejections in wall_scenes[False]]
+    # A pair is rejected for its goal only after it has passed the other tests, so the
+    # counts of the earlier reasons can only grow with the pairs that are drawn anew.
+    for after, before in zip(with_test, without, strict=True):
+        assert after.pairs_wrong_side >= before.pairs_wrong_side
+        assert after.pairs_in_collision >= before.pairs_in_collision
+        assert (after.layouts_overlapping, after.pairs_direct_path) == (0, 0)
+    assert sum(rejections.pairs_wrong_side for rejections in with_test) > 0
+    assert sum(rejections.pairs_in_collision for rejections in with_test) > 0
+
+
+def test_every_drawn_pair_is_counted_once(
+    arm3: RobotConfig, fixtures_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sides = []
+    side = SceneGenerator._side
+
+    def counting(self: SceneGenerator, *args: object) -> float:
+        sides.append(1)
+        return side(self, *args)
+
+    monkeypatch.setattr(SceneGenerator, "_side", counting)
+    generator = SceneGenerator(
+        arm3, scene_config(**WALL_SCENES, reject_unreachable_goal=True), COLLISION, fixtures_root
+    )
+
+    replaced = 0
+    for seed in WALL_SEEDS:
+        sides.clear()
+        _, rejections = generator.generate_with_rejections(seed)
+        # The side of the tool is computed for the start and the goal of every drawn pair.
+        # Each pair is rejected for exactly one reason, except the last, which is kept.
+        rejected_pairs = (
+            rejections.pairs_wrong_side
+            + rejections.pairs_in_collision
+            + rejections.pairs_direct_path
+            + rejections.pairs_unreachable_goal
+        )
+        assert len(sides) == 2 * (rejected_pairs + 1)
+        replaced += rejections.pairs_unreachable_goal > 0
+    assert replaced >= 2
+
+
+def test_layouts_that_are_given_up_are_counted_across_the_layouts_of_a_scene(
+    make_generator: MakeGenerator,
+) -> None:
+    # One pair per layout: most layouts are given up before one has a valid pair at once.
+    generator = make_generator(max_start_goal_attempts=1, max_layout_attempts=400)
+
+    scene, rejections = generator.generate_with_rejections(0)
+
+    assert rejections.layouts_without_pair >= 1
+    # Every layout that was given up had its one pair rejected; the last layout had none.
+    rejected_pairs = (
+        rejections.pairs_wrong_side + rejections.pairs_in_collision + rejections.pairs_direct_path
+    )
+    assert rejected_pairs == rejections.layouts_without_pair
+    assert scene.obstacles
+
+
+def test_overlapping_layouts_are_counted(make_generator: MakeGenerator) -> None:
+    # Wide obstacles close to each other: with three of them many layouts overlap.
+    crowded = SCENE_DATA["obstacle"] | {
+        "width": [{"min": 0.6, "max": 0.8}],
+        "distance_from_base": [{"min": 0.55, "max": 0.6}],
+    }
+    generator = make_generator(
+        obstacle=crowded, obstacle_count={"min": 3, "max": 3}, direct_path="any"
+    )
+
+    counts = [generator.generate_with_rejections(seed)[1] for seed in range(4)]
+
+    assert sum(rejections.layouts_overlapping for rejections in counts) > 0
+
+
+def test_pairs_that_fail_the_direct_path_filter_are_counted(
+    make_generator: MakeGenerator,
+) -> None:
+    # Most direct motions of these scenes are blocked: the "free" filter rejects them.
+    filtered = [
+        make_generator(direct_path="free").generate_with_rejections(seed)[1] for seed in range(6)
+    ]
+    unfiltered = [
+        make_generator(direct_path="any").generate_with_rejections(seed)[1] for seed in range(6)
+    ]
+
+    assert sum(rejections.pairs_direct_path for rejections in filtered) > 0
+    assert all(rejections.pairs_direct_path == 0 for rejections in unfiltered)
+    assert all(rejections.pairs_unreachable_goal == 0 for rejections in filtered + unfiltered)
+
+
+def test_free_space_of_a_layout_is_searched_once(
+    arm3: RobotConfig, fixtures_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches = []
+    regions = generator_module.PrefixRegions
+
+    def counting(*args: object, **kwargs: object) -> object:
+        searches.append(1)
+        return regions(*args, **kwargs)
+
+    monkeypatch.setattr(generator_module, "PrefixRegions", counting)
+    generator = SceneGenerator(
+        arm3, scene_config(**WALL_SCENES, reject_unreachable_goal=True), COLLISION, fixtures_root
+    )
+
+    for seed in WALL_SEEDS:
+        searches.clear()
+        _, rejections = generator.generate_with_rejections(seed)
+        # Once for the obstacles of the scene, however many pairs were tested against it.
+        assert len(searches) == 1
+        assert rejections.layouts_without_pair == 0
+
+
+def test_layout_without_a_reachable_pair_uses_up_its_budget(
+    make_generator: MakeGenerator,
+) -> None:
+    # In the direction of 0 rad the wall separates the two sides for every pair.
+    wall_ahead = RADIAL_WALL | {"azimuth": [{"min": 0.0, "max": 0.0}]}
+    scenes = WALL_SCENES | {"obstacle": wall_ahead, "max_layout_attempts": 2}
+
+    assert make_generator(**scenes, max_start_goal_attempts=60).generate(0).obstacles
+    with pytest.raises(SceneGenerationError, match="no valid scene within 2 layouts"):
+        make_generator(**scenes, max_start_goal_attempts=60, reject_unreachable_goal=True).generate(
+            0
+        )

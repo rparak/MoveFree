@@ -107,6 +107,29 @@ class RobotCollisionConfig:
 
 
 @dataclass(frozen=True)
+class RobotReachabilityConfig:
+    """How to test whether a goal can be reached at all (``movefree.collision.reachability``).
+
+    Attributes:
+        joint_count: Number of joints, counted from the base, whose free space
+            is searched completely. Their links should be the large ones that
+            an obstacle can stop for good; the cost grows with the power of
+            this number.
+        max_cell_size: Largest edge of a cell of the search grid [rad]. Smaller
+            cells prove more goals unreachable and cost more.
+    """
+
+    joint_count: int
+    max_cell_size: float
+
+    def __post_init__(self) -> None:
+        if self.joint_count < 1:
+            raise ValueError(f"joint_count must be at least 1, got {self.joint_count}")
+        if self.max_cell_size <= 0.0:
+            raise ValueError(f"max_cell_size must be positive, got {self.max_cell_size}")
+
+
+@dataclass(frozen=True)
 class RobotConfig:
     """Everything robot-specific that the library needs.
 
@@ -121,6 +144,7 @@ class RobotConfig:
             turns about its own axis. They are not checked against the floor,
             and an obstacle that touches them makes a scene layout invalid.
         collision: How the collision model is derived from the MJCF.
+        reachability: How to test whether a goal can be reached at all.
         end_effector_site: Name of the MJCF site that marks the tool center point.
         joints: Joints in kinematic order, from the base to the flange.
     """
@@ -131,6 +155,7 @@ class RobotConfig:
     base_body: str
     mount_bodies: tuple[str, ...]
     collision: RobotCollisionConfig
+    reachability: RobotReachabilityConfig
     end_effector_site: str
     joints: tuple[JointConfig, ...]
 
@@ -151,6 +176,11 @@ class RobotConfig:
             raise ValueError("end_effector_site must not be empty")
         if not self.joints:
             raise ValueError("joints must list at least one joint")
+        if self.reachability.joint_count > len(self.joints):
+            raise ValueError(
+                f"reachability.joint_count ({self.reachability.joint_count}) must not exceed "
+                f"the number of joints ({len(self.joints)})"
+            )
         names = self.joint_names
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:

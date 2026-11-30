@@ -12,14 +12,19 @@ A scene is built obstacle first:
 3. The straight joint-space motion from start to goal is filtered by the scene
    config: it must be blocked by an obstacle (the scene needs avoidance), be
    collision-free (an easy scene), or is not filtered.
+4. If the scene config asks for it, a pair whose goal is proven unreachable
+   from the start is rejected (``movefree.collision.reachability``).
 
-Every scene is a pure function of its seed and the three configs.
+A rejected pair is replaced by another one for the same obstacles; only when
+the sampling budget of a layout is used up are new obstacles drawn. Every
+scene is a pure function of its seed and the three configs.
 
 Units: angles in radians, lengths in meters.
 """
 
 from __future__ import annotations
 
+import collections
 import math
 from collections.abc import Sequence
 from pathlib import Path
@@ -27,12 +32,12 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from movefree.collision import CollisionChecker
+from movefree.collision import CollisionChecker, PrefixRegions
 from movefree.config import CollisionConfig, Interval, RobotConfig, SceneConfig
 from movefree.robots import RobotModel
 from movefree.scenes.encoding import canonical_yaw, sort_obstacles, wrap_angle
 from movefree.scenes.model import build_scene_model
-from movefree.scenes.scene import Obstacle, Scene
+from movefree.scenes.scene import Obstacle, Scene, SceneRejections
 
 
 class SceneGenerationError(RuntimeError):
@@ -109,9 +114,27 @@ class SceneGenerator:
                 used up without finding a valid scene.
             ValueError: If the seed is not a non-negative integer.
         """
+        return self.generate_with_rejections(seed)[0]
+
+    def generate_with_rejections(self, seed: int) -> tuple[Scene, SceneRejections]:
+        """Generates the scene of a seed and counts what was rejected on the way.
+
+        Args:
+            seed: Seed of the scene; the same seed always gives the same scene.
+
+        Returns:
+            The scene of ``generate``, and the numbers of obstacle layouts and
+            of start and goal pairs that were rejected before it, by reason.
+
+        Raises:
+            SceneGenerationError: If the sampling budget of the scene config is
+                used up without finding a valid scene.
+            ValueError: If the seed is not a non-negative integer.
+        """
         if isinstance(seed, bool) or not isinstance(seed, int | np.integer) or seed < 0:
             raise ValueError(f"seed must be a non-negative integer, got {seed!r}")
         rng = np.random.default_rng(seed)
+        rejected: collections.Counter[str] = collections.Counter()
         # The count is drawn once and kept over all retries. Drawing it per layout would
         # favour small counts, because crowded layouts are rejected more often.
         count_range = self._scene_config.obstacle_count
@@ -124,15 +147,25 @@ class SceneGenerator:
             # Obstacles must not overlap each other or the robot mount, which occupies the
             # same space in every configuration and would be blocked for good.
             if checker.layout_clearance() < self._collision_config.safety_margin:
+                rejected["layouts_overlapping"] += 1
                 continue
-            start_goal = self._sample_start_goal(rng, model, robot, checker, obstacles[0])
+            start_goal = self._sample_start_goal(rng, model, robot, checker, obstacles[0], rejected)
             if start_goal is not None:
-                return Scene(
+                scene = Scene(
                     q_start=tuple(float(value) for value in start_goal[0]),
                     q_goal=tuple(float(value) for value in start_goal[1]),
                     obstacles=obstacles,
                     seed=seed,
                 )
+                return scene, SceneRejections(
+                    layouts_overlapping=rejected["layouts_overlapping"],
+                    layouts_without_pair=rejected["layouts_without_pair"],
+                    pairs_wrong_side=rejected["pairs_wrong_side"],
+                    pairs_in_collision=rejected["pairs_in_collision"],
+                    pairs_direct_path=rejected["pairs_direct_path"],
+                    pairs_unreachable_goal=rejected["pairs_unreachable_goal"],
+                )
+            rejected["layouts_without_pair"] += 1
         raise SceneGenerationError(
             f"seed {seed}: no valid scene within {self._scene_config.max_layout_attempts} "
             f"layouts of {self._scene_config.max_start_goal_attempts} start and goal pairs each"
@@ -174,22 +207,44 @@ class SceneGenerator:
         robot: RobotModel,
         checker: CollisionChecker,
         nearest_obstacle: Obstacle,
+        rejected: collections.Counter[str],
     ) -> tuple[np.ndarray, np.ndarray] | None:
-        """Searches a valid start and goal pair for a fixed obstacle layout."""
+        """Searches a valid start and goal pair for a fixed obstacle layout.
+
+        Every rejected pair is counted in ``rejected`` under its reason.
+        """
         data = mujoco.MjData(model)
         obstacle_azimuth = self._azimuth(nearest_obstacle.position)
         window = self._scene_config.max_tool_angle_from_obstacle
+        # The regions of the reachability test depend on the obstacles only; they are
+        # searched once, when the first pair gets as far as that test.
+        regions: PrefixRegions | None = None
         for _ in range(self._scene_config.max_start_goal_attempts):
             q_start = rng.uniform(robot.start_goal_lower, robot.start_goal_upper)
             q_goal = rng.uniform(robot.start_goal_lower, robot.start_goal_upper)
             side_start = self._side(model, data, robot, q_start, obstacle_azimuth)
             side_goal = self._side(model, data, robot, q_goal, obstacle_azimuth)
             if side_start * side_goal >= 0.0 or max(abs(side_start), abs(side_goal)) > window:
+                rejected["pairs_wrong_side"] += 1
                 continue
             if not (checker.is_free(q_start) and checker.is_free(q_goal)):
+                rejected["pairs_in_collision"] += 1
                 continue
             if not self._direct_path_matches(checker, q_start, q_goal):
+                rejected["pairs_direct_path"] += 1
                 continue
+            if self._scene_config.reject_unreachable_goal:
+                if regions is None:
+                    reachability = self._robot_config.reachability
+                    regions = PrefixRegions(
+                        model,
+                        robot,
+                        joint_count=reachability.joint_count,
+                        max_cell_size=reachability.max_cell_size,
+                    )
+                if not regions.connected(q_start, q_goal):
+                    rejected["pairs_unreachable_goal"] += 1
+                    continue
             return q_start, q_goal
         return None
 

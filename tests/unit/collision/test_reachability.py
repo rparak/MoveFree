@@ -16,8 +16,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from movefree.bench.reachability import prefix_free_space, prefix_reachability
-from movefree.collision import CollisionChecker
+from movefree.collision import CollisionChecker, prefix_free_space, prefix_reachability
 from movefree.config import CollisionConfig, RobotConfig, RRTConnectConfig, SceneConfig, from_dict
 from movefree.planning import PlanStatus, rrt_connect
 from movefree.robots import RobotModel
@@ -226,6 +225,7 @@ def test_scene_that_the_planner_solves_is_never_called_unreachable(
                 "yaw": [{"min": -0.5, "max": 0.5}],
             },
             "direct_path": "blocked",
+            "reject_unreachable_goal": False,
             "max_tool_angle_from_obstacle": 2.0,
             "max_layout_attempts": 20,
             "max_start_goal_attempts": 500,

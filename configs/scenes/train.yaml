@@ -25,6 +25,12 @@ obstacle:
 #   any     - no filter
 direct_path: blocked
 
+# Reject a start and goal pair whose goal is proven unreachable: the links that
+# the first joints move cannot get from the start to the goal joint angles past
+# the obstacles (configs/robots/, reachability). Another pair is drawn for the
+# same obstacles. A pair for which nothing is proven is kept.
+reject_unreachable_goal: true
+
 # The tool positions of start and goal lie within 90 deg of the direction to the
 # nearest obstacle, seen from above around the robot base, so both ends of the
 # motion are near the obstacle. Same value as in ood.yaml.

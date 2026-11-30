@@ -62,6 +62,9 @@ def scenes(
     """Generated scenes of one scene config and how many of them must be solved."""
     name, must_be_solved = request.param
     config = load_config(repo_root / "configs" / "scenes" / f"{name}.yaml", SceneConfig)
+    # The search is tested here, also on goals it cannot reach; the test of the scene
+    # generator that replaces such goals costs several seconds per scene.
+    config = dataclasses.replace(config, reject_unreachable_goal=False)
     generator = SceneGenerator(ur5e, config, collision_config, repo_root)
     return [generator.generate(seed) for seed in SCENE_SEEDS], must_be_solved
 

@@ -31,6 +31,7 @@ SCENES = {
         "yaw": [{"min": -0.5, "max": 0.5}],
     },
     "direct_path": "blocked",
+    "reject_unreachable_goal": False,
     "max_tool_angle_from_obstacle": 2.0,
     "max_layout_attempts": 20,
     "max_start_goal_attempts": 500,

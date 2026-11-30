@@ -2,6 +2,9 @@
 
 Generates scenes from the in-distribution and the OOD config, then verifies
 them with a checker built independently of the generator, and encodes them.
+
+The rejection of unreachable goals costs several seconds per scene, so it is
+switched off where a test is about something else, and tested on its own.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from movefree.collision import CollisionChecker
+from movefree.collision import CollisionChecker, prefix_reachability
 from movefree.config import (
     CollisionConfig,
     CountRange,
@@ -39,6 +42,10 @@ SEEDS = range(12)
 SCENE_CONFIGS = ("train", "ood")
 
 
+def without_goal_test(config: SceneConfig) -> SceneConfig:
+    return dataclasses.replace(config, reject_unreachable_goal=False)
+
+
 def in_any(value: float, intervals: tuple[Interval, ...]) -> bool:
     return any(interval.min - 1e-9 <= value <= interval.max + 1e-9 for interval in intervals)
 
@@ -50,7 +57,9 @@ def generated(
     collision_config: CollisionConfig,
     repo_root: Path,
 ) -> tuple[SceneConfig, SceneGenerator, list[Scene]]:
-    config = load_config(repo_root / "configs" / "scenes" / f"{request.param}.yaml", SceneConfig)
+    config = without_goal_test(
+        load_config(repo_root / "configs" / "scenes" / f"{request.param}.yaml", SceneConfig)
+    )
     generator = SceneGenerator(ur5e, config, collision_config, repo_root)
     return config, generator, [generator.generate(seed) for seed in SEEDS]
 
@@ -137,7 +146,7 @@ def test_checker_never_calls_a_configuration_free_that_independent_geometry_bloc
     ood = load_config(repo_root / "configs" / "scenes" / "ood.yaml", SceneConfig)
     generator = SceneGenerator(
         ur5e,
-        dataclasses.replace(ood, obstacle_count=CountRange(min=3, max=3)),
+        dataclasses.replace(without_goal_test(ood), obstacle_count=CountRange(min=3, max=3)),
         collision_config,
         repo_root,
     )
@@ -201,7 +210,7 @@ def test_easy_scenes_can_be_generated_with_the_free_filter(
     ur5e: RobotConfig, collision_config: CollisionConfig, repo_root: Path
 ) -> None:
     train = load_config(repo_root / "configs" / "scenes" / "train.yaml", SceneConfig)
-    easy = dataclasses.replace(train, direct_path="free")
+    easy = dataclasses.replace(without_goal_test(train), direct_path="free")
     generator = SceneGenerator(ur5e, easy, collision_config, repo_root)
 
     for seed in range(4):
@@ -215,7 +224,7 @@ def test_obstacle_counts_are_balanced_over_one_to_three(
     ur5e: RobotConfig, collision_config: CollisionConfig, repo_root: Path
 ) -> None:
     train = load_config(repo_root / "configs" / "scenes" / "train.yaml", SceneConfig)
-    config = dataclasses.replace(train, obstacle_count=CountRange(min=1, max=3))
+    config = dataclasses.replace(without_goal_test(train), obstacle_count=CountRange(min=1, max=3))
     generator = SceneGenerator(ur5e, config, collision_config, repo_root)
 
     counts = np.bincount([len(generator.generate(seed).obstacles) for seed in range(150)])
@@ -223,3 +232,39 @@ def test_obstacle_counts_are_balanced_over_one_to_three(
     # 50 of each count are expected.
     assert counts[0] == 0
     assert all(35 <= count <= 65 for count in counts[1:])
+
+
+def test_shipped_configs_replace_goals_that_are_proven_unreachable(
+    ur5e: RobotConfig, collision_config: CollisionConfig, repo_root: Path
+) -> None:
+    train = load_config(repo_root / "configs" / "scenes" / "train.yaml", SceneConfig)
+    ood = load_config(repo_root / "configs" / "scenes" / "ood.yaml", SceneConfig)
+    assert train.reject_unreachable_goal and ood.reject_unreachable_goal
+    plain = SceneGenerator(ur5e, without_goal_test(ood), collision_config, repo_root)
+    tested = SceneGenerator(ur5e, ood, collision_config, repo_root)
+
+    def goal_is_reachable(scene: Scene) -> bool:
+        model = build_scene_model(ur5e, scene.obstacles, repo_root)
+        return prefix_reachability(
+            model,
+            RobotModel.from_model(model, ur5e),
+            np.array(scene.q_start),
+            np.array(scene.q_goal),
+            joint_count=ur5e.reachability.joint_count,
+            max_cell_size=ur5e.reachability.max_cell_size,
+        ).connected
+
+    # OOD scene 2 has a large plate 0.26 m from the base that cuts the way to its goal.
+    before = plain.generate(2)
+    after, rejections = tested.generate_with_rejections(2)
+    assert not goal_is_reachable(before)
+    assert goal_is_reachable(after)
+    assert rejections.pairs_unreachable_goal >= 1
+    if rejections.layouts_without_pair == 0:
+        assert after.obstacles == before.obstacles
+        assert (after.q_start, after.q_goal) != (before.q_start, before.q_goal)
+
+    # OOD scene 0 has its plate 0.67 m away: nothing is rejected and the scene stays.
+    kept, rejections = tested.generate_with_rejections(0)
+    assert kept == plain.generate(0)
+    assert rejections.pairs_unreachable_goal == 0

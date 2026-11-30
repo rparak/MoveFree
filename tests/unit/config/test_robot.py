@@ -34,6 +34,7 @@ def valid_robot() -> dict:
         "base_body": "base",
         "mount_bodies": ["link_1"],
         "collision": {"cylinders_as_capsules": True},
+        "reachability": {"joint_count": 1, "max_cell_size": 0.02},
         "end_effector_site": "tool",
         "joints": [
             {
@@ -79,6 +80,7 @@ def test_valid_robot_is_loaded() -> None:
     assert robot.base_body == "base"
     assert robot.mount_bodies == ("link_1",)
     assert robot.collision.cylinders_as_capsules is True
+    assert (robot.reachability.joint_count, robot.reachability.max_cell_size) == (1, 0.02)
     assert (robot.joints[0].start_goal_min, robot.joints[0].start_goal_max) == (-0.5, 1.0)
 
 
@@ -104,6 +106,11 @@ def test_nested_model_directory_is_accepted() -> None:
             {"cylinders_as_capsules": True, "spheres": 1},
             r"unknown key\(s\) spheres",
         ),
+        (("reachability", "joint_count"), 0, "joint_count must be at least 1"),
+        (("reachability", "joint_count"), 7, r"joint_count \(7\) must not exceed the number"),
+        (("reachability", "joint_count"), 1.0, "expected int, got float"),
+        (("reachability", "max_cell_size"), 0.0, "max_cell_size must be positive"),
+        (("reachability",), {"joint_count": 1}, r"missing key\(s\) max_cell_size"),
         (("mount_bodies",), ["link_1", ""], "mount_bodies must not contain empty names"),
         (("mount_bodies",), ["link_1", "link_1"], "mount_bodies must not contain duplicates"),
         (("joints", 0, "start_goal_min"), -1.5, r"joints\[0\]: start_goal range .* within"),
@@ -173,6 +180,9 @@ def test_shipped_ur5e_config_matches_the_documented_limits(repo_root: Path) -> N
     assert robot.base_body == "base"
     assert robot.mount_bodies == ("shoulder_link",)
     assert robot.collision.cylinders_as_capsules is True
+    # The base and the shoulder joint, in cells of at most 1 degree.
+    assert robot.reachability.joint_count == 2
+    assert robot.reachability.max_cell_size == pytest.approx(math.radians(1.0), rel=0.01)
 
 
 def test_mount_bodies_may_be_empty() -> None:

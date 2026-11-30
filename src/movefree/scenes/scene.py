@@ -37,6 +37,31 @@ class Obstacle:
 
 
 @dataclass(frozen=True)
+class SceneRejections:
+    """What the generator rejected on the way to one scene.
+
+    Attributes:
+        layouts_overlapping: Obstacle layouts whose obstacles overlap each
+            other or the robot mount.
+        layouts_without_pair: Obstacle layouts for which no valid start and
+            goal pair was found within the sampling budget.
+        pairs_wrong_side: Start and goal pairs whose tool positions do not lie
+            on opposite sides of the nearest obstacle, near it.
+        pairs_in_collision: Pairs whose start or goal is not collision-free.
+        pairs_direct_path: Pairs whose direct motion does not match the
+            ``direct_path`` filter; for ``blocked`` these have a free direct path.
+        pairs_unreachable_goal: Pairs whose goal is proven unreachable.
+    """
+
+    layouts_overlapping: int
+    layouts_without_pair: int
+    pairs_wrong_side: int
+    pairs_in_collision: int
+    pairs_direct_path: int
+    pairs_unreachable_goal: int
+
+
+@dataclass(frozen=True)
 class Scene:
     """A planning problem: move from ``q_start`` to ``q_goal`` among obstacles.
 

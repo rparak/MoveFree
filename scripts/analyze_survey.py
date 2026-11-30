@@ -8,15 +8,18 @@ the configuration stored in the run, and writes a new run folder with:
 * the smallest obstacle clearance of start and goal of every scene;
 * for the scenes that no planner seed solved (or for all scenes), whether the
   links moved by the first joints can get from start to goal at all
-  (``movefree.bench.reachability``). Where they cannot, no path to the goal
+  (``movefree.collision.reachability``). Where they cannot, no path to the goal
   configuration exists; the analysis then also says whether the same pose is
   connected to the start at joint angles a full turn away. The other unsolved
   scenes only ran into the iteration limit.
 
+The reachability search uses the settings of the robot config that is stored
+in the survey run (``reachability``).
+
 Usage (one line):
-    python scripts/analyze_survey.py --run runs/2026-11-30_1526_survey_ood_1_obstacle
+    python scripts/analyze_survey.py --run runs/<survey run>
         --name analysis_ood_1_obstacle --distance-edges 0.25 0.30 0.35 0.60 0.65 0.70
-        --reachability all --prefix-joints 2 --max-cell-size 0.0175
+        --reachability unsolved
 """
 
 from __future__ import annotations
@@ -24,10 +27,9 @@ from __future__ import annotations
 import argparse
 import collections
 import concurrent.futures
+import dataclasses
 import datetime
-import json
 import logging
-import math
 import multiprocessing
 import os
 import sys
@@ -37,7 +39,6 @@ from typing import Any
 import numpy as np
 import yaml
 
-from movefree.bench.reachability import prefix_reachability
 from movefree.bench.runs import (
     CONFIG_FILE,
     METRICS_FILE,
@@ -48,7 +49,7 @@ from movefree.bench.runs import (
     write_json,
 )
 from movefree.bench.survey import NO_SCENE, QueryRecord, read_queries, summarize
-from movefree.collision import CollisionChecker
+from movefree.collision import CollisionChecker, prefix_reachability
 from movefree.config import CollisionConfig, RobotConfig, SceneConfig, from_dict
 from movefree.planning import PlanStatus
 from movefree.robots import RobotModel
@@ -59,8 +60,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNS_DIR = REPO_ROOT / "runs"
 SURVEY_SCRIPT = "survey_scenes.py"
 QUERIES_FILE = "queries.jsonl"
-# Surveys made before the query log wrote their queries per scene into this file.
-LEGACY_QUERIES_FILE = "scenes.json"
 SCENE_FACTS_FILE = "scene_facts.json"
 REACHABILITY_CHOICES = ("none", "unsolved", "all")
 # One bin needs two edges.
@@ -76,41 +75,6 @@ _analyzer: _SceneAnalyzer | None = None
 
 class AnalysisError(RuntimeError):
     """Raised when a run cannot be analyzed."""
-
-
-def load_queries(run_dir: Path) -> list[QueryRecord]:
-    """Reads the queries of a finished survey run, in either of its two file formats.
-
-    Args:
-        run_dir: Folder of the survey run.
-
-    Returns:
-        The records of all queries.
-
-    Raises:
-        AnalysisError: If the run has no query file.
-        QueryLogError: If the query log is damaged.
-    """
-    if (run_dir / QUERIES_FILE).is_file():
-        return read_queries(run_dir / QUERIES_FILE)
-    legacy = run_dir / LEGACY_QUERIES_FILE
-    if not legacy.is_file():
-        raise AnalysisError(f"{run_dir} has neither {QUERIES_FILE} nor {LEGACY_QUERIES_FILE}")
-    records = []
-    for scene in json.loads(legacy.read_text(encoding="utf-8")):
-        records += [
-            QueryRecord(
-                scene_seed=scene["scene_seed"],
-                planner_seed=query["planner_seed"],
-                obstacle_count=scene["obstacle_count"],
-                status=query["status"],
-                planning_time=query["planning_time"],
-                iterations=query["iterations"],
-                passages=None if query["passages"] is None else tuple(query["passages"]),
-            )
-            for query in scene["queries"]
-        ]
-    return records
 
 
 def distance_breakdown(
@@ -164,25 +128,16 @@ def solved_seeds(records: list[QueryRecord]) -> dict[int, tuple[int, int]]:
 class _SceneAnalyzer:
     """Generates the scenes of a survey again and measures them."""
 
-    def __init__(
-        self,
-        robot: RobotConfig,
-        scenes: SceneConfig,
-        collision: CollisionConfig,
-        joint_count: int | None,
-        max_cell_size: float | None,
-    ) -> None:
+    def __init__(self, robot: RobotConfig, scenes: SceneConfig, collision: CollisionConfig) -> None:
         self._robot = robot
         self._collision = collision
-        self._joint_count = joint_count
-        self._max_cell_size = max_cell_size
         self._generator = SceneGenerator(robot, scenes, collision, REPO_ROOT)
 
     def analyze(
         self, scene_seed: int, obstacle_count: int, with_reachability: bool
     ) -> dict[str, Any]:
         """Measures one scene: obstacle distance, clearances and, if asked, reachability."""
-        scene = self._generator.generate(scene_seed)
+        scene, rejections = self._generator.generate_with_rejections(scene_seed)
         if len(scene.obstacles) != obstacle_count:
             raise AnalysisError(
                 f"scene seed {scene_seed} has {len(scene.obstacles)} obstacles now, but had "
@@ -199,6 +154,7 @@ class _SceneAnalyzer:
             ),
             "start_obstacle_clearance": checker.obstacle_clearance(q_start),
             "goal_obstacle_clearance": checker.obstacle_clearance(q_goal),
+            "rejections": dataclasses.asdict(rejections),
             "prefix_connected": None,
             "prefix_connected_by_full_turns": None,
         }
@@ -208,8 +164,8 @@ class _SceneAnalyzer:
                 robot,
                 q_start,
                 q_goal,
-                joint_count=self._joint_count,
-                max_cell_size=self._max_cell_size,
+                joint_count=self._robot.reachability.joint_count,
+                max_cell_size=self._robot.reachability.max_cell_size,
             )
             facts["prefix_connected"] = reachability.connected
             facts["prefix_connected_by_full_turns"] = reachability.connected_by_full_turns
@@ -289,12 +245,6 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         help="scenes whose first joints are searched for a way from start to goal",
     )
     parser.add_argument(
-        "--prefix-joints", type=int, help="number of joints of the reachability search"
-    )
-    parser.add_argument(
-        "--max-cell-size", type=float, help="largest grid cell of the reachability search [rad]"
-    )
-    parser.add_argument(
         "--workers", type=int, default=os.cpu_count() or 1, help="number of worker processes"
     )
     parser.add_argument(
@@ -319,11 +269,6 @@ def main(argv: list[str] | None = None) -> int:
         increasing = all(low < high for low, high in zip(edges[:-1], edges[1:], strict=True))
         if len(edges) < MIN_EDGES or not increasing:
             raise AnalysisError("--distance-edges needs at least two increasing values")
-        with_search = args.reachability != "none"
-        if with_search and (args.prefix_joints is None or args.max_cell_size is None):
-            raise AnalysisError("a reachability search needs --prefix-joints and --max-cell-size")
-        if not with_search and (args.prefix_joints is not None or args.max_cell_size is not None):
-            raise AnalysisError("--prefix-joints and --max-cell-size need a reachability search")
         if args.workers < 1:
             raise AnalysisError("--workers must be at least 1")
         if not (args.run / METRICS_FILE).is_file():
@@ -331,22 +276,14 @@ def main(argv: list[str] | None = None) -> int:
         survey = yaml.safe_load((args.run / CONFIG_FILE).read_text(encoding="utf-8"))
         if not isinstance(survey, dict) or survey.get("script") != SURVEY_SCRIPT:
             raise AnalysisError(f"{args.run} is not a run of {SURVEY_SCRIPT}")
-        records = load_queries(args.run)
+        records = read_queries(args.run / QUERIES_FILE)
         configs = (
             from_dict(RobotConfig, survey["robot"]),
             from_dict(SceneConfig, survey["scenes"]),
             from_dict(CollisionConfig, survey["collision"]),
         )
-        if with_search:
-            if not 1 <= args.prefix_joints <= len(configs[0].joints):
-                raise AnalysisError(
-                    f"--prefix-joints must lie within 1 and {len(configs[0].joints)}"
-                )
-            if not (math.isfinite(args.max_cell_size) and args.max_cell_size > 0.0):
-                raise AnalysisError("--max-cell-size must be positive and finite")
-        worker_arguments = (*configs, args.prefix_joints, args.max_cell_size)
         # Fails here, before the run folder exists, if a config or the robot model is unusable.
-        _SceneAnalyzer(*worker_arguments)
+        _SceneAnalyzer(*configs)
         survey_code = stored_git_state(args.run)
         config = {
             "script": Path(__file__).name,
@@ -355,8 +292,6 @@ def main(argv: list[str] | None = None) -> int:
             "survey_work_tree_modified": survey_code.modified,
             "distance_edges": edges,
             "reachability": args.reachability,
-            "prefix_joints": args.prefix_joints,
-            "max_cell_size": args.max_cell_size,
             "survey": survey,
         }
         run_dir = create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT)
@@ -392,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
         max_workers=args.workers,
         mp_context=multiprocessing.get_context("spawn"),
         initializer=_start_worker,
-        initargs=worker_arguments,
+        initargs=configs,
     ) as executor:
         for scene in executor.map(_analyze, *zip(*tasks, strict=True)):
             facts.append(scene)

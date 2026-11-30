@@ -99,6 +99,9 @@ class SceneConfig:
             motion from start to goal. ``blocked``: it comes closer to an
             obstacle than the safety margin, so the scene needs avoidance.
             ``free``: it is collision-free, an easy scene. ``any``: no filter.
+        reject_unreachable_goal: Reject a start and goal pair whose goal is
+            proven unreachable from the start, by the reachability test of the
+            robot config. Another pair is drawn for the same obstacles.
         max_tool_angle_from_obstacle: Largest angle, seen from above around
             the robot base, between the tool center point of the start or the
             goal and the direction to the nearest obstacle [rad]. Keeps both
@@ -111,6 +114,7 @@ class SceneConfig:
     obstacle_count: CountRange
     obstacle: ObstacleConfig
     direct_path: Literal["blocked", "free", "any"]
+    reject_unreachable_goal: bool
     max_tool_angle_from_obstacle: float
     max_layout_attempts: int
     max_start_goal_attempts: int

@@ -106,8 +106,8 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 
 | File | Content |
 | --- | --- |
-| `configs/robots/ur5e.yaml` | MJCF path, model source, joint names, position, velocity and acceleration limits, start and goal ranges, collision model, end effector |
-| `configs/scenes/train.yaml` | in-distribution scene ranges: obstacle count, size, distance, direction and yaw |
+| `configs/robots/ur5e.yaml` | MJCF path, model source, joint names, position, velocity and acceleration limits, start and goal ranges, collision model, reachability test, end effector |
+| `configs/scenes/train.yaml` | in-distribution scene ranges: obstacle count, size, distance, direction and yaw; filters for start and goal |
 | `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
 | `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
 | `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit |

@@ -381,6 +381,9 @@ base_body: base
 mount_bodies: []
 collision:
   cylinders_as_capsules: false
+reachability:
+  joint_count: 1
+  max_cell_size: 0.02
 end_effector_site: tool
 joints:
   - name: joint_1

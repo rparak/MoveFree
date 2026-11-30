@@ -15,9 +15,15 @@ The searches have no time limit and end at the iteration limit of the planner
 config, so the statuses and labels are the same on every machine. The queries
 run in parallel, so the planning times are not benchmark timings.
 
+``--unsolved-scenes-of`` starts a survey of the scenes that a finished survey
+left unsolved, with the configs of that survey; together with
+``--max-iterations`` it shows whether a longer search solves them.
+
 Usage:
     python scripts/survey_scenes.py --name survey_train --scene-count 1000 --planner-seeds 5
     python scripts/survey_scenes.py --resume runs/2026-11-30_1525_survey_train
+    python scripts/survey_scenes.py --name long_search --unsolved-scenes-of runs/<survey>
+        --planner-seeds 2 --max-iterations 200000
 """
 
 from __future__ import annotations
@@ -49,10 +55,12 @@ from movefree.bench.runs import (
     write_json,
 )
 from movefree.bench.survey import (
+    NO_SCENE,
     QueryLog,
     QueryRecord,
     SceneSurveyor,
     pending_queries,
+    read_queries,
     summarize,
 )
 from movefree.config import (
@@ -65,6 +73,7 @@ from movefree.config import (
     load_config,
     to_data,
 )
+from movefree.planning import PlanStatus
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIGS_DIR = REPO_ROOT / "configs"
@@ -77,14 +86,16 @@ DEFAULT_CONFIGS = {
     "collision": Path("collision") / "checker.yaml",
     "planner": Path("planners") / "rrt_connect.yaml",
 }
+# Arguments that describe the scenes and configs of a survey from config files; a survey
+# of the unsolved scenes of an earlier run takes them from that run.
+FRESH_SURVEY_ARGUMENTS = ("scene_count", "first_scene_seed", "obstacle_count", *DEFAULT_CONFIGS)
 # Arguments that describe a new run; a resumed run takes all of them from its folder.
 NEW_RUN_ARGUMENTS = (
     "name",
-    "scene_count",
     "planner_seeds",
-    "first_scene_seed",
-    "obstacle_count",
-    *DEFAULT_CONFIGS,
+    "unsolved_scenes_of",
+    "max_iterations",
+    *FRESH_SURVEY_ARGUMENTS,
 )
 # The progress is logged about this many times per survey.
 PROGRESS_REPORTS = 10
@@ -250,6 +261,17 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         "--planner-seeds", type=int, help="number of planner seeds per scene of a new run"
     )
     parser.add_argument(
+        "--unsolved-scenes-of",
+        type=Path,
+        metavar="RUN_DIR",
+        help="new run on the scenes that this finished survey left unsolved, with its configs",
+    )
+    parser.add_argument(
+        "--max-iterations",
+        type=int,
+        help="override the iteration limit of the search in the planner config of a new run",
+    )
+    parser.add_argument(
         "--workers", type=int, default=os.cpu_count() or 1, help="number of worker processes"
     )
     parser.add_argument(
@@ -260,10 +282,30 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
 
 def _new_run(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
     """Creates the run folder of a new survey from the command-line arguments."""
-    if args.name is None or args.scene_count is None or args.planner_seeds is None:
-        raise SurveyError("a new run needs --name, --scene-count and --planner-seeds")
+    if args.name is None or args.planner_seeds is None:
+        raise SurveyError("a new run needs --name and --planner-seeds")
+    if args.planner_seeds < 1:
+        raise SurveyError("--planner-seeds must be at least 1")
+    config = {
+        "script": Path(__file__).name,
+        **(_follow_up_survey(args) if args.unsolved_scenes_of else _fresh_survey(args)),
+    }
+    config["planner_seeds"] = list(range(args.planner_seeds))
+    # The searches end at the iteration limit; planner.time_limit is not applied.
+    config["time_limit_applied"] = False
+    if args.max_iterations is not None:
+        config["planner"]["rrt_connect"]["max_iterations"] = args.max_iterations
+    # Fails here, before the run folder exists, if a config or the robot model is unusable.
+    _configs(config)
+    return create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT), config
+
+
+def _fresh_survey(args: argparse.Namespace) -> dict[str, Any]:
+    """Scenes and configs of a survey that is described by config files and a seed range."""
+    if args.scene_count is None:
+        raise SurveyError("a new run needs --scene-count or --unsolved-scenes-of")
     first_scene_seed = args.first_scene_seed or 0
-    if min(args.scene_count, args.planner_seeds) < 1 or first_scene_seed < 0:
+    if args.scene_count < 1 or first_scene_seed < 0:
         raise SurveyError("counts must be at least 1 and seeds must not be negative")
     paths = {
         option: getattr(args, option) or CONFIGS_DIR / default
@@ -273,20 +315,60 @@ def _new_run(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
     if args.obstacle_count:
         minimum, maximum = args.obstacle_count
         scenes = dataclasses.replace(scenes, obstacle_count=CountRange(min=minimum, max=maximum))
-    config = {
-        "script": Path(__file__).name,
+    return {
         "scene_seeds": {"first": first_scene_seed, "count": args.scene_count},
-        "planner_seeds": list(range(args.planner_seeds)),
-        # The searches end at the iteration limit; planner.time_limit is not applied.
-        "time_limit_applied": False,
         "robot": to_data(load_config(paths["robot"], RobotConfig)),
         "scenes": to_data(scenes),
         "collision": to_data(load_config(paths["collision"], CollisionConfig)),
         "planner": to_data(load_config(paths["planner"], RRTConnectPlannerConfig)),
     }
-    # Fails here, before the run folder exists, if a config or the robot model is unusable.
-    _configs(config)
-    return create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT), config
+
+
+def _follow_up_survey(args: argparse.Namespace) -> dict[str, Any]:
+    """Scenes and configs of a survey of the scenes that an earlier survey left unsolved."""
+    given = [name for name in FRESH_SURVEY_ARGUMENTS if getattr(args, name) is not None]
+    if given:
+        options = ", ".join("--" + name.replace("_", "-") for name in given)
+        raise SurveyError(
+            f"{options} cannot be combined with --unsolved-scenes-of: the scenes and "
+            "configs are those of the earlier run"
+        )
+    earlier_dir = args.unsolved_scenes_of
+    if not (earlier_dir / METRICS_FILE).is_file():
+        raise SurveyError(f"{earlier_dir} is not a finished run: {METRICS_FILE} is missing")
+    earlier = yaml.safe_load((earlier_dir / CONFIG_FILE).read_text(encoding="utf-8"))
+    if not isinstance(earlier, dict) or earlier.get("script") != Path(__file__).name:
+        raise SurveyError(f"{earlier_dir} is not a run of {Path(__file__).name}")
+    started_from, now = stored_git_state(earlier_dir), git_state(REPO_ROOT)
+    if started_from != now:
+        raise SurveyError(
+            f"{earlier_dir} was made from {_describe(started_from)}, but the code is at "
+            f"{_describe(now)}; its scenes are generated again and must come from the same code"
+        )
+    solved_scenes, generated_scenes = set(), set()
+    for record in read_queries(earlier_dir / QUERIES_FILE):
+        if record.status != NO_SCENE:
+            generated_scenes.add(record.scene_seed)
+        if record.status == PlanStatus.SUCCESS.value:
+            solved_scenes.add(record.scene_seed)
+    unsolved = sorted(generated_scenes - solved_scenes)
+    if not unsolved:
+        raise SurveyError(f"{earlier_dir} has no unsolved scene")
+    return {
+        "scene_seeds": {"list": unsolved, "unsolved_scenes_of": earlier_dir.name},
+        "robot": earlier["robot"],
+        "scenes": earlier["scenes"],
+        "collision": earlier["collision"],
+        "planner": earlier["planner"],
+    }
+
+
+def _scene_seeds(config: dict[str, Any]) -> list[int]:
+    """The scene seeds of a survey: a range, or the list of a follow-up survey."""
+    seeds = config["scene_seeds"]
+    if "list" in seeds:
+        return [int(seed) for seed in seeds["list"]]
+    return list(range(seeds["first"], seeds["first"] + seeds["count"]))
 
 
 def _unfinished_run(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
@@ -351,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
             raise SurveyError("--workers must be at least 1")
         run_dir, config = _unfinished_run(args) if args.resume else _new_run(args)
         configs = _configs(config)
-        first, count = config["scene_seeds"]["first"], config["scene_seeds"]["count"]
+        scene_seeds = _scene_seeds(config)
         log = QueryLog(run_dir / QUERIES_FILE)
     # Config, query log and robot model errors are ValueErrors.
     except (KeyError, OSError, RunError, SurveyError, ValueError, yaml.YAMLError) as err:
@@ -364,10 +446,8 @@ def main(argv: list[str] | None = None) -> int:
             if (run_dir / METRICS_FILE).exists():
                 # Another survey finished the run between the first look and the lock.
                 raise SurveyError(f"{run_dir} is finished: it has {METRICS_FILE}")
-            pending = pending_queries(
-                range(first, first + count), config["planner_seeds"], log.read()
-            )
-            total = count * len(config["planner_seeds"])
+            pending = pending_queries(scene_seeds, config["planner_seeds"], log.read())
+            total = len(scene_seeds) * len(config["planner_seeds"])
             missing = sum(len(planner_seeds) for _, planner_seeds in pending)
             logger.info(
                 "%d of %d queries are finished, planning %d", total - missing, total, missing

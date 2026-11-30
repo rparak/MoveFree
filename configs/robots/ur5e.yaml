@@ -46,6 +46,14 @@ collision:
   # (docs/DECISIONS.md).
   cylinders_as_capsules: true
 
+# Test whether a goal can be reached at all (docs/DECISIONS.md): the free space
+# of the first joints alone is searched completely on a grid. The base and the
+# shoulder joint move the shoulder and the upper arm, the links that a plate
+# near the base stops for good. Cells of at most 1 deg: 360 per full turn.
+reachability:
+  joint_count: 2
+  max_cell_size: 0.0175
+
 end_effector_site: attachment_site
 
 # start_goal_min/max: range from which start and goal configurations are sampled.

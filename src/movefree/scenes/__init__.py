@@ -14,7 +14,7 @@ from movefree.scenes.model import (
     build_scene_model,
     obstacle_geom_name,
 )
-from movefree.scenes.scene import Obstacle, Scene
+from movefree.scenes.scene import Obstacle, Scene, SceneRejections
 
 __all__ = [
     "FLOOR_GEOM_NAME",
@@ -24,6 +24,7 @@ __all__ = [
     "Scene",
     "SceneGenerationError",
     "SceneGenerator",
+    "SceneRejections",
     "build_scene_model",
     "canonical_yaw",
     "encode_scene",

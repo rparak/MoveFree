@@ -8,6 +8,7 @@ from movefree.config.robot import (
     ModelSourceConfig,
     RobotCollisionConfig,
     RobotConfig,
+    RobotReachabilityConfig,
 )
 from movefree.config.scene import (
     MAX_OBSTACLES,
@@ -30,6 +31,7 @@ __all__ = [
     "RRTConnectConfig",
     "RRTConnectPlannerConfig",
     "RobotConfig",
+    "RobotReachabilityConfig",
     "SceneConfig",
     "ShortcutConfig",
     "from_dict",

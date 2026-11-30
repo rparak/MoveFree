@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from movefree.bench.survey import NO_SCENE, QueryLog, QueryRecord
+from movefree.bench.survey import NO_SCENE, QueryRecord
+from movefree.scenes import SceneRejections
 
 
 @pytest.fixture(scope="module")
@@ -26,6 +26,7 @@ def query(scene_seed: int, planner_seed: int, passages: tuple[str, ...] | None) 
         planning_time=0.1,
         iterations=10,
         passages=passages,
+        rejections=SceneRejections(0, 0, 0, 0, 0, 0),
     )
 
 
@@ -37,8 +38,8 @@ RECORDS = [
     query(1, 1, None),
     query(2, 0, ("over",)),
     query(2, 1, ("right",)),
-    QueryRecord(3, 0, None, NO_SCENE, 0.0, 0, None),
-    QueryRecord(3, 1, None, NO_SCENE, 0.0, 0, None),
+    QueryRecord(3, 0, None, NO_SCENE, 0.0, 0, None, None),
+    QueryRecord(3, 1, None, NO_SCENE, 0.0, 0, None, None),
 ]
 DISTANCES = {0: 0.26, 1: 0.30, 2: 0.70}
 
@@ -111,49 +112,3 @@ def test_goal_that_no_full_turn_reaches_is_counted_as_not_connected_only(
 
     assert table["no_seed"]["not_connected"] == 1
     assert table["no_seed"]["not_connected_but_by_full_turns"] == 0
-
-
-def test_queries_are_read_from_the_log_of_a_run(script: ModuleType, tmp_path: Path) -> None:
-    with QueryLog(tmp_path / "queries.jsonl") as log:
-        for record in RECORDS:
-            log.append(record)
-
-    assert script.load_queries(tmp_path) == RECORDS
-
-
-def test_queries_are_read_from_a_run_made_before_the_log(
-    script: ModuleType, tmp_path: Path
-) -> None:
-    scenes = [
-        {
-            "scene_seed": 4,
-            "obstacle_count": 2,
-            "queries": [
-                {
-                    "planner_seed": 0,
-                    "status": "success",
-                    "planning_time": 0.5,
-                    "iterations": 7,
-                    "passages": ["left", "over"],
-                },
-                {
-                    "planner_seed": 1,
-                    "status": "iteration_limit",
-                    "planning_time": 9.0,
-                    "iterations": 20000,
-                    "passages": None,
-                },
-            ],
-        }
-    ]
-    (tmp_path / "scenes.json").write_text(json.dumps(scenes), encoding="utf-8")
-
-    assert script.load_queries(tmp_path) == [
-        QueryRecord(4, 0, 2, "success", 0.5, 7, ("left", "over")),
-        QueryRecord(4, 1, 2, "iteration_limit", 9.0, 20000, None),
-    ]
-
-
-def test_run_without_queries_cannot_be_analyzed(script: ModuleType, tmp_path: Path) -> None:
-    with pytest.raises(script.AnalysisError, match="has neither queries.jsonl nor scenes.json"):
-        script.load_queries(tmp_path)

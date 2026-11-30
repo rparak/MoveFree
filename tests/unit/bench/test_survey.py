@@ -34,7 +34,7 @@ from movefree.config import (
     ShortcutConfig,
     from_dict,
 )
-from movefree.scenes import SceneGenerator
+from movefree.scenes import SceneGenerator, SceneRejections
 
 COLLISION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
 PLANNER = RRTConnectPlannerConfig(
@@ -53,6 +53,7 @@ SCENE_DATA = {
         "yaw": [{"min": -0.5, "max": 0.5}],
     },
     "direct_path": "blocked",
+    "reject_unreachable_goal": False,
     "max_tool_angle_from_obstacle": 2.0,
     "max_layout_attempts": 20,
     "max_start_goal_attempts": 500,
@@ -76,11 +77,20 @@ def query(
         planning_time=time,
         iterations=10,
         passages=passages,
+        # Scene 2 lost a layout on the way; no pair of it was rejected for its goal.
+        rejections=SceneRejections(
+            layouts_overlapping=0,
+            layouts_without_pair=int(scene_seed == 2),
+            pairs_wrong_side=3,
+            pairs_in_collision=2,
+            pairs_direct_path=1,
+            pairs_unreachable_goal=int(scene_seed != 2),
+        ),
     )
 
 
 def no_scene(scene_seed: int, planner_seed: int) -> QueryRecord:
-    return QueryRecord(scene_seed, planner_seed, None, NO_SCENE, 0.0, 0, None)
+    return QueryRecord(scene_seed, planner_seed, None, NO_SCENE, 0.0, 0, None, None)
 
 
 # Scene 0: one obstacle, both seeds solved, two classes. Scene 1: two obstacles, one of two
@@ -139,6 +149,17 @@ def test_summary_of_hand_made_records() -> None:
     assert metrics["classes"] == {"left": 1, "left,right": 1, "over": 1}
     # Scene 0 has two classes, scene 1 one, scene 2 none.
     assert metrics["distinct_classes_per_scene"] == {"0": 1, "1": 1, "2": 1}
+    # Counted once per generated scene, not once per query: three scenes.
+    assert metrics["rejections"] == {
+        "layouts_overlapping": 0,
+        "layouts_without_pair": 1,
+        "pairs_wrong_side": 9,
+        "pairs_in_collision": 6,
+        "pairs_direct_path": 3,
+        "pairs_unreachable_goal": 2,
+        "scenes_with_an_unreachable_goal_rejected": 2,
+        "scenes_with_a_layout_without_pair": 1,
+    }
     json.dumps(metrics, allow_nan=False)
 
 
@@ -174,6 +195,7 @@ def test_summary_without_any_solved_query_has_no_times() -> None:
 def test_summary_of_nothing() -> None:
     metrics = summarize(())
 
+    assert metrics["rejections"] is None
     assert metrics["scenes"]["seeds"] == 0
     assert metrics["queries"] == {"count": 0, "by_status": {}, "success_rate": None}
     json.dumps(metrics, allow_nan=False)
@@ -308,6 +330,14 @@ def test_log_keeps_finished_queries_on_disk(tmp_path: Path) -> None:
         "planning_time": 0.3,
         "iterations": 10,
         "passages": ["left", "right"],
+        "rejections": {
+            "layouts_overlapping": 0,
+            "layouts_without_pair": 0,
+            "pairs_wrong_side": 3,
+            "pairs_in_collision": 2,
+            "pairs_direct_path": 1,
+            "pairs_unreachable_goal": 1,
+        },
     }
     assert read_log(path) == list(RECORDS)
 
@@ -374,7 +404,7 @@ def test_log_is_held_by_one_survey_at_a_time(tmp_path: Path) -> None:
         ("not json", "line 2 is not a query"),
         ('{"scene_seed": 1}', "line 2 is not a query: .*missing key"),
         ('{"scene_seed": 0, "planner_seed": 0, "obstacle_count": 1, "status": "success", '
-         '"planning_time": 0.1, "iterations": 10, "passages": ["left"]}',
+         '"planning_time": 0.1, "iterations": 10, "passages": ["left"], "rejections": null}',
          "line 2 repeats the query of scene seed 0 and planner seed 0"),
     ],
 )  # fmt: skip

@@ -31,7 +31,8 @@ import mujoco
 import numpy as np
 from scipy import ndimage
 
-from movefree.collision import UnsupportedGeometryError, segments_cross_boxes
+from movefree.collision.checker import UnsupportedGeometryError
+from movefree.collision.geometry import segments_cross_boxes
 from movefree.robots import RobotModel
 
 _WORLD_BODY_ID = 0
@@ -154,6 +155,91 @@ def prefix_free_space(
     return PrefixFreeSpace(centers=centers, blocked=blocked, slack=float(slack))
 
 
+class PrefixRegions:
+    """The connected regions of the free space of the first joints of one scene.
+
+    The grid depends on the obstacles only, so one instance answers for any
+    number of start and goal pairs of a scene.
+    """
+
+    def __init__(
+        self, model: mujoco.MjModel, robot: RobotModel, *, joint_count: int, max_cell_size: float
+    ) -> None:
+        """Searches the free space of the first joints of a scene.
+
+        Args:
+            model: Model of the scene; its robot collision geoms must be
+                capsules and its obstacles boxes, as the collision checker
+                requires.
+            robot: Binding of the robot to this model.
+            joint_count: Number of joints to search, counted from the base.
+                The number of cells grows with its power.
+            max_cell_size: Largest edge of a grid cell [rad].
+
+        Raises:
+            ValueError: If ``joint_count`` or ``max_cell_size`` is out of range.
+            UnsupportedGeometryError: See ``prefix_free_space``.
+        """
+        self._robot = robot
+        self._joint_count = joint_count
+        self.space = prefix_free_space(
+            model, robot, joint_count=joint_count, max_cell_size=max_cell_size
+        )
+        # Cells that touch, also at a corner, are neighbours.
+        self._regions, _ = ndimage.label(~self.space.blocked, structure=np.ones((3,) * joint_count))
+
+    def connected(self, q_start: np.ndarray, q_goal: np.ndarray) -> bool:
+        """Tells whether the first joints can get from a start to a goal.
+
+        Args:
+            q_start: Start configuration of shape ``(dof,)`` [rad].
+            q_goal: Goal configuration of shape ``(dof,)`` [rad].
+
+        Returns:
+            False if start and goal lie in different regions, which proves
+            that no path to the goal configuration exists. True proves nothing.
+        """
+        start = self._region(self._prefix(q_start))
+        return bool(start != 0 and self._region(self._prefix(q_goal)) == start)
+
+    def connected_by_full_turns(self, q_start: np.ndarray, q_goal: np.ndarray) -> bool:
+        """Tells whether the start is connected to the goal pose a full turn away.
+
+        Args:
+            q_start: Start configuration of shape ``(dof,)`` [rad].
+            q_goal: Goal configuration of shape ``(dof,)`` [rad].
+
+        Returns:
+            True if the start is connected to a configuration that differs
+            from the goal by full turns of the searched joints, within their
+            limits. The goal itself does not count.
+        """
+        start = self._region(self._prefix(q_start))
+        goal = self._prefix(q_goal)
+        lower = self._robot.position_lower[: self._joint_count]
+        upper = self._robot.position_upper[: self._joint_count]
+        turns = [
+            [turn for turn in (-1, 0, 1) if low <= angle + turn * _FULL_TURN <= high]
+            for angle, low, high in zip(goal, lower, upper, strict=True)
+        ]
+        return bool(
+            start != 0
+            and any(
+                self._region(goal + _FULL_TURN * np.array(shift)) == start
+                for shift in itertools.product(*turns)
+                if any(shift)
+            )
+        )
+
+    def _prefix(self, q: np.ndarray) -> np.ndarray:
+        """The searched joints of a configuration."""
+        return self._robot.as_configuration(q)[: self._joint_count]
+
+    def _region(self, prefix: np.ndarray) -> int:
+        """Number of the region that holds a configuration; 0 for a blocked cell."""
+        return int(self._regions[_cell(prefix, self.space.centers)])
+
+
 def prefix_reachability(
     model: mujoco.MjModel,
     robot: RobotModel,
@@ -182,35 +268,14 @@ def prefix_reachability(
         ValueError: If ``joint_count`` or ``max_cell_size`` is out of range.
         UnsupportedGeometryError: See ``prefix_free_space``.
     """
-    q_start = robot.as_configuration(q_start)[:joint_count]
-    q_goal = robot.as_configuration(q_goal)[:joint_count]
-    space = prefix_free_space(model, robot, joint_count=joint_count, max_cell_size=max_cell_size)
-
-    # Cells that touch, also at a corner, are neighbours.
-    regions, _ = ndimage.label(~space.blocked, structure=np.ones((3,) * joint_count))
-    start_region = regions[_cell(q_start, space.centers)]
-    lower = robot.position_lower[:joint_count]
-    upper = robot.position_upper[:joint_count]
-    # Goals that differ from the given one by full turns of some joints, within the limits.
-    turns = [
-        [turn for turn in (-1, 0, 1) if low <= angle + turn * _FULL_TURN <= high]
-        for angle, low, high in zip(q_goal, lower, upper, strict=True)
-    ]
-    equivalent_goals = [
-        q_goal + _FULL_TURN * np.array(shift) for shift in itertools.product(*turns) if any(shift)
-    ]
+    regions = PrefixRegions(model, robot, joint_count=joint_count, max_cell_size=max_cell_size)
     return PrefixReachability(
-        connected=bool(start_region != 0 and regions[_cell(q_goal, space.centers)] == start_region),
-        connected_by_full_turns=bool(
-            start_region != 0
-            and any(
-                regions[_cell(goal, space.centers)] == start_region for goal in equivalent_goals
-            )
-        ),
+        connected=regions.connected(q_start, q_goal),
+        connected_by_full_turns=regions.connected_by_full_turns(q_start, q_goal),
         joint_count=joint_count,
-        cells=int(space.blocked.size),
-        blocked_cells=int(space.blocked.sum()),
-        slack=space.slack,
+        cells=int(regions.space.blocked.size),
+        blocked_cells=int(regions.space.blocked.sum()),
+        slack=regions.space.slack,
     )
 
 
