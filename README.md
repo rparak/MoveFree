@@ -1,10 +1,10 @@
 # MoveFree: imitation learning for collision-free motion planning in MuJoCo
 
-MoveFree is an open-source Python library that plans collision-free motions of a UR5e robot arm from a configuration A to a configuration B in MuJoCo. A model learns from demonstrations of a classical planner (imitation learning), and the project compares three planners on the same scenes:
-
 ![A planned motion of the UR5e around a box: the robot follows the timed trajectory from the start to the see-through robot at the goal](docs/assets/motion.gif)
 
-One planned motion in a training scene: RRT-Connect finds a path around the box, shortcut and prune shorten it, a spline smooths it, and TOPP-RA times it within the velocity and acceleration limits of the robot. The green line is the tool path, with a ring at its start, markers at the waypoints and at the goal, and the see-through robot at the goal.
+One planned motion in a training scene: RRT-Connect finds a path around the box, shortcut and prune shorten it, a spline smooths it, and TOPP-RA times it within the velocity and acceleration limits of the robot. The green line is the tool path, with a ring at its start, markers at the waypoints and at the goal, an arrow that points toward the goal, and the see-through robot at the goal.
+
+MoveFree is an open-source Python library that plans collision-free motions of a UR5e robot arm from a configuration A to a configuration B in MuJoCo. A model learns from demonstrations of a classical planner (imitation learning), and the project compares three planners on the same scenes:
 
 | Method | What it does |
 | --- | --- |
@@ -131,7 +131,7 @@ python scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0     # Li
 
 **macOS needs `mjpython` for the window.** The MuJoCo viewer must run on the main thread there, which the `mjpython` launcher arranges; it is installed together with `mujoco` into the same environment as `python` and takes the same arguments. With plain `python` the window mode stops with an error that says so. The offscreen modes (`image`, `frames`) and everything else run with plain `python` on both systems.
 
-The motion that is played is the timed trajectory, in real time; a path without one is played at a constant joint-space speed along its straight segments, which is not a timed trajectory. Camera, lights, colours and the frame rate are set in `configs/viz/render.yaml`.
+The motion that is played is the timed trajectory, in real time; a path without one is played at a constant joint-space speed along its straight segments, which is not a timed trajectory. Camera, lights, colours and the frame rate are set in `configs/viz/render.yaml`; `--frames-per-second` sets the frame rate for one run. Further options: `--direct-path` draws the straight joint-space motion on which the generator placed the box and reports where the box lies from it, a check of the scene generator; `--survey-run` writes still images of scenes of a finished scene survey into the folder of that survey.
 
 ## Generate a dataset
 
@@ -153,13 +153,27 @@ one_each = load_split("data/<folder>", "train", waypoints=16, selection="one_per
 print(train.inputs.shape, train.targets.shape)  # (n, 39) (n, 16, 6)
 ```
 
+## Benchmark a method
+
+`scripts/evaluate.py` gives the planner of a method one query per scene of a scene set, with the time limit of 5 s, and judges every result itself: the path must start at the start, reach the goal and be collision-free for a checker that the evaluation builds, and the timed trajectory is checked for collisions and against the velocity and acceleration limits of the robot. The planning time is the time to the geometric path, by step; the time of the spline and of the time parametrization is reported apart from it. So far the method is RRT-Connect; the learned methods join in later phases.
+
+```bash
+python scripts/evaluate.py --config configs/evaluation/development.yaml --name evaluation_development_rrt_connect
+```
+
+The run folder under `runs/` holds one line per query in `queries.jsonl` and the metrics in `metrics.json`; the results so far are in [docs/PROGRESS.md](docs/PROGRESS.md).
+
 ## Scenes and homotopy classes
 
 Every scene has one box on the direct motion from start to goal, so every query needs a way around it. A survey plans 1,000 scenes with 5 planner seeds each and labels how the tool passes the box. The numbers and the runs are in [docs/PROGRESS.md](docs/PROGRESS.md).
 
-![Shares of the homotopy classes among the RRT-Connect paths of the training and the OOD scenes](docs/assets/survey_passage_shares.png)
+![Shares of the homotopy classes among the raw RRT-Connect paths of the training and the OOD scenes](docs/assets/survey_passage_shares.png)
 
-![Number of scenes by the number of different homotopy classes among their five paths](docs/assets/survey_distinct_classes.png)
+Shares of the homotopy classes among the raw RRT-Connect paths, before shortcut and prune: 1,000 scenes per set with 5 planner seeds each, from the stored survey runs.
+
+![Number of scenes by the number of different homotopy classes among their five raw RRT-Connect paths](docs/assets/survey_distinct_classes.png)
+
+Number of scenes by the number of different homotopy classes among their five raw RRT-Connect paths, one per planner seed, from the same survey runs. A scene with 0 classes was solved by no seed.
 
 The figures and the animation at the top are regenerated from stored runs by `python scripts/make_readme_assets.py`; [docs/assets/assets.json](docs/assets/assets.json) records the runs and commits they came from.
 
@@ -174,9 +188,11 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
 | `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
 | `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit, shortcut iterations |
-| `configs/datasets/development.yaml` | development dataset: scene config, planner seeds per scene, waypoints per target, splits by scene seed |
+| `configs/planners/postprocessing.yaml` | the post-processing of every method: refits of the spline, TOPP-RA gridpoints and margin on the limits, time step of the limit check |
+| `configs/datasets/development.yaml` | development dataset: scene config, planner seeds per scene, safety margin of the expert, waypoints per target, splits by scene seed |
+| `configs/evaluation/development.yaml` | benchmark on the development test set: method, scene set, planner and post-processing configs, warm-up queries, tolerances of the judge |
 | `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, floor, path overlay, playback speed; the colours of plots |
-| `configs/viz/readme_assets.yaml` | the stored runs that the README figures are made from |
+| `configs/viz/readme_assets.yaml` | the stored runs that the README figures and the animation are made from, and the size and palette of the animation |
 
 Configs for the other planners and for training are added in the phases that need them.
 

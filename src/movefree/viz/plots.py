@@ -127,7 +127,8 @@ def plot_passage_shares(
 
     Returns:
         The figure: one bar per class in the colour of the class, in the fixed
-        order left, right, over, under, with its share in percent on top.
+        order left, right, over, under, with its share on top. The unit,
+        percent, is named once, in the label of the axis.
 
     Raises:
         ValueError: If there is no scene set, or a class has no share.
@@ -149,7 +150,7 @@ def plot_passage_shares(
             width=_BAR_WIDTH,
             color=[getattr(palette.passages, passage.value) for passage in Passage],
         )
-        _label_bars(panel, bars, [rf"${percent:.1f}\,\%$" for percent in percents])
+        _label_bars(panel, bars, [f"${percent:.1f}$" for percent in percents])
         panel.set_title(title)
         panel.set_ylim(0.0, _PERCENT * highest * (1.0 + _HEAD_ROOM))
         panel.tick_params(axis="x", length=0)
@@ -173,7 +174,8 @@ def plot_distinct_classes(
         The figure: one panel per scene set with a bar per number of classes
         and the count on top. The second line of a panel title states the
         number of scenes with ``SEVERAL_CLASSES`` or more classes, which is
-        what the plot is about.
+        what the plot is about, and the label of the axis says what the bar
+        at 0 is: the scenes that no planner seed solved.
 
     Raises:
         ValueError: If there is no scene set.
@@ -209,7 +211,8 @@ def plot_distinct_classes(
         panel.tick_params(axis="x", length=0)
     panels[0].set_ylabel("scenes")
     figure.supxlabel(
-        "number of different homotopy classes among the paths of a scene",
+        "number of different homotopy classes among the paths of a scene "
+        "(0 = unsolved by every seed)",
         fontsize=matplotlib.rcParams["axes.labelsize"],
     )
     return figure

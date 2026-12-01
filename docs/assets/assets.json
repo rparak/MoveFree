@@ -81,11 +81,14 @@
         "frames_per_second": 20.0,
         "motion": "timed trajectory along the spline, played in real time",
         "trajectory_duration_s": 1.8335232426282797,
-        "width": 768,
-        "height": 432,
-        "frames": 78,
+        "width": 800,
+        "height": 450,
+        "frames": 58,
+        "duration_s": 3.9,
         "final_hold_s": 1.0,
-        "bytes": 4772950
+        "mean_color_error": 1.39172040229885,
+        "saturated_color_error": 3.678012391139007,
+        "bytes": 1295982
       }
     }
   }

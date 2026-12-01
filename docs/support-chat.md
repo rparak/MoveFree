@@ -42,7 +42,7 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
-| 2. Expert, dataset and benchmark | in progress | done and reviewed: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m (option A), the planner with the shared interface, dataset generation with an expert margin of 0.02 m, targets made at load time, the development dataset, the measurement of the shortcut iterations (50 confirmed), the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, the first evaluation run of RRT-Connect, scene rendering and replay in the confirmed look with the spline and the timed trajectory, the plot style, the README assets with the animation. Open: (1) the owner's confirmations under "Open points"; (2) the final dataset, final test set and OOD set from scene seed 100,000 on; (3) the experiments skill |
+| 2. Expert, dataset and benchmark | in progress | done and reviewed: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m (option A), the planner with the shared interface, dataset generation with an expert margin of 0.02 m, targets made at load time, the development dataset, the measurement of the shortcut iterations (50 confirmed), the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay in the confirmed look with the spline and the timed trajectory, the plot style, the README assets script with the animation. Made with that code and stored: the surveys, the development dataset, the first evaluation run of RRT-Connect, the README assets. Open: (1) the owner's confirmations under "Open points"; (2) the final dataset, final test set and OOD set from scene seed 100,000 on; (3) the experiments skill |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
@@ -55,10 +55,11 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 | C2 | – | |
 | C3 | – | |
 | C4 | – | |
+| C5 | – | |
 
 ### Next step
 
-- Owner: the confirmations above, and the push of the branch with its pull request.
+- Owner: the confirmations above. The push of the branch and its pull request come at the end of the phase (`CLAUDE.md`).
 - Then: the final dataset and the final test and OOD sets from scene seed 100,000 on; neither is generated yet.
 - The experiments skill of `docs/PROJECT_STRUCTURE.md`, section 5, is due in this phase and not written yet.
 
@@ -71,7 +72,7 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 - The rendering tests need a graphics context and are skipped on a machine without one; CI on Linux has none as it is set up, so the pictures are tested locally only. The scene composition (ghost, paths, marks, colours, framing) is tested everywhere, without drawing.
 - The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
 - The first image that a renderer draws differs from later ones; it is dropped, and images are compared with a small tolerance.
-- A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (22 OOD scenes; the slowest scene took 8.4 s); a reachable goal costs a few hundredths of a second.
+- A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (17 OOD scenes in `runs/2026-12-01_1510_survey_ood`; the slowest scene took 9.8 s to generate); a reachable goal costs a few hundredths of a second.
 - Shortcut and prune costs about three times the search at 50 iterations, so its iteration count moves C2; the owner keeps 50 (`docs/DECISIONS.md`, 2026-12-01).
 - The planning and generation times stored in the survey runs and in the dataset were taken under parallel load and are not benchmark timings; the shortcut measurement ran one query at a time on an otherwise quiet machine, but is one run on one machine.
 - `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The checker refuses any other collision shape. Reporting the issue upstream is in `docs/BACKLOG.md`.
@@ -147,3 +148,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-01 – The benchmark judges every result itself
 - 2026-12-01 – Render look confirmed: matte floor, only the box edges that the camera sees
 - 2026-12-01 – The expert plans datasets with a margin of 0.02 m; scenes keep 0.02 m at start and goal
+- 2026-12-01 – The README animation is written with Pillow, with one palette built from the scene

@@ -20,12 +20,19 @@ survey_plots:
 motion:
   frames_run: 2026-12-01_1727_readme_motion_frames
   scene_seed: 8
-  # 16:9 like the frames: 768 x 432 px. At 800 px this motion at 20 frames per
-  # second comes to 5.1 MB, above the limit below.
-  width: 768
+  # 16:9 like the frames: 800 x 450 px.
+  width: 800
   # Every frame of the run.
   frame_step: 1
   # The goal is shown this much longer before the motion starts again [s].
   final_hold: 1.0
   # A larger file is not written [MB].
   max_megabytes: 5.0
+  # A GIF has 256 colours. All frames share one palette, built from the colours
+  # of the scene: a quarter of the pixels it is built from are the saturated
+  # ones (the blue of the robot, the green of the path, the coral of the box),
+  # which are few in a picture and would otherwise be drawn in the nearest grey.
+  saturated_share: 0.25
+  # The error of the palette is spread over neighbouring pixels, which hides the
+  # steps in the gradient of the floor.
+  dither: true

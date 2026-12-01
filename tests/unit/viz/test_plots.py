@@ -101,13 +101,11 @@ def test_class_shares_are_bars_in_the_class_colours(palette: PlotPaletteConfig) 
             "#00b894",
             "#f2a600",
         ]
-    # Every bar carries its value, in the colour of the text, not of the bar.
-    assert texts_of(figure)[:4] == [
-        r"$34.0\,\%$",
-        r"$36.0\,\%$",
-        r"$24.0\,\%$",
-        r"$6.0\,\%$",
-    ]
+    # Every bar carries its value, in the colour of the text, not of the bar. The unit
+    # is named once: in the label of the axis, and not again on every bar.
+    assert texts_of(figure)[:4] == ["$34.0$", "$36.0$", "$24.0$", "$6.0$"]
+    assert not any("%" in text for text in texts_of(figure))
+    assert train.get_ylabel().count("%") == 1
     assert {to_hex(text.get_color()) for panel in figure.axes for text in panel.texts} == {
         "#1a1a1a"
     }
@@ -164,6 +162,8 @@ def test_distinct_classes_highlight_the_scenes_with_several(palette: PlotPalette
     assert first.get_title() == "Training scenes\n695 of 1,000 scenes with ${\\geq}\\,2$ classes"
     assert second.get_title() == "OOD scenes\n582 of 1,000 scenes with ${\\geq}\\,2$ classes"
     assert texts_of(figure)[:5] == ["$0$", "$305$", "$555$", "$136$", "$4$"]
+    # The figure itself says what the bar at 0 is.
+    assert "(0 = unsolved by every seed)" in figure.get_supxlabel()
     assert first.get_ylim() == second.get_ylim()
 
 

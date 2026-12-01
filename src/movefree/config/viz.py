@@ -478,6 +478,13 @@ class MotionGifConfig:
             others, before the animation starts again [s].
         max_megabytes: Largest size of the file [MB, 10^6 bytes]; a larger
             animation is not written.
+        dither: Spread the error of the palette of 256 colours over
+            neighbouring pixels, which hides the steps of the gradient of
+            the floor at the price of a larger file.
+        saturated_share: Share of saturated pixels among the pixels that the
+            palette is built from, within [0, 1). The saturated things of a
+            scene are small; without a share of their own their colours
+            would be drawn in the nearest grey.
     """
 
     frames_run: str
@@ -486,6 +493,8 @@ class MotionGifConfig:
     frame_step: int
     final_hold: float
     max_megabytes: float
+    dither: bool
+    saturated_share: float
 
     def __post_init__(self) -> None:
         if not _RUN_FOLDER.fullmatch(self.frames_run):
@@ -503,6 +512,8 @@ class MotionGifConfig:
             raise ValueError(f"final_hold must be finite and not negative, got {self.final_hold}")
         if not (math.isfinite(self.max_megabytes) and self.max_megabytes > 0.0):
             raise ValueError(f"max_megabytes must be positive and finite, got {self.max_megabytes}")
+        if not 0.0 <= self.saturated_share < 1.0:
+            raise ValueError(f"saturated_share must lie within [0, 1), got {self.saturated_share}")
 
 
 @dataclass(frozen=True)

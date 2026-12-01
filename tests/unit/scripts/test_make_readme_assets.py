@@ -224,6 +224,8 @@ MOTION = {
     "frame_step": 2,
     "final_hold": 0.5,
     "max_megabytes": 1.0,
+    "dither": False,
+    "saturated_share": 0.25,
 }
 
 
@@ -290,7 +292,8 @@ def test_motion_is_an_animation_of_the_frames_that_loops_and_holds_its_end(
     ]
     data = recorded["motion"]["data"]
     # Every second of the seven frames at 20 frames per second: frames 0, 2, 4 and 6 at
-    # 10 frames per second, and the last one five times more for the half second it is held.
+    # 10 frames per second, and the last one for half a second longer.
+    color_errors = (data.pop("mean_color_error"), data.pop("saturated_color_error"))
     assert data == {
         "scene_seed": 8,
         "planner_seed": 0,
@@ -299,26 +302,36 @@ def test_motion_is_an_animation_of_the_frames_that_loops_and_holds_its_end(
         "trajectory_duration_s": 0.3,
         "width": 32,
         "height": 18,
-        "frames": 4 + 5,
+        "frames": 4,
+        "duration_s": 0.9,
         "final_hold_s": 0.5,
         "bytes": (assets_dir / "motion.gif").stat().st_size,
     }
+    # Two colours in the frames, a dark grey and a green: the palette holds both, so the
+    # animation shows them as they are, up to the blur of the smaller picture.
+    assert all(0.0 <= error < 6.0 for error in color_errors)
     with Image.open(assets_dir / "motion.gif") as animation:
         assert animation.size == (32, 18)
         assert animation.info["loop"] == 0
-        durations, bars = [], []
+        durations, bars, colors = [], [], []
         for index in range(animation.n_frames):
             animation.seek(index)
             durations.append(animation.info["duration"])
-            green = np.asarray(animation.convert("RGB"))[..., 1]
-            bars.append(int(np.argmax(green.mean(axis=0))))
-    # A tenth of a second per frame; frames that repeat may be merged into one that
-    # lasts as long, and the last one lasts 0.6 s in all.
-    assert sum(durations) == 100 * (4 + 5)
-    assert durations[-1] >= 100 and sum(durations[3:]) == 600
+            picture = np.asarray(animation.convert("RGB")).astype(int)
+            bars.append(int(np.argmax(picture[..., 1].mean(axis=0))))
+            colors.append(
+                (picture[9, bars[-1]].tolist(), picture[9, (bars[-1] + 16) % 32].tolist())
+            )
+    # A tenth of a second per frame, and the last one for half a second longer.
+    assert durations == [100, 100, 100, 600]
     # The bar moves to the right from frame to frame and ends where the last frame has it.
-    assert bars[:4] == sorted(bars[:4]) and bars[0] < bars[3]
+    assert bars == sorted(bars) and bars[0] < bars[3]
     assert bars[3] >= 24
+    # The colours are those of the frames in every frame of the animation: the green of
+    # the bar (51, 230, 102) and the dark grey beside it (26, 26, 26).
+    for bar, beside in colors:
+        assert np.abs(np.array(bar) - [51, 230, 102]).max() <= 6
+        assert np.abs(np.array(beside) - [26, 26, 26]).max() <= 6
 
 
 def test_last_frame_of_the_run_is_shown_also_when_the_step_skips_it(
@@ -350,15 +363,84 @@ def test_hold_is_recorded_as_it_is_played(
 
     data = json.loads((tmp_path / "assets" / "assets.json").read_text(encoding="utf-8"))
     motion = data["assets"]["motion"]["data"]
-    # A second is twelve and a half frames; twelve are held, which is 0.96 s.
+    # Four frames of 80 ms, and the last one for a whole second longer.
     assert motion["frames_per_second"] == 12.5
-    assert motion["final_hold_s"] == pytest.approx(0.96)
+    assert (motion["final_hold_s"], motion["duration_s"]) == (1.0, pytest.approx(1.32))
     with Image.open(tmp_path / "assets" / "motion.gif") as animation:
         durations = []
         for index in range(animation.n_frames):
             animation.seek(index)
             durations.append(animation.info["duration"])
-    assert sum(durations) == 80 * (4 + 12)
+    assert durations == [80, 80, 80, 1080]
+
+
+def test_frame_time_of_a_whole_number_of_hundredths_is_written_exactly(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs", rate=25)
+
+    # Every third frame of a run at 25 per second: 120 ms.
+    assert script.main(with_motion(arguments, frame_step=3, final_hold=0.0)) == 0
+
+    with Image.open(tmp_path / "assets" / "motion.gif") as animation:
+        durations = []
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            durations.append(animation.info["duration"])
+    assert durations == [120, 120, 120]
+
+
+def test_saturated_colours_of_a_dark_scene_keep_their_hue(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    # A dark gradient with thousands of shades, like the floor of a scene, and three
+    # small patches in the colours of the robot, the path and the box.
+    rows, columns = np.mgrid[0:90, 0:160]
+    frames = []
+    for shift in range(4):
+        base = 20 + 0.8 * rows + 0.3 * columns + 3 * shift
+        image = np.stack([base, base + columns % 16, base + 10 + rows % 16], axis=2)
+        image[10:13, 20:23] = (99, 127, 149)
+        image[30:33, 60:63] = (125, 221, 157)
+        image[50:53, 100:103] = (184, 101, 91)
+        file = tmp_path / f"frame_{shift:04d}.png"
+        mpl_image.imsave(file, image.astype(np.uint8))
+        frames.append(file)
+
+    def written(saturated_share: float, dither: bool) -> tuple[dict, np.ndarray]:
+        target = tmp_path / f"motion_{saturated_share}_{dither}.gif"
+        data = script.write_motion(
+            frames,
+            target,
+            width=160,
+            frame_time=0.05,
+            final_hold=0.0,
+            dither=dither,
+            saturated_share=saturated_share,
+        )
+        with Image.open(target) as animation:
+            assert len(animation.getpalette()) // 3 <= 256
+            return data, np.asarray(animation.convert("RGB")).astype(int)
+
+    with_share, picture = written(0.25, dither=False)
+    without_share, _ = written(0.0, dither=False)
+    dithered, _ = written(0.25, dither=True)
+
+    # The three patches are in the animation in their own colours.
+    for (row, column), color in (
+        ((11, 21), (99, 127, 149)),
+        ((31, 61), (125, 221, 157)),
+        ((51, 101), (184, 101, 91)),
+    ):
+        assert np.abs(picture[row, column] - color).max() <= 4
+    # A share of the palette for the saturated pixels brings them closer to the frames
+    # than a palette that follows the pixel counts alone.
+    assert with_share["saturated_color_error"] < without_share["saturated_color_error"]
+    assert with_share["saturated_color_error"] < 3.0
+    # Dithering does not move the colours on average.
+    assert dithered["mean_color_error"] < 6.0
+    assert (with_share["width"], with_share["height"], with_share["frames"]) == (160, 90, 4)
+    assert with_share["duration_s"] == pytest.approx(0.2)
 
 
 def test_animation_that_is_no_longer_asked_for_is_removed_with_its_record(
@@ -385,8 +467,6 @@ def test_animation_that_is_no_longer_asked_for_is_removed_with_its_record(
         ({"mode": "image"}, {}, "is not a run of the frames mode"),
         ({"seed": 9}, {}, "does not hold scene 8"),
         ({"rate": 30}, {}, "not a whole number of hundredths of a second"),
-        # 120 ms per frame, which the writer would cut down to 110 ms.
-        ({"rate": 25}, {"frame_step": 3}, "cannot be written with its exact frame time"),
         ({"line": "path after shortcut and prune"}, {}, "has no timed trajectory"),
         ({"line": None}, {}, "has no timed trajectory"),
         ({"frames": 0}, {}, "has no frames of scene 8 to show"),
