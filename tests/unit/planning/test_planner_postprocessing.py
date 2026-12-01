@@ -109,24 +109,42 @@ def test_planning_time_is_the_time_to_the_geometric_path(
     assert plain.planning_time == pytest.approx(sum(plain.step_times.values()))
 
 
-def test_time_to_build_the_scene_model_is_reported_apart_from_the_planning_time(
-    arm3: RobotConfig, fixtures_root: Path
+def test_scene_model_is_built_once_per_scene_and_its_time_is_reported_apart(
+    arm3: RobotConfig, fixtures_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     planner = RRTConnectPlanner(arm3, COLLISION, CONFIG, fixtures_root)
     other = Scene(q_start=tuple(START), q_goal=tuple(GOAL), obstacles=())
+    pause, built = 0.2, []
+    build = planner_module.build_scene_model
+
+    def slow_build(*arguments: object) -> object:
+        # Every build is noted with its obstacles, and takes at least the pause.
+        built.append(arguments[1])
+        time.sleep(pause)
+        return build(*arguments)
+
+    monkeypatch.setattr(planner_module, "build_scene_model", slow_build)
     started = time.perf_counter()
 
     first = planner.plan(START, GOAL, SCENE, math.inf, seed=0)
 
     elapsed = time.perf_counter() - started
+    # The first query of a scene builds its model. The time of the build, with its
+    # pause, is reported as the scene model time and is not in the planning time.
+    assert built == [SCENE.obstacles]
+    assert first.scene_model_time >= pause
+    assert first.planning_time <= elapsed - pause
+    prepared = planner.prepare(SCENE)
+    # A second query in the same scene gets the model that is there: nothing is built.
     again = planner.plan(START, GOAL, SCENE, math.inf, seed=1)
+    assert built == [SCENE.obstacles]
+    assert planner.prepare(SCENE) is prepared
+    assert again.scene_model_time >= 0.0
+    # A query in another scene builds the model of that scene, and reports its time.
     moved = planner.plan(START, GOAL, other, math.inf, seed=0)
-    # Building the model takes time that is not in the planning time ...
-    assert first.scene_model_time > 1e-4
-    assert first.planning_time + first.scene_model_time <= elapsed
-    # ... a second query in the same scene finds it built, and a new scene builds anew.
-    assert again.scene_model_time < first.scene_model_time / 5.0
-    assert moved.scene_model_time > 1e-4
+    assert built == [SCENE.obstacles, ()]
+    assert moved.scene_model_time >= pause
+    assert planner.prepare(other) is not prepared
 
 
 def test_query_whose_start_is_its_goal_has_a_path_and_nothing_to_time(
