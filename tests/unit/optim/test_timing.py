@@ -26,16 +26,35 @@ from movefree.robots import RobotModel
 from movefree.scenes import build_scene_model
 
 CONFIG = TimeParametrizationConfig(
-    discretization="interpolation", gridpoints=400, limit_margin=0.02, check_time_step=0.001
+    discretization="interpolation",
+    gridpoints=400,
+    limit_margin=0.02,
+    check_time_step=0.001,
+    max_slow_downs=5,
 )
 # Without a reserve and with few gridpoints, as TOPP-RA is used by default.
 COARSE = TimeParametrizationConfig(
-    discretization="interpolation", gridpoints=30, limit_margin=0.0, check_time_step=0.001
+    discretization="interpolation",
+    gridpoints=30,
+    limit_margin=0.0,
+    check_time_step=0.001,
+    max_slow_downs=5,
+)
+# Many gridpoints, but no reserve below the limits.
+NO_MARGIN = TimeParametrizationConfig(
+    discretization="interpolation",
+    gridpoints=400,
+    limit_margin=0.0,
+    check_time_step=0.001,
+    max_slow_downs=5,
 )
 # The time step of the independent check in the tests: finer than that of the pipeline,
 # and not a multiple of it.
 FINE_STEP = 0.00023
 PATHS = 40
+# What difference quotients at the fine step may show above a limit that is kept: at a
+# gridpoint, where the acceleration jumps, a quotient mixes the two sides.
+QUOTIENT_TOLERANCE = 2e-3
 
 
 @pytest.fixture(scope="module")
@@ -62,18 +81,66 @@ def random_spline(seed: int) -> PathSpline:
     return PathSpline(parameters=np.concatenate([[0.0], np.cumsum(lengths)]), knots=knots)
 
 
-def test_no_timed_trajectory_exceeds_a_limit(robot: RobotModel) -> None:
+def measured_usage(trajectory: Trajectory, robot: RobotModel) -> tuple[float, float]:
+    """Largest shares of the velocity and acceleration limits, from positions alone.
+
+    Independent of the check of the module: the trajectory is asked for nothing
+    but its configuration over time, and velocities and accelerations are
+    difference quotients of it.
+    """
+    times = np.arange(0.0, trajectory.duration, FINE_STEP)
+    positions = trajectory.position(times)
+    velocities = (positions[2:] - positions[:-2]) / (2.0 * FINE_STEP)
+    accelerations = (positions[2:] - 2.0 * positions[1:-1] + positions[:-2]) / FINE_STEP**2
+    return (
+        float(np.max(np.abs(velocities) / robot.velocity_max)),
+        float(np.max(np.abs(accelerations) / robot.acceleration_max)),
+    )
+
+
+@pytest.mark.parametrize("config", [CONFIG, COARSE, NO_MARGIN], ids=["shipped", "coarse", "full"])
+def test_no_timed_trajectory_exceeds_a_limit(
+    robot: RobotModel, config: TimeParametrizationConfig
+) -> None:
     """The check of the phase table: fails if a timed trajectory exceeds a limit."""
     for seed in range(PATHS):
-        timed = time_parametrize(random_spline(seed), robot, CONFIG)
+        spline = random_spline(seed)
+
+        timed = time_parametrize(spline, robot, config)
 
         assert timed.trajectory is not None
-        usage = limit_usage(timed.trajectory, robot, FINE_STEP)
-        assert usage.positions_within_limits
-        assert usage.velocity <= 1.0 + 1e-6, f"seed {seed}: velocity limit exceeded"
-        assert usage.acceleration <= 1.0 + 1e-6, f"seed {seed}: acceleration limit exceeded"
-        assert usage.within_limits or max(usage.velocity, usage.acceleration) <= 1.0 + 1e-6
+        velocity, acceleration = measured_usage(timed.trajectory, robot)
+        assert velocity <= 1.0 + QUOTIENT_TOLERANCE, f"seed {seed}: velocity limit exceeded"
+        assert acceleration <= 1.0 + QUOTIENT_TOLERANCE, f"seed {seed}: acceleration limit exceeded"
+        # The positions are those of the spline, on a dense grid of it.
+        positions = spline(np.linspace(0.0, spline.length, 20001))
+        assert np.all(positions >= robot.position_lower)
+        assert np.all(positions <= robot.position_upper)
+        # The check of the module says the same.
         assert timed.usage.within_limits
+        assert limit_usage(timed.trajectory, robot, FINE_STEP).within_limits or (
+            limit_usage(timed.trajectory, robot, FINE_STEP).acceleration <= 1.0 + 1e-3
+        )
+
+
+def test_acceleration_of_a_curved_motion_is_the_second_derivative_of_its_position(
+    robot: RobotModel,
+) -> None:
+    trajectory = time_parametrize(random_spline(7), robot, COARSE).trajectory
+    # In the middle of grid intervals, where the acceleration is smooth.
+    grid = trajectory.grid_times
+    times = (grid[5:-5:3] + grid[6:-4:3]) / 2.0
+    step = 1e-4
+
+    quotient = (
+        trajectory.position(times + step)
+        - 2.0 * trajectory.position(times)
+        + trajectory.position(times - step)
+    ) / step**2
+
+    # The path is curved there: the acceleration is not that along a straight line.
+    assert np.abs(trajectory.spline(trajectory.spline.length / 2.0, 2)).max() > 0.05
+    assert trajectory.acceleration(times) == pytest.approx(quotient, abs=1e-4)
 
 
 def test_trajectory_that_is_too_fast_is_found_by_the_check(
@@ -181,6 +248,79 @@ def test_limit_margin_keeps_a_reserve_and_costs_time(robot: RobotModel) -> None:
 
     assert max(reserved.usage.velocity, reserved.usage.acceleration) < 0.82
     assert reserved.trajectory.duration > 1.05 * full.trajectory.duration
+
+
+def test_trajectory_is_slowed_down_to_the_reserve_of_the_margin(robot: RobotModel) -> None:
+    coarse_with_reserve = dataclasses.replace(COARSE, limit_margin=0.02)
+    slowed = 0
+    for seed in range(PATHS):
+        timed = time_parametrize(random_spline(seed), robot, coarse_with_reserve)
+
+        assert timed.trajectory is not None and timed.usage.within_limits
+        if timed.trajectory.time_scale > 1.0:
+            slowed += 1
+            # Not to the limit itself: to the 98 % that TOPP-RA plans for, so that what
+            # the trajectory needs between two samples of the check stays below the
+            # limit. The check of the slower trajectory, at other samples, finds as much.
+            largest = max(timed.usage.velocity, timed.usage.acceleration)
+            assert largest == pytest.approx(0.98, abs=1e-4)
+    assert slowed > 0
+
+
+def test_trajectory_that_stays_too_fast_is_given_up(robot: RobotModel) -> None:
+    # The check of a slower trajectory can find a little more than was slowed down for;
+    # it gets as many rounds as the config allows. Here the first check already finds
+    # the excess, and one slow-down mends it; with a tolerance of nothing it would not.
+    once = dataclasses.replace(COARSE, max_slow_downs=1)
+
+    results = [time_parametrize(random_spline(seed), robot, once) for seed in range(PATHS)]
+
+    for timed in results:
+        # Either within the limits, or not returned at all.
+        assert timed.trajectory is None or timed.usage.within_limits
+        assert timed.planned_usage is not None
+
+
+def test_path_that_toppra_cannot_time_gets_no_trajectory(robot: RobotModel) -> None:
+    # A path of almost no length: TOPP-RA returns nothing for it.
+    start = np.array([0.1, 0.2, 0.3])
+    tiny = PathSpline(
+        parameters=np.array([0.0, 1e-9]), knots=np.array([start, start + [1e-9, 0.0, 0.0]])
+    )
+
+    timed = time_parametrize(tiny, robot, CONFIG)
+
+    assert timed.trajectory is None and timed.usage is None and timed.planned_usage is None
+
+
+def test_position_limit_is_checked_between_the_samples_of_a_trajectory(
+    arm3_data: Callable[[], dict], fixtures_root: Path
+) -> None:
+    spline = random_spline(9)
+    lower, upper = spline.bounds()
+    # The extremes are those of the curve, which a dense sampling approaches from inside.
+    dense = spline(np.linspace(0.0, spline.length, 200001))
+    assert np.all(upper >= dense.max(axis=0)) and np.all(lower <= dense.min(axis=0))
+    assert upper == pytest.approx(dense.max(axis=0), abs=1e-8)
+    assert lower == pytest.approx(dense.min(axis=0), abs=1e-8)
+    # Between two knots, not at one.
+    assert upper[0] > spline.knots[:, 0].max() + 1e-3
+
+    def robot_with_upper_limit(value: float) -> RobotModel:
+        data = copy.deepcopy(arm3_data())
+        data["joints"][0]["position_max"] = value
+        data["joints"][0]["start_goal_max"] = min(data["joints"][0]["start_goal_max"], 1.0)
+        config = from_dict(RobotConfig, data)
+        return RobotModel.from_model(build_scene_model(config, (), fixtures_root), config)
+
+    # A limit that the first joint exceeds by 30 nrad, for a moment that samples in time
+    # mostly miss: no trajectory, whatever the samples are.
+    just_below = time_parametrize(spline, robot_with_upper_limit(upper[0] - 3e-8), COARSE)
+    just_above = time_parametrize(spline, robot_with_upper_limit(upper[0] + 3e-8), COARSE)
+
+    assert just_below.trajectory is None
+    assert just_below.planned_usage.positions_within_limits is False
+    assert just_above.trajectory is not None and just_above.usage.within_limits
 
 
 def test_spline_outside_the_position_limits_gets_no_trajectory(robot: RobotModel) -> None:

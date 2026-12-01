@@ -40,9 +40,13 @@ PLANNER = RRTConnectPlannerConfig(
     shortcut=ShortcutConfig(max_iterations=30),
 )
 POSTPROCESSING = PostProcessingConfig(
-    spline=SplineConfig(max_refit_rounds=12),
+    spline=SplineConfig(max_refit_rounds=12, min_waypoint_distance=1e-4),
     time_parametrization=TimeParametrizationConfig(
-        discretization="interpolation", gridpoints=300, limit_margin=0.02, check_time_step=0.001
+        discretization="interpolation",
+        gridpoints=300,
+        limit_margin=0.02,
+        check_time_step=0.001,
+        max_slow_downs=5,
     ),
 )
 # A plate in front of link_3: turning joint_1 from one side to the other is blocked.
@@ -228,7 +232,7 @@ RECORDS = [
     query(2, planning_time=0.3, duration=3.0),
     query(3, success=False, status="timeout", planning_time=5.0),
     query(4, success=False, planning_time=0.2),
-    query(5, planning_time=0.2, duration=None, postprocessing_status="spline_in_collision"),
+    query(5, planning_time=0.2, duration=None, postprocessing_status="no_spline"),
     query(6, planning_time=0.4, duration=2.0, time_scale=1.01),
     no_scene_record(scene_seed=9, planner_seed=0, method="rrt_connect", warmup=False),
 ]
@@ -271,7 +275,7 @@ def test_metrics_follow_the_evaluation_protocol() -> None:
     assert metrics["trajectories"] == {
         "count": 4,
         "valid": 4,
-        "by_postprocessing_status": {"spline_in_collision": 1, "success": 4},
+        "by_postprocessing_status": {"no_spline": 1, "success": 4},
         "slowed_down": 1,
         "max_velocity_usage": 0.98,
         "max_acceleration_usage": 0.99,

@@ -34,8 +34,8 @@ class PostProcessStatus(enum.Enum):
     SUCCESS = "success"
     """The path has a spline and a timed trajectory within the limits."""
 
-    SPLINE_IN_COLLISION = "spline_in_collision"
-    """No spline was found that the collision checker accepts."""
+    NO_SPLINE = "no_spline"
+    """No spline was found that keeps the safety margin and the joint limits."""
 
     NOT_TIMED = "not_timed"
     """The spline has no time parametrization within the limits."""
@@ -104,7 +104,7 @@ def postprocess(
     spline_time = time.perf_counter() - started
     if fit.spline is None:
         return PostProcessResult(
-            status=PostProcessStatus.SPLINE_IN_COLLISION,
+            status=PostProcessStatus.NO_SPLINE,
             spline=None,
             trajectory=None,
             spline_time=spline_time,

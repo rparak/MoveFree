@@ -15,8 +15,10 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
-# The first and the last gridpoint are the two ends of the path.
-_MIN_GRIDPOINTS = 2
+# The two ends of the path, at which the motion rests, and one gridpoint between them
+# at which it moves.
+_MIN_GRIDPOINTS = 3
+_DISCRETIZATIONS = ("interpolation", "collocation")
 
 
 @dataclass(frozen=True)
@@ -29,13 +31,23 @@ class SplineConfig:
             joint limits. Each round adds a waypoint in the middle of every
             stretch of the path on which the spline failed. After the last
             round a spline that still fails is given up.
+        min_waypoint_distance: Smallest joint-space distance between two
+            neighbouring knots of the spline [rad]. A waypoint of the path
+            that is closer to its predecessor counts as a repetition of it
+            and is left out, and no knot is added closer than this to another.
     """
 
     max_refit_rounds: int
+    min_waypoint_distance: float
 
     def __post_init__(self) -> None:
         if self.max_refit_rounds < 0:
             raise ValueError(f"max_refit_rounds must not be negative, got {self.max_refit_rounds}")
+        if not (math.isfinite(self.min_waypoint_distance) and self.min_waypoint_distance > 0.0):
+            raise ValueError(
+                "min_waypoint_distance must be positive and finite, "
+                f"got {self.min_waypoint_distance}"
+            )
 
 
 @dataclass(frozen=True)
@@ -47,21 +59,33 @@ class TimeParametrizationConfig:
             gridpoints. ``interpolation`` enforces it at both ends of every
             grid interval, ``collocation`` only at its start.
         gridpoints: Number of gridpoints along the path, equally spaced in
-            the path parameter, its two ends included.
+            the path parameter, its two ends included; at least 3.
         limit_margin: Share of the velocity and acceleration limits that
             TOPP-RA does not use, within [0, 1): it plans for
             ``(1 - limit_margin)`` times the limits of the robot. The reserve
-            covers what the trajectory needs between two gridpoints.
+            covers what the trajectory needs between two gridpoints. A
+            trajectory that is slowed down is slowed down to the same share.
         check_time_step: Time between two samples of the dense check of a
             timed trajectory against the limits of the robot [s].
+        max_slow_downs: How often a trajectory that exceeds a limit in its
+            check is slowed down and checked again, at least 1. One time is
+            enough unless the check of the slower trajectory, whose samples
+            lie elsewhere, finds more.
     """
 
     discretization: Literal["interpolation", "collocation"]
     gridpoints: int
     limit_margin: float
     check_time_step: float
+    max_slow_downs: int
 
     def __post_init__(self) -> None:
+        if self.discretization not in _DISCRETIZATIONS:
+            raise ValueError(
+                f"discretization must be one of {_DISCRETIZATIONS}, got {self.discretization!r}"
+            )
+        if self.max_slow_downs < 1:
+            raise ValueError(f"max_slow_downs must be at least 1, got {self.max_slow_downs}")
         if self.gridpoints < _MIN_GRIDPOINTS:
             raise ValueError(
                 f"gridpoints must be at least {_MIN_GRIDPOINTS}, got {self.gridpoints}"

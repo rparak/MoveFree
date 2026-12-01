@@ -5,13 +5,12 @@ the velocity and acceleration limits of the robot (docs/PROJECT.md, expert
 pipeline, step 5). The result is time-optimal along that path, not globally.
 
 TOPP-RA works on gridpoints along the path, here equally spaced ones and the
-knots of the spline. It returns the path velocity at
-every gridpoint, and between two gridpoints the path acceleration is constant
-(``Trajectory``). It holds the limits at the gridpoints; between them a joint
-can exceed its acceleration limit by a few percent. The joint accelerations
-jump at a gridpoint and have a kink where the motion passes a knot of the
-spline, and their largest values lie at such points. Three things are done
-about that:
+knots of the spline. It returns the path velocity at every gridpoint, and
+between two gridpoints the path acceleration is constant (``Trajectory``). It
+holds the limits at the gridpoints; between them a joint can exceed its
+acceleration limit by a few percent. The joint accelerations jump at a
+gridpoint and have a kink where the motion passes a knot of the spline, and
+their largest values lie at such points. Three things are done about that:
 
 * TOPP-RA plans for limits that are reduced by a margin from the config;
 * every timed trajectory is checked densely against the full limits of the
@@ -19,11 +18,14 @@ about that:
   sides, and at every knot of the spline;
 * a trajectory that still exceeds a limit is slowed down as a whole: stretching
   time by a factor divides every velocity by it and every acceleration by its
-  square, so the factor that is needed follows from the check. The motion
-  stays on the same path and still starts and ends at rest.
+  square, so the factor that is needed follows from the check. It is slowed
+  down to the reduced limits, so that what it needs between two samples of
+  the check stays below the full ones. The motion stays on the same path and
+  still starts and ends at rest; it is no longer time-optimal along it.
 
-A trajectory that this module returns therefore does not exceed a limit at
-any sample of its check.
+A trajectory that this module returns therefore does not exceed a velocity or
+acceleration limit at any sample of its check. The joint positions do not
+depend on the timing: they are checked exactly, by the extremes of the spline.
 
 Units: angles in radians, time in seconds.
 """
@@ -53,11 +55,10 @@ LIMIT_TOLERANCE = 1e-9
 """A limit counts as exceeded above ``1 + LIMIT_TOLERANCE`` times its value: 1,
 up to the rounding of the division by the time scale."""
 
-# A trajectory is slowed down at most this often; one time is enough unless the check
-# of the slower trajectory, whose samples lie elsewhere, asks for a little more.
-_MAX_SLOW_DOWNS = 5
 # Gridpoints and their path velocities are arrays of shape (n,) with at least two entries.
 _MIN_GRIDPOINTS = 2
+# The last gridpoint is the length of the spline, up to the rounding of a sum.
+_END_TOLERANCE = 1e-12
 
 
 class Trajectory:
@@ -102,7 +103,7 @@ class Trajectory:
         steps = np.diff(gridpoints)
         if gridpoints[0] != 0.0 or not np.all(steps > 0.0):
             raise ValueError("the gridpoints must start at 0 and increase strictly")
-        if not math.isclose(gridpoints[-1], spline.length, rel_tol=1e-12):
+        if not math.isclose(gridpoints[-1], spline.length, rel_tol=_END_TOLERANCE):
             raise ValueError("the gridpoints must end at the end of the spline")
         sums = path_velocities[:-1] + path_velocities[1:]
         if not (np.all(np.isfinite(path_velocities)) and np.all(path_velocities >= 0.0)):
@@ -119,6 +120,11 @@ class Trajectory:
         # every gridpoint is reached.
         self._path_accelerations = np.diff(path_velocities**2) / (2.0 * steps)
         self._grid_times = np.concatenate([[0.0], np.cumsum(2.0 * steps / sums)])
+
+    @property
+    def spline(self) -> PathSpline:
+        """The geometric path of the motion."""
+        return self._spline
 
     @property
     def duration(self) -> float:
@@ -246,8 +252,8 @@ class LimitUsage:
     Attributes:
         velocity: Largest joint velocity as a share of its limit.
         acceleration: Largest joint acceleration as a share of its limit.
-        positions_within_limits: True if every sampled configuration respects
-            the joint position limits.
+        positions_within_limits: True if the path of the trajectory stays
+            within the joint position limits everywhere, not only at samples.
     """
 
     velocity: float
@@ -270,7 +276,8 @@ def limit_usage(trajectory: Trajectory, robot: RobotModel, time_step: float) -> 
     The trajectory is sampled at a fixed time step, at every gridpoint and at
     every knot of its spline. At a gridpoint the joint accelerations jump, so
     both the value before and the value after the jump are taken; at a knot
-    they have a kink. Between such points they are smooth.
+    they have a kink. Between such points they are smooth. The positions are
+    those of the spline, whose extremes are computed exactly.
 
     Args:
         trajectory: The trajectory.
@@ -285,7 +292,7 @@ def limit_usage(trajectory: Trajectory, robot: RobotModel, time_step: float) -> 
         trajectory.sample_times(time_step),
         np.concatenate([trajectory.grid_times, trajectory.knot_times]),
     )
-    positions = trajectory.position(times)
+    lowest, highest = trajectory.spline.bounds()
     accelerations = np.concatenate(
         [trajectory.acceleration(times), trajectory.acceleration(times, before=True)]
     )
@@ -293,7 +300,7 @@ def limit_usage(trajectory: Trajectory, robot: RobotModel, time_step: float) -> 
         velocity=float(np.max(np.abs(trajectory.velocity(times)) / robot.velocity_max)),
         acceleration=float(np.max(np.abs(accelerations) / robot.acceleration_max)),
         positions_within_limits=bool(
-            np.all(positions >= robot.position_lower) and np.all(positions <= robot.position_upper)
+            np.all(lowest >= robot.position_lower) and np.all(highest <= robot.position_upper)
         ),
     )
 
@@ -320,7 +327,9 @@ class TimedPath:
     Attributes:
         trajectory: The timed trajectory, which keeps the limits of the robot
             at the samples of its check; ``None`` if TOPP-RA found no
-            parametrization or the positions of the path leave their limits.
+            parametrization, the positions of the path leave their limits, or
+            the trajectory still exceeds a limit after it was slowed down as
+            often as the config allows.
         usage: How much of the limits the trajectory uses; ``None`` without one.
         planned_usage: The same for the trajectory as TOPP-RA planned it,
             before it was slowed down; equal to ``usage`` if it was not, and
@@ -369,10 +378,13 @@ def time_parametrize(
         solver_wrapper=_SOLVER,
     )
     _, path_velocities, _ = instance.compute_parameterization(0.0, 0.0)
-    # TOPP-RA marks a failed parametrization by values that are not numbers. A motion
+    # TOPP-RA returns no velocities for a path that it cannot time (seen with toppra
+    # 0.6.3 for a path of almost no length), or values that are not numbers. A motion
     # that rests over a whole grid interval would never arrive.
-    if not np.all(np.isfinite(path_velocities)) or np.any(
-        path_velocities[:-1] + path_velocities[1:] <= 0.0
+    if (
+        path_velocities is None
+        or not np.all(np.isfinite(path_velocities))
+        or np.any(path_velocities[:-1] + path_velocities[1:] <= 0.0)
     ):
         return TimedPath(trajectory=None, usage=None, planned_usage=None)
     planned = Trajectory(spline, gridpoints, path_velocities)
@@ -380,12 +392,16 @@ def time_parametrize(
     if not planned_usage.positions_within_limits:
         return TimedPath(trajectory=None, usage=None, planned_usage=planned_usage)
     trajectory, usage = planned, planned_usage
-    for _ in range(_MAX_SLOW_DOWNS):
+    for _ in range(config.max_slow_downs):
         if usage.within_limits:
             return TimedPath(trajectory=trajectory, usage=usage, planned_usage=planned_usage)
         # Stretching time by a factor divides velocities by it and accelerations by its
-        # square. The slower trajectory is sampled at other times, so it is checked again.
-        trajectory = trajectory.slowed_down(max(usage.velocity, math.sqrt(usage.acceleration)))
+        # square. The trajectory is slowed down to the reduced limits that TOPP-RA planned
+        # for. The slower trajectory is sampled at other times, so it is checked again;
+        # its positions are those of the same spline.
+        trajectory = trajectory.slowed_down(
+            max(usage.velocity / reduced, math.sqrt(usage.acceleration / reduced))
+        )
         usage = limit_usage(trajectory, robot, config.check_time_step)
     if usage.within_limits:
         return TimedPath(trajectory=trajectory, usage=usage, planned_usage=planned_usage)

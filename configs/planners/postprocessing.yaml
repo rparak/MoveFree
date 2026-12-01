@@ -11,6 +11,11 @@ spline:
   # given up: the query keeps its collision-free path and gets no timed
   # trajectory.
   max_refit_rounds: 12
+  # Two knots of the spline are at least this far apart in joint space. A
+  # waypoint that is closer to the one before it is taken as a repetition of it:
+  # over a stretch of almost no length the curvature of a spline is rounding
+  # noise. Far below the joint step of the collision checker.
+  min_waypoint_distance: 1.0e-4
 
 time_parametrization:
   # TOPP-RA enforces the acceleration limit at both ends of every grid interval.
@@ -21,12 +26,19 @@ time_parametrization:
   gridpoints: 400
   # TOPP-RA plans for this much less than the velocity and acceleration limits
   # of the robot config. Between two gridpoints a trajectory needs more than at
-  # them: on 240 shortened UR5e paths (throwaway measurement) at most 0.1 % more
-  # acceleration with the knots as gridpoints, and up to 2.6 % more without
-  # them. The reserve covers that with room to spare; each percent of it makes
-  # a trajectory about half a percent longer.
+  # them: on 240 shortened UR5e paths, which have few waypoints (throwaway
+  # measurement), at most 0.1 % more acceleration with the knots as gridpoints,
+  # and up to 2.6 % more without them. The reserve covers that with room to
+  # spare; each percent of it makes a trajectory about half a percent longer.
+  # It does not cover every path: paths of 40 waypoints with a jitter of 2 mrad
+  # needed up to 2.9 % more than the limit on the UR5e limits (throwaway
+  # measurement of a review), and such a trajectory is slowed down.
   limit_margin: 0.02
   # Every timed trajectory is sampled at this time step and checked against the
   # full limits of the robot config. One that exceeds a limit is slowed down as
-  # a whole until it does not.
+  # a whole, to the share of the limits that the margin above leaves, and
+  # checked again, at most max_slow_downs times; after that it is given up. A
+  # trajectory that was slowed down is no longer time-optimal along its path;
+  # the benchmark reports how many were.
   check_time_step: 0.001
+  max_slow_downs: 5

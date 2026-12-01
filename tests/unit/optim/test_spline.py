@@ -15,7 +15,7 @@ from movefree.robots import RobotModel
 from movefree.scenes import Obstacle, build_scene_model
 
 COLLISION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
-ROUNDS = SplineConfig(max_refit_rounds=12)
+ROUNDS = SplineConfig(max_refit_rounds=12, min_waypoint_distance=1e-4)
 # joint_2 may pitch the outer links up to -2.5 rad. The path rises steeply to just below
 # that limit and stays there: a spline through these four waypoints swings beyond the
 # limit between the two upper ones.
@@ -88,6 +88,106 @@ def test_free_path_gets_a_spline_through_its_waypoints_at_once(
     assert spline(spline.length) == pytest.approx(path[-1])
 
 
+def test_waypoints_that_nearly_repeat_their_predecessor_are_left_out(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    checker = checker_of(arm3, fixtures_root)
+    start, middle, goal = np.array([[-0.5, 0.0, 0.0], [0.0, 0.5, 0.2], [0.5, 0.0, -0.3]])
+    shift = np.array([1e-12, 0.0, 0.0])
+    plain = fit_spline(np.array([start, middle, goal]), checker, ROUNDS).spline
+
+    # A stretch of almost no length would be a knot interval on which the curvature of
+    # the spline is rounding noise.
+    doubled = fit_spline(np.array([start, middle, middle + shift, goal]), checker, ROUNDS)
+    near_the_ends = fit_spline(
+        np.array([start, start + shift, middle, goal - shift, goal]), checker, ROUNDS
+    )
+
+    for fit in (doubled, near_the_ends):
+        assert fit.knot_count == 3
+        assert fit.spline.knots.tolist() == plain.knots.tolist()
+        assert fit.spline.parameters.tolist() == plain.parameters.tolist()
+    # The start and the goal are kept exactly, also when a waypoint before the goal
+    # nearly repeats it.
+    assert near_the_ends.spline.knots[0].tolist() == start.tolist()
+    assert near_the_ends.spline.knots[-1].tolist() == goal.tolist()
+    # Waypoints just further apart than the smallest distance stay.
+    apart = fit_spline(np.array([start, middle, middle + 2e-4, goal]), checker, ROUNDS)
+    assert apart.knot_count == 4
+
+
+class CheckerWithRecord:
+    """A collision checker that notes every configuration it is asked about."""
+
+    def __init__(self, checker: CollisionChecker) -> None:
+        self._checker = checker
+        self.config = checker.config
+        self.asked: list[np.ndarray] = []
+
+    def is_free(self, q: np.ndarray) -> bool:
+        self.asked.append(np.array(q))
+        return self._checker.is_free(q)
+
+    def segment_configurations(self, q_from: np.ndarray, q_to: np.ndarray) -> np.ndarray:
+        return self._checker.segment_configurations(q_from, q_to)
+
+
+def test_spline_is_rechecked_in_the_joint_steps_of_the_checker(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    checker = CheckerWithRecord(checker_of(arm3, fixtures_root))
+    path = np.array([[-0.5, 0.0, 0.0], [0.0, 0.5, 0.2], [0.5, 0.0, -0.3]])
+
+    fit = fit_spline(path, checker, ROUNDS)
+
+    assert fit.rounds == 0
+    # First the three knots, then the samples of the spline from its start to its end.
+    asked = np.array(checker.asked)
+    assert asked[:3].tolist() == path.tolist()
+    samples = asked[3:]
+    assert samples[0].tolist() == path[0].tolist()
+    assert samples[-1] == pytest.approx(path[-1])
+    steps = np.abs(np.diff(samples, axis=0)).max(axis=1)
+    # No joint moves more than the joint step of the checker between two samples, and
+    # the samples are not coarser than they have to be.
+    assert steps.max() <= COLLISION.max_joint_step
+    assert len(samples) > 100
+
+
+def test_added_knots_are_configurations_that_the_check_of_the_path_found_free(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    checker = checker_of(arm3, fixtures_root)
+    on_the_path = checker.path_configurations(AT_THE_LIMIT)
+
+    fit = fit_spline(AT_THE_LIMIT, checker, ROUNDS)
+
+    assert fit.rounds >= 1
+    added = [
+        knot
+        for knot in fit.spline.knots
+        if not np.any(np.all(np.isclose(AT_THE_LIMIT, knot, atol=1e-12), axis=1))
+    ]
+    assert added
+    for knot in added:
+        assert np.abs(on_the_path - knot).max(axis=1).min() < 1e-9
+
+
+def test_stretch_that_is_too_short_for_another_knot_ends_the_fit(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    checker = checker_of(arm3, fixtures_root)
+    # Knots may not come closer together than 1 rad here. The waypoints are further
+    # apart than that, but the stretch between the two upper ones, on which the spline
+    # swings beyond the limit, is 1.8 rad long: no knot fits into it.
+    far_apart = SplineConfig(max_refit_rounds=12, min_waypoint_distance=1.0)
+
+    fit = fit_spline(AT_THE_LIMIT, checker, far_apart)
+
+    assert fit.spline is None
+    assert (fit.rounds, fit.knot_count) == (0, 4)
+
+
 def test_spline_that_leaves_the_joint_limits_is_refitted_with_more_waypoints(
     arm3: RobotConfig, fixtures_root: Path
 ) -> None:
@@ -126,8 +226,12 @@ def test_spline_that_still_fails_after_the_last_round_is_not_returned(
 ) -> None:
     checker = checker_of(arm3, fixtures_root)
 
-    at_once = fit_spline(AT_THE_LIMIT, checker, SplineConfig(max_refit_rounds=0))
-    one_round = fit_spline(AT_THE_LIMIT, checker, SplineConfig(max_refit_rounds=1))
+    at_once = fit_spline(
+        AT_THE_LIMIT, checker, SplineConfig(max_refit_rounds=0, min_waypoint_distance=1e-4)
+    )
+    one_round = fit_spline(
+        AT_THE_LIMIT, checker, SplineConfig(max_refit_rounds=1, min_waypoint_distance=1e-4)
+    )
 
     assert at_once.spline is None
     assert (at_once.rounds, at_once.knot_count) == (0, 4)

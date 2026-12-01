@@ -31,9 +31,13 @@ CONFIG = RRTConnectPlannerConfig(
     shortcut=ShortcutConfig(max_iterations=30),
 )
 POSTPROCESSING = PostProcessingConfig(
-    spline=SplineConfig(max_refit_rounds=12),
+    spline=SplineConfig(max_refit_rounds=12, min_waypoint_distance=1e-4),
     time_parametrization=TimeParametrizationConfig(
-        discretization="interpolation", gridpoints=300, limit_margin=0.02, check_time_step=0.001
+        discretization="interpolation",
+        gridpoints=300,
+        limit_margin=0.02,
+        check_time_step=0.001,
+        max_slow_downs=5,
     ),
 )
 PLATE = Obstacle(position=(0.8, 0.0, 0.5), size=(0.01, 0.2, 0.2), yaw=math.pi / 2)
@@ -162,7 +166,7 @@ def test_failed_post_processing_keeps_the_path_and_the_status(
 
     assert result.status is PlanStatus.SUCCESS
     assert result.path is not None
-    assert result.postprocessing.status is PostProcessStatus.SPLINE_IN_COLLISION
+    assert result.postprocessing.status is PostProcessStatus.NO_SPLINE
     assert result.trajectory is None and result.duration is None
     assert result.step_times.spline > 0.0
     assert result.step_times.time_parametrization == 0.0

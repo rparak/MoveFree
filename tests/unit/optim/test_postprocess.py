@@ -23,9 +23,13 @@ from movefree.scenes import Obstacle, build_scene_model
 
 COLLISION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
 CONFIG = PostProcessingConfig(
-    spline=SplineConfig(max_refit_rounds=12),
+    spline=SplineConfig(max_refit_rounds=12, min_waypoint_distance=1e-4),
     time_parametrization=TimeParametrizationConfig(
-        discretization="interpolation", gridpoints=300, limit_margin=0.02, check_time_step=0.001
+        discretization="interpolation",
+        gridpoints=300,
+        limit_margin=0.02,
+        check_time_step=0.001,
+        max_slow_downs=5,
     ),
 )
 # A plate in front of link_3, and a path that pitches the outer links over it.
@@ -81,6 +85,33 @@ def test_path_becomes_a_collision_free_trajectory_within_the_limits(
     assert result.spline_refits == 0
 
 
+def test_waypoint_that_nearly_repeats_another_does_not_slow_the_trajectory_down(
+    empty_scene: tuple[CollisionChecker, RobotModel],
+) -> None:
+    checker, robot = empty_scene
+    start, middle, goal = np.array([[-0.5, 0.0, 0.0], [0.0, 0.5, 0.2], [0.5, 0.0, -0.3]])
+    plain = postprocess(np.array([start, middle, goal]), checker, robot, CONFIG)
+
+    for shift in (1e-9, 1e-12, 1e-14):
+        doubled = np.array([start, middle, middle + [shift, 0.0, 0.0], goal])
+
+        result = postprocess(doubled, checker, robot, CONFIG)
+
+        assert result.status is PostProcessStatus.SUCCESS
+        assert result.trajectory.time_scale == 1.0
+        assert result.duration == pytest.approx(plain.duration, rel=1e-6)
+
+
+def test_path_of_almost_no_length_is_an_error(
+    empty_scene: tuple[CollisionChecker, RobotModel],
+) -> None:
+    checker, robot = empty_scene
+    start = np.array([-0.5, 0.0, 0.0])
+
+    with pytest.raises(ValueError, match="the path has no length"):
+        postprocess(np.array([start, start + [1e-9, 0.0, 0.0]]), checker, robot, CONFIG)
+
+
 def test_refits_of_the_spline_are_counted(
     empty_scene: tuple[CollisionChecker, RobotModel],
 ) -> None:
@@ -99,11 +130,13 @@ def test_path_without_an_accepted_spline_gets_no_trajectory(
     empty_scene: tuple[CollisionChecker, RobotModel],
 ) -> None:
     checker, robot = empty_scene
-    at_once = dataclasses.replace(CONFIG, spline=SplineConfig(max_refit_rounds=0))
+    at_once = dataclasses.replace(
+        CONFIG, spline=SplineConfig(max_refit_rounds=0, min_waypoint_distance=1e-4)
+    )
 
     result = postprocess(AT_THE_LIMIT, checker, robot, at_once)
 
-    assert result.status is PostProcessStatus.SPLINE_IN_COLLISION
+    assert result.status is PostProcessStatus.NO_SPLINE
     assert result.spline is None and result.trajectory is None
     assert result.duration is None and result.usage is None
     # The time parametrization did not run.
