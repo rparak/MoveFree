@@ -25,6 +25,9 @@ _CENTERING_ROUNDS = 8
 # Centring stops when the nearest sphere is closer to the camera than this share of
 # the distance to the point it looks at.
 _MIN_DEPTH_SHARE = 0.05
+# A sphere is in front of the camera if its depth is more than this share of that
+# distance; a smaller depth is the rounding of a camera that stands at the sphere.
+_MIN_NEAREST_SHARE = 1e-9
 
 
 @dataclass(frozen=True)
@@ -95,9 +98,10 @@ def fit_camera(
     Raises:
         ValueError: If the spheres have the wrong shape, are not finite or
             have a negative radius, or a parameter is out of range; or if the
-            spheres have no extent across the view, so that the camera would
-            stand at the nearest of them: a single point, or points on one
-            line of sight.
+            camera that just fits the spheres would stand at the nearest of
+            them: a single point, points on one line of sight, or a point
+            without a radius on the line of sight in front of the others. Its
+            depth is then zero up to rounding, which counts as zero.
     """
     centers = np.asarray(centers, dtype=float)
     radii = np.asarray(radii, dtype=float)
@@ -162,9 +166,12 @@ def fit_camera(
         distance = fitting_distance(along - middle)
     lookat = middle @ axes
     nearest = distance + float(np.min(along[:, 2] - middle[2]))
-    if not (np.all(np.isfinite(lookat)) and math.isfinite(distance) and nearest > 0.0):
+    # A camera that stands at the nearest sphere has a depth of zero there up to rounding,
+    # which comes out a little above or below zero from one machine to the next.
+    in_front = nearest > _MIN_NEAREST_SHARE * distance
+    if not (np.all(np.isfinite(lookat)) and math.isfinite(distance) and in_front):
         raise ValueError(
-            "the spheres have no extent across the view: the camera that just fits them "
-            "would stand at the nearest of them"
+            "the spheres cannot be framed: the camera that just fits them would stand at "
+            "the nearest of them"
         )
     return CameraPose(lookat=tuple(float(value) for value in lookat), distance=margin * distance)

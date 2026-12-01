@@ -154,22 +154,44 @@ def test_malformed_input_is_rejected(changes: dict, message: str) -> None:
         fit_camera(**{**arguments, **changes})
 
 
-def test_content_without_extent_across_the_view_cannot_be_framed() -> None:
+def test_content_that_puts_the_camera_at_its_nearest_point_cannot_be_framed() -> None:
     forward, right, _ = camera_axes(VIEW["azimuth"], VIEW["elevation"])
     no_radius = {"margin": 1.1, **VIEW}
 
-    # A camera that just fits these would stand at the nearest of them: one point, and
-    # two points on one line of sight.
-    for centers in (np.array([[0.3, 0.2, 0.5]]), np.array([np.zeros(3), forward])):
-        with pytest.raises(ValueError, match="no extent across the view"):
+    # A camera that just fits these would stand at the nearest of them: one point, two
+    # points on one line of sight, and a near point straight in front of a far pair. The
+    # depth of that nearest point is zero up to rounding, which comes out a little above
+    # zero on one machine and at or below it on another; it counts as zero on all of them.
+    for centers in (
+        np.array([[0.3, 0.2, 0.5]]),
+        np.array([np.zeros(3), forward]),
+        np.array([-3.0 * forward, right, -right]),
+    ):
+        with pytest.raises(ValueError, match="would stand at the nearest of them"):
             fit_camera(centers, np.zeros(len(centers)), **no_radius)
-    # A near point straight in front of a far pair can be framed: the camera stays
-    # behind the near point instead of being centred onto it.
+
+
+def test_depth_of_rounding_size_counts_as_no_depth() -> None:
+    forward, right, _ = camera_axes(VIEW["azimuth"], VIEW["elevation"])
     centers = np.array([-3.0 * forward, right, -right])
-    pose = fit_camera(centers, np.zeros(3), **no_radius)
-    assert np.all(np.isfinite(pose.lookat)) and pose.distance > 0.0
-    eye = np.array(pose.lookat) - pose.distance * forward
-    assert ((centers - eye) @ forward).min() > 0.0
+
+    def nearest_depth(beside: float) -> float:
+        """Depth of the near point when it lies this far beside the line of sight [m]."""
+        moved = centers.copy()
+        moved[0] += beside * right
+        pose = fit_camera(moved, np.zeros(3), margin=1.0, **VIEW)
+        eye = np.array(pose.lookat) - pose.distance * forward
+        return float(((moved - eye) @ forward).min())
+
+    # Beside the line of sight the near point has a depth by geometry, the same on every
+    # machine, of about its offset: 1e-13 m is far above rounding and far below the
+    # tolerance of 1e-9 of the distance of 1.5 m, so it is refused. A check against
+    # exactly zero would frame it.
+    with pytest.raises(ValueError, match="would stand at the nearest of them"):
+        nearest_depth(1e-13)
+    # Above the tolerance the scene is framed, also where the depth is still tiny.
+    assert 1e-8 < nearest_depth(1e-6) < 1e-5
+    assert nearest_depth(0.3) > 1e-3
 
 
 def test_centring_does_not_walk_the_camera_onto_what_is_near_it() -> None:
