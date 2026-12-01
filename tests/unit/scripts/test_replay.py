@@ -12,6 +12,7 @@ import pytest
 
 from movefree.bench.homotopy import Passage
 from movefree.config import RenderConfig, from_dict
+from movefree.optim import PathSpline, PostProcessStatus, Trajectory
 from movefree.planning import PlanStatus
 from movefree.scenes import Obstacle, Scene
 from movefree.viz import DirectMotion, DisplayPath, PlannedScene
@@ -37,6 +38,21 @@ SHORTENED = DisplayPath(
     passages=(Passage.OVER,),
 )
 SOLVED = PlannedScene(SCENE, 3, PlanStatus.SUCCESS, 40, RAW, SHORTENED)
+# The same scene with a post-processing: a spline whose tool path is a curve, and a
+# trajectory of 2 s along it, 1 s speeding up and 1 s slowing down.
+SPLINE_POSITIONS = np.array([[0.0, 0.0, 1.0], [0.25, 0.0, 1.15], [0.5, 0.0, 1.2], [1.0, 0.0, 1.0]])
+TRAJECTORY = Trajectory(
+    PathSpline(parameters=np.array([0.0, 2.0]), knots=np.array([[0.0, 0.0], [1.0, 2.0]])),
+    np.array([0.0, 1.0, 2.0]),
+    np.array([0.0, 2.0, 0.0]),
+)
+TIMED = dataclasses.replace(
+    SOLVED,
+    postprocessing=PostProcessStatus.SUCCESS,
+    spline_positions=SPLINE_POSITIONS,
+    trajectory=TRAJECTORY,
+)
+NOT_TIMED = dataclasses.replace(SOLVED, postprocessing=PostProcessStatus.NO_SPLINE)
 DIRECT = DirectMotion(
     path_fraction=0.5,
     configuration=np.array([0.5, 1.0]),
@@ -287,6 +303,29 @@ def test_unsolved_scene_is_shown_at_rest_at_the_start(
     assert frames.tolist() == [[0.0, 0.0]] * 5
 
 
+def test_line_follows_the_spline_and_the_motion_is_the_timed_trajectory(
+    script: ModuleType, render: RenderConfig
+) -> None:
+    (overlay,) = script.overlays_of(TIMED, render, with_raw_path=False)
+    (corners,) = script.overlays_of(NOT_TIMED, render, with_raw_path=False)
+
+    # The line is the tool path of the spline; the markers stay the waypoints of the
+    # path after shortcut and prune.
+    assert np.array_equal(overlay.tool_positions, SPLINE_POSITIONS)
+    assert np.array_equal(overlay.waypoints, SHORTENED.waypoint_positions)
+    # Without a spline the line is that path itself, with its corners.
+    assert np.array_equal(corners.tool_positions, SHORTENED.tool_positions)
+    # The frames are the trajectory in real time, 10 frames per second for 2 s, with
+    # 0.2 s at rest at each end: slow at the ends, not the constant speed of a path.
+    frames = script.frames_of(TIMED, render)
+    assert len(frames) == 2 + 21 + 2
+    assert frames[0].tolist() == [0.0, 0.0] and frames[-1] == pytest.approx([1.0, 2.0])
+    moved = np.linalg.norm(np.diff(frames[2:-2], axis=0), axis=1)
+    assert moved[0] < moved[9] / 5.0 and moved[-1] < moved[10] / 5.0
+    untimed = np.linalg.norm(np.diff(script.frames_of(NOT_TIMED, render)[2:-2], axis=0), axis=1)
+    assert untimed.max() - untimed.min() < 1e-9
+
+
 def test_outcome_lists_both_paths_of_a_solved_scene(script: ModuleType) -> None:
     outcome = script.outcome_of(SOLVED)
 
@@ -297,7 +336,18 @@ def test_outcome_lists_both_paths_of_a_solved_scene(script: ModuleType) -> None:
         "iterations": 40,
         "raw_path": {"waypoints": 4, "length": 3.0, "passages": ["left"]},
         "shortened_path": {"waypoints": 3, "length": 3.0, "passages": ["over"]},
+        "postprocessing": None,
+        "trajectory_duration": None,
+        "motion": script.UNTIMED_MOTION,
     }
+    # With a timed trajectory the outcome says so, and how long it takes.
+    timed = script.outcome_of(TIMED)
+    assert (timed["postprocessing"], timed["trajectory_duration"]) == ("success", 2.0)
+    assert timed["motion"] == script.TIMED_MOTION
+    assert "timed trajectory" in script.TIMED_MOTION
+    assert "not a timed trajectory" in script.UNTIMED_MOTION
+    failed = script.outcome_of(NOT_TIMED)
+    assert (failed["postprocessing"], failed["motion"]) == ("no_spline", script.UNTIMED_MOTION)
     json.dumps(outcome, allow_nan=False)
 
 

@@ -1,10 +1,11 @@
-"""Playback of a path that has no time parametrization yet.
+"""The frames of a playback: of a timed trajectory, or of a path without one.
 
-Until the spline and TOPP-RA exist, a path is a list of waypoints joined by
-straight joint-space segments, and it is played back at a constant speed
-along them: the Euclidean norm of the joint velocities is the same everywhere.
-This is not a trajectory the robot could follow, since the velocity jumps at
-every waypoint; it only shows the geometry of the path.
+A timed trajectory is played as it is: a frame shows the configuration of the
+robot at the time of the frame. A path without a timed trajectory is a list
+of waypoints joined by straight joint-space segments; it is played back at a
+constant speed along them, with the same Euclidean norm of the joint
+velocities everywhere. That is not a trajectory the robot could follow, since
+the velocity jumps at every waypoint; it only shows the geometry of the path.
 
 Units: angles in radians, time in seconds.
 """
@@ -16,6 +17,7 @@ import math
 import numpy as np
 
 from movefree.config import PlaybackConfig
+from movefree.optim import Trajectory
 
 # A path is an array of shape (n, dof).
 _PATH_NDIM = 2
@@ -80,23 +82,57 @@ def constant_speed_frames(
     return frames
 
 
-def playback_frames(path: np.ndarray, playback: PlaybackConfig) -> np.ndarray:
-    """The frames of a playback: the start at rest, the motion, the goal at rest.
+def trajectory_frames(trajectory: Trajectory, frames_per_second: int) -> np.ndarray:
+    """Samples a timed trajectory at the frames of a playback in real time.
 
     Args:
-        path: Waypoints of shape ``(n, dof)`` with ``n >= 1`` [rad].
-        playback: Speed, frame rate and the time at rest.
+        trajectory: The timed trajectory.
+        frames_per_second: Frames per second of the playback.
 
     Returns:
         The configuration of every frame, shape ``(frames, dof)`` [rad]: the
-        frames of ``constant_speed_frames``, with the first and the last one
-        repeated for the hold time, rounded to whole frames (half a frame
-        counts as one).
+        trajectory at the times ``0, 1 / fps, 2 / fps, ...`` up to its
+        duration, and, unless the duration is a whole number of frames, at
+        its end, so that the last frame is the goal.
+
+    Raises:
+        ValueError: If the frame rate is not positive.
+    """
+    if frames_per_second < 1:
+        raise ValueError(f"frames_per_second must be at least 1, got {frames_per_second}")
+    duration = trajectory.duration
+    times = np.arange(math.floor(duration * frames_per_second) + 1) / frames_per_second
+    if times[-1] < duration:
+        times = np.append(times, duration)
+    return trajectory.position(np.minimum(times, duration))
+
+
+def playback_frames(
+    path: np.ndarray, playback: PlaybackConfig, trajectory: Trajectory | None = None
+) -> np.ndarray:
+    """The frames of a playback: the start at rest, the motion, the goal at rest.
+
+    Args:
+        path: Waypoints of shape ``(n, dof)`` with ``n >= 1`` [rad]; played
+            at a constant speed if there is no trajectory.
+        playback: Speed of a path without a trajectory, frame rate and the
+            time at rest.
+        trajectory: The timed trajectory along the path, or ``None``.
+
+    Returns:
+        The configuration of every frame, shape ``(frames, dof)`` [rad]: the
+        frames of ``trajectory_frames``, or without a trajectory those of
+        ``constant_speed_frames``, with the first and the last one repeated
+        for the hold time, rounded to whole frames (half a frame counts as
+        one).
 
     Raises:
         ValueError: If the path has the wrong shape or values that are not finite.
     """
-    motion = constant_speed_frames(path, playback.joint_speed, playback.frames_per_second)
+    if trajectory is not None:
+        motion = trajectory_frames(trajectory, playback.frames_per_second)
+    else:
+        motion = constant_speed_frames(path, playback.joint_speed, playback.frames_per_second)
     hold = math.floor(playback.hold_time * playback.frames_per_second + _HALF)
     return np.concatenate(
         [np.repeat(motion[:1], hold, axis=0), motion, np.repeat(motion[-1:], hold, axis=0)]

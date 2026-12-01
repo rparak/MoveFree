@@ -11,11 +11,15 @@ import pytest
 from movefree.bench.homotopy import Passage
 from movefree.config import (
     CollisionConfig,
+    PostProcessingConfig,
     RobotConfig,
     RRTConnectConfig,
     RRTConnectPlannerConfig,
     ShortcutConfig,
+    SplineConfig,
+    TimeParametrizationConfig,
 )
+from movefree.optim import PostProcessStatus
 from movefree.planning import PlanStatus
 from movefree.scenes import Obstacle, Scene
 from movefree.viz import plan_for_display
@@ -61,6 +65,55 @@ def test_solved_scene_has_a_raw_and_a_shortened_path(
     assert len(planned.shortened.waypoints) <= len(planned.raw.waypoints)
     # More than the straight line, which the plate blocks.
     assert planned.shortened.length > 1.0
+
+
+def test_post_processing_adds_the_spline_and_the_timed_trajectory(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    postprocessing = PostProcessingConfig(
+        spline=SplineConfig(max_refit_rounds=12, min_waypoint_distance=1e-4),
+        time_parametrization=TimeParametrizationConfig(
+            discretization="interpolation",
+            gridpoints=300,
+            limit_margin=0.02,
+            check_time_step=0.001,
+            max_slow_downs=5,
+        ),
+    )
+    plain = plan_for_display(arm3, SCENE, COLLISION, PLANNER, fixtures_root, planner_seed=0)
+
+    planned = plan_for_display(
+        arm3,
+        SCENE,
+        COLLISION,
+        PLANNER,
+        fixtures_root,
+        planner_seed=0,
+        postprocessing=postprocessing,
+    )
+
+    # Without the config the geometric path only; with it the same path, and more.
+    assert plain.postprocessing is None and plain.trajectory is None
+    assert plain.spline_positions is None
+    assert np.array_equal(planned.shortened.waypoints, plain.shortened.waypoints)
+    assert planned.postprocessing is PostProcessStatus.SUCCESS
+    # The tool path of the spline: from the tool at the start to the tool at the goal,
+    # densely, through the tool positions of the waypoints, and not along the straight
+    # segments between them.
+    line = planned.spline_positions
+    assert line[0] == pytest.approx(planned.shortened.tool_positions[0])
+    assert line[-1] == pytest.approx(planned.shortened.tool_positions[-1])
+    assert np.linalg.norm(np.diff(line, axis=0), axis=1).max() < 0.03
+    for waypoint in planned.shortened.waypoint_positions:
+        assert np.linalg.norm(line - waypoint, axis=1).min() < 1e-3
+    corners = planned.shortened.tool_positions
+    away = [np.linalg.norm(corners - position, axis=1).min() for position in line]
+    assert max(away) > 0.005
+    # The timed trajectory runs from the start to the goal.
+    trajectory = planned.trajectory
+    assert trajectory.duration > 0.3
+    assert trajectory.position(0.0) == pytest.approx(SCENE.q_start, abs=1e-9)
+    assert trajectory.position(trajectory.duration) == pytest.approx(SCENE.q_goal, abs=1e-6)
 
 
 def test_planning_is_a_pure_function_of_the_seeds(arm3: RobotConfig, fixtures_root: Path) -> None:

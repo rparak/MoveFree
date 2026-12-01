@@ -117,8 +117,10 @@ overlay:
   direct_path_radius: 0.003
   direct_path_dash: 0.03
 
-# Until the spline and the time parametrization exist, a path is played back at
-# a constant speed along its straight joint-space segments.
+# A timed trajectory is played in real time. A path without one (its
+# post-processing failed) is played back at a constant speed along its straight
+# joint-space segments, joint_speed [rad/s]. hold_time [s] is the rest at the
+# start and at the goal.
 playback:
   joint_speed: 1.5
   frames_per_second: 30

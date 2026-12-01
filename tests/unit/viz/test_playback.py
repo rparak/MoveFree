@@ -1,4 +1,4 @@
-"""Tests of the playback at constant joint-space speed."""
+"""Tests of the playback: at constant joint-space speed, and of a timed trajectory."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from movefree.config import PlaybackConfig
-from movefree.viz import constant_speed_frames, playback_frames
+from movefree.optim import PathSpline, Trajectory
+from movefree.viz import constant_speed_frames, playback_frames, trajectory_frames
 
 # Two segments of lengths 1 and 2 with a repeated waypoint between them.
 PATH = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 2.0]])
@@ -100,3 +101,52 @@ def test_playback_without_hold_is_the_motion() -> None:
     playback = PlaybackConfig(joint_speed=1.0, frames_per_second=4, hold_time=0.0)
 
     assert np.array_equal(playback_frames(PATH, playback), constant_speed_frames(PATH, 1.0, 4))
+
+
+def timed_motion() -> Trajectory:
+    """One joint moves 2 rad in 2 s: 1 s speeding up at 2 rad/s^2, 1 s slowing down."""
+    spline = PathSpline(parameters=np.array([0.0, 2.0]), knots=np.array([[0.0], [2.0]]))
+    return Trajectory(spline, np.array([0.0, 1.0, 2.0]), np.array([0.0, 2.0, 0.0]))
+
+
+def test_trajectory_is_sampled_in_real_time() -> None:
+    frames = trajectory_frames(timed_motion(), 4)
+
+    # A frame every quarter of a second, from the start at 0 s to the goal at 2 s: the
+    # position is t^2 in the first second and mirrored in the second one.
+    times = np.arange(9) / 4.0
+    expected = np.where(times <= 1.0, times**2, 2.0 - (2.0 - times) ** 2)
+    assert frames[:, 0] == pytest.approx(expected)
+    # Slow at both ends and fast in the middle, unlike a playback at constant speed.
+    steps = np.diff(frames[:, 0])
+    assert steps[0] < steps[3] and steps[-1] < steps[4]
+
+
+def test_last_frame_of_a_trajectory_is_its_goal() -> None:
+    # 2 s at 3 frames per second: the frames at multiples of a third of a second end at
+    # 5/3 s, and one more shows the goal.
+    frames = trajectory_frames(timed_motion(), 3)
+
+    assert len(frames) == 7
+    assert frames[0, 0] == 0.0
+    assert frames[-1, 0] == pytest.approx(2.0)
+    assert frames[-2, 0] < 2.0
+    with pytest.raises(ValueError, match="frames_per_second must be at least 1"):
+        trajectory_frames(timed_motion(), 0)
+
+
+def test_playback_plays_a_trajectory_instead_of_the_path_at_constant_speed() -> None:
+    playback = PlaybackConfig(joint_speed=1.0, frames_per_second=4, hold_time=0.5)
+    path = np.array([[0.0], [2.0]])
+
+    timed = playback_frames(path, playback, timed_motion())
+    untimed = playback_frames(path, playback)
+
+    # Half a second at rest at each end, two frames, around the nine frames of the motion.
+    assert len(timed) == 2 + 9 + 2
+    assert timed[:3, 0].tolist() == [0.0, 0.0, 0.0]
+    assert timed[-3:, 0] == pytest.approx([2.0, 2.0, 2.0])
+    assert timed[2:11, 0] == pytest.approx(trajectory_frames(timed_motion(), 4)[:, 0])
+    # The same path at a constant 1 rad/s: equal steps.
+    assert np.diff(untimed[2:-2, 0]) == pytest.approx(np.full(8, 0.25))
+    assert not np.allclose(timed[2:11, 0], untimed[2:11, 0])

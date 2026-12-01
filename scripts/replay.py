@@ -2,10 +2,12 @@
 
 For every scene seed the scene is generated from the scene config, a path is
 searched with RRT-Connect and shortened by shortcut and prune (both without a
-time limit, so what a picture shows is a pure function of its seeds), and the scene is
-drawn: the robot at the start, a see-through ghost of the robot at the goal,
-the box, the floor, and the tool path of the path after shortcut and prune as
-a line with its waypoints as markers. A ring marks the start of the path, a
+time limit, so what a picture shows is a pure function of its seeds), and the
+path gets the post-processing of every method: a spline, and a timed
+trajectory along it. The scene is drawn: the robot at the start, a
+see-through ghost of the robot at the goal, the box, the floor, and the tool
+path of the spline as a line, with the waypoints of the path after shortcut
+and prune as markers. A ring marks the start of the path, a
 filled marker its goal, and an arrow in its middle points toward the goal.
 The box has lines along the edges that the camera sees.
 ``--raw-path`` adds the raw search path as a thin grey line, and
@@ -26,9 +28,9 @@ generator itself asks for less than a collision at q(s): the direct motion
 has to come closer to the box than the safety margin somewhere along it. The
 box is drawn see-through in this mode, since the mark lies inside it.
 
-The line is the path after shortcut and prune, which has corners at its
-waypoints; the smooth spline is drawn in its place once the spline and the
-time parametrization exist.
+If the post-processing of a path fails, the scene is drawn with the path
+after shortcut and prune, which has corners at its waypoints, and a warning
+says so.
 
 Modes:
 
@@ -42,9 +44,10 @@ Modes:
   On macOS this mode must be started with ``mjpython`` instead of ``python``,
   because the viewer has to run on the main thread there.
 
-Until the spline and the time parametrization exist, the motion is played at a
-constant joint-space speed along the straight segments of the path
-(``playback`` in the render config); it is not a timed trajectory.
+The motion that is played is the timed trajectory, in real time. A path
+without one is played at a constant joint-space speed along its straight
+segments (``playback`` in the render config), which is not a timed
+trajectory; ``metrics.json`` says for every scene which of the two it shows.
 
 The offscreen modes write a new run folder under ``runs/``: the resolved
 configuration, the git commit, the environment, the images under ``figures/``
@@ -77,6 +80,7 @@ from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
 from movefree.config import (
     CollisionConfig,
     ConfigError,
+    PostProcessingConfig,
     RenderConfig,
     RobotConfig,
     RRTConnectPlannerConfig,
@@ -113,11 +117,13 @@ DEFAULT_CONFIGS = {
     "scenes": (Path("scenes") / "train.yaml", SceneConfig),
     "collision": (Path("collision") / "checker.yaml", CollisionConfig),
     "planner": (Path("planners") / "rrt_connect.yaml", RRTConnectPlannerConfig),
+    "postprocessing": (Path("planners") / "postprocessing.yaml", PostProcessingConfig),
     "render": (Path("viz") / "render.yaml", RenderConfig),
 }
-TIMING_NOTE = (
-    "constant joint-space speed along the straight segments of the path; "
-    "not a timed trajectory (no spline, no TOPP-RA yet)"
+TIMED_MOTION = "timed trajectory along the spline, played in real time"
+UNTIMED_MOTION = (
+    "constant joint-space speed along the straight segments of the path after shortcut and "
+    "prune; not a timed trajectory"
 )
 
 logger = logging.getLogger("replay")
@@ -138,8 +144,11 @@ def overlays_of(
         with_raw_path: Also draw the raw search path.
 
     Returns:
-        The overlays, the raw path first so that the shortened one is drawn
-        over it; empty if the search found no path.
+        The overlays, the raw path first so that the planned one is drawn
+        over it; empty if the search found no path. The line of the planned
+        path follows the spline if the path has one, and the path after
+        shortcut and prune otherwise; its markers are the waypoints of that
+        path either way.
     """
     if planned.raw is None or planned.shortened is None:
         return []
@@ -148,13 +157,11 @@ def overlays_of(
         overlays.append(raw_path_overlay(render, planned.raw.tool_positions))
     # A scene has one box; the label against it colours the path.
     passage = planned.shortened.passages[0] if planned.shortened.passages else None
+    line = planned.spline_positions
+    if line is None:
+        line = planned.shortened.tool_positions
     overlays.append(
-        planned_path_overlay(
-            render,
-            planned.shortened.tool_positions,
-            planned.shortened.waypoint_positions,
-            passage,
-        )
+        planned_path_overlay(render, line, planned.shortened.waypoint_positions, passage)
     )
     return overlays
 
@@ -354,14 +361,16 @@ def frames_of(planned: PlannedScene, render: RenderConfig) -> np.ndarray:
         render: Render config; its playback sets speed, frame rate and holds.
 
     Returns:
-        The frames of the playback along the shortened path, shape
-        ``(frames, dof)`` [rad]. A scene without a path gives the start at
-        rest, for the two hold times.
+        The frames of the playback, shape ``(frames, dof)`` [rad]: the timed
+        trajectory in real time, or without one the path after shortcut and
+        prune at a constant speed, with the start and the goal at rest for
+        the hold time. A scene without a path gives the start at rest, for
+        the two hold times.
     """
     waypoints = np.array(planned.scene.q_start)[None, :]
     if planned.shortened is not None:
         waypoints = planned.shortened.waypoints
-    return playback_frames(waypoints, render.playback)
+    return playback_frames(waypoints, render.playback, planned.trajectory)
 
 
 def outcome_of(planned: PlannedScene) -> dict[str, Any]:
@@ -373,7 +382,9 @@ def outcome_of(planned: PlannedScene) -> dict[str, Any]:
     Returns:
         JSON-serializable facts: seeds, status and, for a solved scene, the
         waypoint counts, joint-space lengths [rad] and homotopy labels of the
-        raw and of the shortened path.
+        raw and of the shortened path, the outcome of the post-processing,
+        the duration of the timed trajectory [s] and what kind of motion a
+        playback of the scene shows.
     """
     outcome: dict[str, Any] = {
         "scene_seed": planned.scene.seed,
@@ -389,6 +400,13 @@ def outcome_of(planned: PlannedScene) -> dict[str, Any]:
                 "length": path.length,
                 "passages": [passage.value for passage in path.passages],
             }
+    if planned.shortened is not None:
+        trajectory = planned.trajectory
+        outcome["postprocessing"] = (
+            None if planned.postprocessing is None else planned.postprocessing.value
+        )
+        outcome["trajectory_duration"] = None if trajectory is None else trajectory.duration
+        outcome["motion"] = UNTIMED_MOTION if trajectory is None else TIMED_MOTION
     return outcome
 
 
@@ -571,6 +589,7 @@ def main(argv: list[str] | None = None) -> int:
             configs["planner"],
             REPO_ROOT,
             planner_seed=args.planner_seed,
+            postprocessing=configs["postprocessing"],
         )
         outcome = outcome_of(planned)
         if planned.shortened is None:
@@ -588,6 +607,13 @@ def main(argv: list[str] | None = None) -> int:
                 planned.status.value,
                 [passage.value for passage in planned.shortened.passages],
             )
+            if planned.trajectory is None:
+                logger.warning(
+                    "warning: scene %d: no timed trajectory (post-processing: %s); it is "
+                    "drawn and played with the path after shortcut and prune",
+                    scene_seed,
+                    outcome["postprocessing"],
+                )
         direct = None
         if args.direct_path:
             direct = direct_motion(
@@ -622,10 +648,7 @@ def main(argv: list[str] | None = None) -> int:
         outcomes.append(outcome)
 
     if run_dir is not None:
-        metrics: dict[str, Any] = {"scenes": outcomes}
-        if args.mode == "frames":
-            metrics["timing"] = TIMING_NOTE
-        write_json(run_dir / METRICS_FILE, metrics)
+        write_json(run_dir / METRICS_FILE, {"scenes": outcomes})
         logger.info("wrote %s", run_dir)
     return 0
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from collections.abc import Callable
@@ -170,11 +171,13 @@ def test_images_of_scenes_are_written_to_a_run(
     }
     assert config["scenes"]["obstacle"]["path_fraction"] == [{"min": 0.5, "max": 0.5}]
 
+    assert config["postprocessing"]["time_parametrization"]["discretization"] == "interpolation"
+
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
-    assert "timing" not in metrics
     assert [scene["scene_seed"] for scene in metrics["scenes"]] == [0, 1]
     for scene in metrics["scenes"]:
         assert scene["status"] == "success"
+        assert scene["postprocessing"] in ("success", "no_spline", "not_timed")
         assert scene["shortened_path"]["length"] <= scene["raw_path"]["length"]
         assert scene["shortened_path"]["waypoints"] <= scene["raw_path"]["waypoints"]
         assert scene["shortened_path"]["passages"][0] in ("left", "right", "over", "under")
@@ -190,7 +193,7 @@ def test_images_of_scenes_are_written_to_a_run(
 
 
 @pytest.mark.usefixtures("offscreen_rendering")
-def test_frames_follow_the_path_at_constant_speed(
+def test_frames_show_the_timed_trajectory_in_real_time(
     ur5e: RobotConfig, replay: RunScript, tmp_path: Path
 ) -> None:
     done = replay(
@@ -200,14 +203,18 @@ def test_frames_follow_the_path_at_constant_speed(
     assert done.returncode == 0, done.stderr
     (run_dir,) = (tmp_path / "runs").iterdir()
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
-    assert "constant joint-space speed" in metrics["timing"]
     (scene,) = metrics["scenes"]
+    assert scene["postprocessing"] == "success"
+    assert "timed trajectory" in scene["motion"] and "not a" not in scene["motion"]
     frames = sorted((run_dir / scene["frames"]["directory"]).iterdir())
     assert [path.name for path in frames[:2]] == ["frame_0000.png", "frame_0001.png"]
-    # 2 rad/s at 10 frames per second, plus 0.2 s at rest at each end: the length of the
-    # path decides the number of frames.
-    steps = -(-scene["shortened_path"]["length"] * 10 // 2)
-    assert scene["frames"]["count"] == len(frames) == steps + 1 + 4
+    # 10 frames per second, plus 0.2 s at rest at each end: the duration of the
+    # trajectory decides the number of frames, the last of which shows the goal.
+    duration = scene["trajectory_duration"]
+    assert duration > 0.5
+    whole = math.floor(duration * 10)
+    assert scene["frames"]["count"] == len(frames)
+    assert len(frames) in (whole + 1 + 4, whole + 2 + 4)
     # At rest at the start, then moving.
     first, second, middle = (mpl_image.imread(frames[index]) for index in (0, 1, len(frames) // 2))
     assert difference(first, second).max() <= ROUNDING
