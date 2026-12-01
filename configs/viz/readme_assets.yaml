@@ -9,9 +9,23 @@
 # Scene surveys of the training and the OOD scenes (scripts/survey_scenes.py),
 # 1,000 scenes with 5 planner seeds each.
 survey_plots:
-  train_run: 2026-11-30_2030_survey_train
-  ood_run: 2026-11-30_2031_survey_ood
+  train_run: 2026-12-01_1510_survey_train
+  ood_run: 2026-12-01_1510_survey_ood
 
 # The animated picture of one planned motion: the frames of a run of
-# scripts/replay.py --mode frames; null as long as there is none.
-motion: null
+# scripts/replay.py --mode frames --frames-per-second 20; null if there is none.
+# Training scene 8, in which the arm passes the box on the left. A GIF holds
+# frame times in hundredths of a second, so the run is made at 20 frames per
+# second, 50 ms a frame.
+motion:
+  frames_run: 2026-12-01_1727_readme_motion_frames
+  scene_seed: 8
+  # 16:9 like the frames: 768 x 432 px. At 800 px this motion at 20 frames per
+  # second comes to 5.1 MB, above the limit below.
+  width: 768
+  # Every frame of the run.
+  frame_step: 1
+  # The goal is shown this much longer before the motion starts again [s].
+  final_hold: 1.0
+  # A larger file is not written [MB].
+  max_megabytes: 5.0

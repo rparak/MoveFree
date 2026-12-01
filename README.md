@@ -2,6 +2,10 @@
 
 MoveFree is an open-source Python library that plans collision-free motions of a UR5e robot arm from a configuration A to a configuration B in MuJoCo. A model learns from demonstrations of a classical planner (imitation learning), and the project compares three planners on the same scenes:
 
+![A planned motion of the UR5e around a box: the robot follows the timed trajectory from the start to the see-through robot at the goal](docs/assets/motion.gif)
+
+One planned motion in a training scene: RRT-Connect finds a path around the box, shortcut and prune shorten it, a spline smooths it, and TOPP-RA times it within the velocity and acceleration limits of the robot. The green line is the tool path, with a ring at its start, markers at the waypoints and at the goal, and the see-through robot at the goal.
+
 | Method | What it does |
 | --- | --- |
 | RRT-Connect | classical planner, no learning; also the expert that generates the demonstrations |
@@ -157,7 +161,7 @@ Every scene has one box on the direct motion from start to goal, so every query 
 
 ![Number of scenes by the number of different homotopy classes among their five paths](docs/assets/survey_distinct_classes.png)
 
-The figures are regenerated from stored runs by `python scripts/make_readme_assets.py`; [docs/assets/assets.json](docs/assets/assets.json) records the runs and commits they came from.
+The figures and the animation at the top are regenerated from stored runs by `python scripts/make_readme_assets.py`; [docs/assets/assets.json](docs/assets/assets.json) records the runs and commits they came from.
 
 ## Configuration
 

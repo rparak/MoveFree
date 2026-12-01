@@ -7,28 +7,28 @@
       ],
       "runs": [
         {
-          "run": "2026-11-30_2030_survey_train",
-          "git_commit": "b07a313f9161db5aea0469aa8965765fb034e1d9",
+          "run": "2026-12-01_1510_survey_train",
+          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
           "work_tree_modified": false
         },
         {
-          "run": "2026-11-30_2031_survey_ood",
-          "git_commit": "b07a313f9161db5aea0469aa8965765fb034e1d9",
+          "run": "2026-12-01_1510_survey_ood",
+          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
           "work_tree_modified": false
         }
       ],
       "data": {
         "Training scenes": {
-          "left": 0.337,
-          "right": 0.3594,
-          "over": 0.2422,
-          "under": 0.0614
+          "left": 0.336,
+          "right": 0.3614,
+          "over": 0.239,
+          "under": 0.0636
         },
         "OOD scenes": {
-          "left": 0.2354251012145749,
-          "right": 0.2663967611336032,
-          "over": 0.404251012145749,
-          "under": 0.09392712550607288
+          "left": 0.23225806451612904,
+          "right": 0.2725806451612903,
+          "over": 0.39798387096774196,
+          "under": 0.09717741935483871
         }
       }
     },
@@ -39,29 +39,53 @@
       ],
       "runs": [
         {
-          "run": "2026-11-30_2030_survey_train",
-          "git_commit": "b07a313f9161db5aea0469aa8965765fb034e1d9",
+          "run": "2026-12-01_1510_survey_train",
+          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
           "work_tree_modified": false
         },
         {
-          "run": "2026-11-30_2031_survey_ood",
-          "git_commit": "b07a313f9161db5aea0469aa8965765fb034e1d9",
+          "run": "2026-12-01_1510_survey_ood",
+          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
           "work_tree_modified": false
         }
       ],
       "data": {
         "Training scenes": {
-          "1": 305,
-          "2": 555,
-          "3": 136,
+          "1": 303,
+          "2": 559,
+          "3": 134,
           "4": 4
         },
         "OOD scenes": {
-          "0": 12,
-          "1": 406,
-          "2": 545,
-          "3": 37
+          "0": 8,
+          "1": 398,
+          "2": 554,
+          "3": 40
         }
+      }
+    },
+    "motion": {
+      "files": [
+        "motion.gif"
+      ],
+      "runs": [
+        {
+          "run": "2026-12-01_1727_readme_motion_frames",
+          "git_commit": "6f1ecf15ae468c2b006416442b7480c2a2764c49",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "scene_seed": 8,
+        "planner_seed": 0,
+        "frames_per_second": 20.0,
+        "motion": "timed trajectory along the spline, played in real time",
+        "trajectory_duration_s": 1.8335232426282797,
+        "width": 768,
+        "height": 432,
+        "frames": 78,
+        "final_hold_s": 1.0,
+        "bytes": 4772950
       }
     }
   }

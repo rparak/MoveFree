@@ -2,14 +2,14 @@
 Updated: 2026-12-01
 
 ## Current phase
-Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`. Two commits on the branch are not reviewed yet, see "Open points". The owner decides on the expert margin, on the wording of the planning time and on the look of the renders before anything else is started; the final dataset is not generated)
+Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; nothing is pushed. The scenes keep 0.02 m at start and goal (option A), the expert of a dataset plans at 0.02 m, the surveys and the development dataset are made again with that, the spline, TOPP-RA and the benchmark are reviewed, and the first evaluation run of RRT-Connect is stored. Open are the owner's confirmations under "Open points" and the final dataset)
 
 ## Phases
 | Phase | Status | Note |
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
-| 2. Expert, dataset and benchmark | in progress | done: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with confirmed scenes, the planner with the shared interface, dataset generation with manifest and load-time selection, the development dataset with targets made at load time, the expert margin as a setting and the second development dataset with it, the measurement of the shortcut iterations (50 confirmed), scene rendering and replay in the dark look, the plot style, the README assets script. Not reviewed, committed as WIP: the render fixes of round two (`2d484e1`), and spline, TOPP-RA and the benchmark script (`866e9cb`, unfinished). Open: (1) the owner's decisions under "Open points"; then the final dataset, the images of about 20 survey scenes and the first README GIF; (2) review and completion of the two WIP commits; (3) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
+| 2. Expert, dataset and benchmark | in progress | done and reviewed: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m (option A), the planner with the shared interface, dataset generation with an expert margin of 0.02 m, targets made at load time, the development dataset, the measurement of the shortcut iterations (50 confirmed), the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, the first evaluation run of RRT-Connect, scene rendering and replay in the confirmed look with the spline and the timed trajectory, the plot style, the README assets with the animation. Open: (1) the owner's confirmations under "Open points"; (2) the final dataset, final test set and OOD set from scene seed 100,000 on; (3) the experiments skill |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
@@ -24,7 +24,26 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 
 ## Scene surveys (phase 2)
 
-### Current design: query first, one box on the direct path
+### Current scenes: start and goal keep 0.02 m (option A)
+Scenes of `configs/scenes/train.yaml` and `configs/scenes/ood.yaml` with `endpoint_clearance: 0.02`. Raw RRT-Connect paths before shortcut and prune, planned with the safety margin of the evaluation, 0.01 m; 1,000 scenes (seeds 0–999) with 5 planner seeds each, no time limit, 20,000 samples per search. All four runs were made with commit `666debc` from a clean tree. Every scene was solved either by all five seeds or by none; no seed was left without a scene.
+
+| Scene config | Queries solved | Scenes solved | Left | Right | Over | Under | Scenes with 1 / 2 / 3 / 4 classes | Scenes with 2 or more classes | Run |
+|---|---|---|---|---|---|---|---|---|---|
+| train | 5,000 of 5,000 | 1,000 | 33.6 % | 36.1 % | 23.9 % | 6.4 % | 303 / 559 / 134 / 4 | 697 | `runs/2026-12-01_1510_survey_train` |
+| OOD | 4,960 of 5,000 | 992 | 23.2 % | 27.3 % | 39.8 % | 9.7 % | 398 / 554 / 40 / 0 | 594 | `runs/2026-12-01_1510_survey_ood` |
+
+| Scene config | Pairs blocked or too close without the box | Boxes too close to start or goal | Pairs given up after the box sizes | Pairs with a proven unreachable goal | Scene generation: median / 95th percentile / slowest | Search: median / 95th percentile |
+|---|---|---|---|---|---|---|
+| train | 1,798 | 1,361 | 252 | 0 | 0.071 s / 0.141 s / 0.23 s | 0.092 s / 0.232 s |
+| OOD | 3,204 | 6,606 | 1,276 | 17 | 0.104 s / 0.222 s / 9.8 s | 0.178 s / 0.394 s |
+
+- Kept box sizes against the configured ranges (`runs/2026-12-01_1513_analysis_train`, `runs/2026-12-01_1514_analysis_ood`): train thickness 0.0602 m (uniform 0.060), width 0.347 m (0.350), height 0.350 m (0.350); OOD thickness 0.1466 m (0.150), width 0.592 m (0.600), height 0.596 m (0.600). The OOD boxes are 3 to 8 mm smaller than uniform in the mean, a little more than before option A (width 6 mm): a larger box is more often too close to a start or a goal that must keep 0.02 m.
+- The smallest distance of a start or a goal from its box is 20.03 mm (train) and 20.04 mm (OOD).
+- 8 OOD scenes are unsolved by every seed: 24, 399, 569, 713, 728, 747, 857, 946. In all of them the first joints can reach the goal past the box (reachability: connected), so nothing proves them unsolvable. Their boxes are 0.11–0.18 m thick, 0.52–0.70 m wide and 0.52–0.68 m high, placed at s = 0.26–0.34 or 0.65–0.77 of the direct motion, 0.34–0.52 m from the base. They were 12 before option A; they stay in the set, so the OOD success rate of a method that solves what RRT-Connect solves is at most 99.2 % on seeds 0–999 (it was 98.8 %). The cap of the final OOD set will be that of its own seeds.
+- The times were taken under parallel load and are not benchmark timings.
+- Images of 23 survey scenes are in the survey runs, made with commit `6f1ecf1` (`scripts/replay.py --survey-run`, with the raw search path that the survey counted as a thin grey line): `runs/2026-12-01_1510_survey_train/figures/` holds two scenes per class of the drawn path (right 0 and 2, over 1 and 5, under 7 and 28, left 8 and 9); `runs/2026-12-01_1510_survey_ood/figures/` holds one per class (right 0, over 1, left 7, under 8), the 8 unsolved scenes and the three largest boxes (388, 630, 860).
+
+### Before option A: start and goal at 0.01 m (superseded scenes)
 Scenes of `configs/scenes/train.yaml` and `configs/scenes/ood.yaml` with the box ranges that the owner confirmed. Raw RRT-Connect paths before shortcut and prune; 1,000 scenes (seeds 0–999) with 5 planner seeds each, no time limit, 20,000 samples per search. All four runs were made with commit `b07a313` from a clean tree. Every scene was solved either by all five seeds or by none. The shares are those of the 5,000 (train) and 4,940 (OOD) paths; a scene has one box, so the class of a path is its one label.
 
 | Scene config | Queries solved | Scenes solved | Left | Right | Over | Under | Scenes with 2 or more classes | Run |
@@ -115,7 +134,30 @@ The unsolved scenes, tested for a path of the first two joints alone from start 
 - The 801 solved scenes of the 1-obstacle survey all pass the test, as they must.
 - No start or goal is closer to an obstacle than the safety margin: the smallest clearance is 0.01003 m in both analyses.
 
-## Development dataset (phase 2)
+## Development dataset (phase 2, current)
+`data/2026-12-01_1514_development`, content hash `4f01d8f3a17b…`, generated with commit `666debc` from a clean tree by `scripts/generate_dataset.py --config configs/datasets/development.yaml --name development`: the 1,000 training scenes with option A (seeds 0–999) and planner seeds 0–4, the expert at a margin of 0.02 m, targets checked at K = 16 with the evaluation margin of 0.01 m. Generation took 235 s of wall-clock time with 12 worker processes.
+
+| | Expert margin 0.02 m, scenes with option A |
+|---|---|
+| Queries solved | 5,000 of 5,000; no scene without a path |
+| Left / right / over / under | 33.3 / 35.3 / 25.9 / 5.4 % (1,665 / 1,767 / 1,296 / 272 paths) |
+| Raw search paths: left / right / over / under | 34.0 / 36.5 / 23.9 / 5.6 % |
+| Scenes with 1 / 2 / 3 / 4 classes | 352 / 548 / 97 / 3 (648 with 2 or more) |
+| Raw search paths: scenes with 1 / 2 / 3 / 4 classes | 307 / 588 / 101 / 4 |
+| Class changed by shortcut and prune | 488 (9.8 %) |
+| Path length [rad]: mean / median / 95th percentile | 4.055 / 3.957 / 6.027 |
+| Length ratio to the straight line: mean / median / 95th percentile | 1.151 / 1.072 / 1.562 |
+| Smallest clearance of a path [mm]: minimum / 5th percentile / median / 95th percentile | 20.00 / 20.03 / 20.69 / 26.43 |
+| Smallest clearance of a target [mm]: minimum / 5th percentile / median / 95th percentile | 19.95 / 20.03 / 20.69 / 26.43 |
+| Targets that pass the evaluation check at 0.01 m | 5,000 (100 %) |
+| Waypoints per path: mean / median / most | 4.36 / 4 / 11 |
+| Inner waypoints of a target, distance from even spacing: median / most | 0.015 / 0.196 |
+| Paths in train / validation / test | 3,500 / 500 / 1,000 |
+| Planning time per path under the load of the generation: median | 0.43 s |
+
+The datasets below were made before option A and are superseded; they stay as they are.
+
+## Development dataset before option A, old format (superseded)
 `data/2026-11-30_2246_development`, content hash `4de7d6377d38…`, generated with commit `902775e` from a clean tree by `scripts/generate_dataset.py --config configs/datasets/development.yaml --name development`: the 1,000 training scenes of the survey (seeds 0–999) with planner seeds 0–4, split by scene seed. Every query was solved, so the dataset holds 5,000 paths: 3,500 in `train` (scenes 0–699), 500 in `validation` (700–799) and 1,000 in `test`, the development test set (800–999). Generation took 222 s of wall-clock time with 10 worker processes; the summed planning time of the queries is 1,962 s (median 0.35 s per path, of which shortcut and prune takes about three quarters), the summed scene generation time 63 s.
 
 After shortcut and prune, next to the raw search paths of the same queries, which are those of the training survey:
@@ -137,7 +179,7 @@ Per split, after shortcut and prune:
 - A path has 4 waypoints at the median (mean 4.25, at most 10), so every path fits into a target of K = 16 waypoints.
 - The collision checker accepts the target of 4,966 paths (99.3 %). A target is the same curve as its path, but it is checked at other points along it. The other 34 come within 9.95–10.0 mm of the box there, against the safety margin of 10 mm (throwaway measurement at ten times finer steps): they graze the margin and do not touch the box.
 
-## Development dataset in the new format, and the expert margin experiment (phase 2)
+## Development datasets before option A, and the expert margin experiment (superseded)
 Both generated with commit `3256f71` from a clean tree, 1,000 scenes (seeds 0–999) with planner seeds 0–4, targets checked at K = 16 against the evaluation margin of 0.01 m:
 
 - `data/2026-11-30_2352_development` (`configs/datasets/development.yaml`, content hash `40cab46246a6…`): the expert plans at 0.01 m. It stores waypoints, not targets, and holds the same paths and labels as `data/2026-11-30_2246_development` above, which stays as it is.
@@ -186,49 +228,73 @@ Both generated with commit `3256f71` from a clean tree, 1,000 scenes (seeds 0–
 - What the choice moves: the planning time of the RRT-Connect baseline, and with it C2. At 50 the median of the search plus the median of shortcut and prune is about 0.30 s, at 25 about 0.22 s, at 10 about 0.19 s.
 - A first run of the same measurement, `runs/2026-11-30_2249_shortcut_iterations`, was started while documents in the work tree were being edited and records a modified tree; it gave the same path lengths and nearly the same times, and is not the run to cite.
 
+## First evaluation run (phase 2)
+`runs/2026-12-01_1723_evaluation_development_rrt_connect` (commit `6f1ecf1`, clean tree, `scripts/evaluate.py --config configs/evaluation/development.yaml`): RRT-Connect with the full pipeline on the development test set, the 200 training scenes with seeds 800–999, one query per scene with planner seed 0, a time limit of 5 s, the evaluation margin of 0.01 m. The first 5 queries are left out of the timing statistics. This is the baseline; no criterion is measured by it alone.
+
+| Metric | RRT-Connect |
+|---|---|
+| Success rate | 200 of 200 (100 %); none over the time limit, no planner error, no claimed path refused |
+| Planning time (to the geometric path): mean / median / 95th percentile | 0.318 s / 0.289 s / 0.628 s |
+| of it the search | 0.082 s / 0.072 s / 0.171 s |
+| of it shortcut and prune | 0.236 s / 0.211 s / 0.489 s |
+| Post-processing time: mean / median / 95th percentile | 0.036 s / 0.032 s / 0.063 s |
+| of it the spline with its recheck | 0.031 s / 0.027 s / 0.058 s |
+| of it TOPP-RA with its limit check | 0.005 s / 0.005 s / 0.006 s |
+| Scene model build (not planning time): median | 0.001 s |
+| Wall-clock time of the whole call of the planner: mean / median / 95th percentile | 0.364 s / 0.334 s / 0.687 s |
+| Path length [rad]: mean / median / 95th percentile | 4.016 / 3.919 / 5.984 |
+| Waypoints: mean / median | 4.32 / 4 |
+| Trajectory duration: mean / median / 95th percentile | 1.80 s / 1.77 s / 2.42 s |
+| Smallest clearance of the path [mm]: minimum / median / 95th percentile | 10.0 / 10.8 / 15.8 |
+| Smallest clearance of the timed motion [mm]: minimum / median / 95th percentile | 10.0 / 14.3 / 31.8 |
+| Timed trajectories | 200 of 200 paths; every spline was found, none had to be slowed down |
+| Trajectories that pass the checks of the evaluation | 200 of 200: ends, collisions along the motion and the limits, each 200 |
+| Largest use of the velocity / acceleration limits | 0.980 / 0.981 (TOPP-RA plans for 98 %) |
+
+- The search time alone, the figure that the IL-Hybrid planning time is also compared with for information, is 0.072 s at the median; shortcut and prune takes 73 % of the median planning time.
+- The run was made on the owner's Mac with other programs open (load average about 2.7 at its start); it is one run on one machine.
+
 ## Renders
-- Round two, not reviewed and not confirmed (commit `866e9cb`, which holds the render fixes of `2d484e1`; clean tree): `runs/2026-12-01_0745_example_renders_round2_train/figures/` (training scenes 8 and 7) and `runs/2026-12-01_0745_example_renders_round2_ood/figures/` (OOD scenes 388 and 569). Changes against round one: lighter shadows with a narrower shadow cone and the picture drawn at twice the size and averaged down; the floor mirrors only the robot and the box (three passes; the viewer window mirrors nothing); the floor fades over a longer distance, without a dark band at the top; lighter lines along the 12 edges of the box; ghost at 34 % opacity (in scene 388 it is in front of the box: 226 rays from the camera meet the ghost first, none the box first); green waypoint marks of 2 cm radius; framing by the corners of the box, with the content centred, so a scene without a path fills the picture.
-- Round one, the dark look of `docs/DECISIONS.md` (2026-11-30), commit `81bbb1a`, clean tree: `runs/2026-11-30_2222_example_renders_dark_train/figures/` and `runs/2026-11-30_2222_example_renders_dark_ood/figures/`. The first, light look is in `runs/2026-11-30_2055_example_renders_*`. The same four scenes drawn by the Filament renderer in a time-boxed trial, with its script: `runs/2026-11-30_2245_filament_trial/` (`docs/BACKLOG.md`); Filament was not tuned to the dark look and not drawn again.
+- The confirmed look (`docs/DECISIONS.md`, 2026-12-01), commit `d442615`, clean tree: `runs/2026-12-01_1432_example_renders_confirmed_train/figures/` (training scenes 8 and 7) and `runs/2026-12-01_1432_example_renders_confirmed_ood/figures/` (OOD scenes 388 and 569). These still show the path after shortcut and prune; since `6f1ecf1` the line is the spline and the motion the timed trajectory, as in the images of the survey scenes (section "Scene surveys") and in the animation.
+- The animation of the README, `docs/assets/motion.gif`: training scene 8 with planner seed 0 (the arm passes the box on the left), 768 × 432 px, 20 frames per second in real time, 78 frames (a trajectory of 1.83 s, 0.5 s at rest at each end and the goal held for 1.0 s more), 4.77 MB, looping. Made by `scripts/make_readme_assets.py` from the frames of `runs/2026-12-01_1727_readme_motion_frames` (commit `6f1ecf1`, clean tree). At 800 px it would have 5.10 MB, above the limit of 5 MB in `configs/viz/readme_assets.yaml`.
+- The direct-path diagnostic of the scene generator (`scripts/replay.py --direct-path`), commit `6f1ecf1`, clean tree: `runs/2026-12-01_1728_direct_path_train/figures/` (scenes 7 and 8) and `runs/2026-12-01_1728_direct_path_ood/figures/` (scene 388). In all three the tool position at q(s) lies inside the box, within the configured offset, and the robot at q(s) collides with the box: s = 0.500, 0.500 and 0.308; tool position in the box as fractions of the half extents [−0.496, +0.330, −0.346], [+0.219, +0.367, −0.448] and [−0.047, +0.013, −0.216]; distance of the robot at q(s) to the box −0.040 m in each, which is minus the radius of the link that passes through the box, a lower bound of the depth. The review of the diagnostic found the same on 60 training and 60 OOD scenes of the generator before option A, with the measured offsets equal to those that the generator drew.
+- Earlier looks: round two in `runs/2026-12-01_0745_example_renders_round2_*`, round one in `runs/2026-11-30_2222_example_renders_dark_*`, the first, light look in `runs/2026-11-30_2055_example_renders_*`, the Filament trial in `runs/2026-11-30_2245_filament_trial/` (`docs/BACKLOG.md`).
 
 ## Done in the last session
-- The owner's decisions of round three recorded in `docs/DECISIONS.md` (2026-12-01): targets keep the waypoints of their path and are made at load time; the seed is a required keyword argument; 50 shortcut iterations; the split and the seed ranges; the 12 unsolved OOD scenes stay; the expert margin is a setting of its own; agents run one at a time and unreviewed work is committed as WIP.
-- Reviewed and committed (`3256f71`): datasets store waypoints, `load_split` makes the targets with K waypoints, added points are shared out by segment length, the expert margin is set in the dataset config. Both development datasets generated and compared (section above).
-- Not reviewed, committed as WIP (see "Open points"): the render fixes of round two, and spline, TOPP-RA, post-processing and the benchmark script.
-- Two agents failed on the usage limit while they worked: the reviewer of the render fixes, before it reported anything, and the agent that wrote spline, TOPP-RA and the benchmark script, before it handed over. Nothing of their work was discarded.
+- Reviews of everything that was committed as WIP, one agent at a time, with their findings fixed in commits of their own: spline and TOPP-RA (`ab5bc96`), the benchmark (`41233f9`), rendering and the direct-path diagnostic (`d442615`), option A (`666debc`), replay with the spline and the timed trajectory and the README animation (`6f1ecf1`).
+- Findings that changed something: a path that TOPP-RA cannot time raised an exception; a waypoint that nearly repeats another slowed a whole trajectory down by a large factor; the limit test did not fail by itself when the check was weakened; the judge of the benchmark repeated the check of the planner at the same samples and could never disagree; a path after the time limit counted as a success; edge lines of the box lost their smoothed rims; the camera fit could return a camera at distance 0; a failed run of survey images would have left half-made figures in a survey; the animation would have played some frame rates too fast.
+- Option A and the expert margin of 0.02 m for datasets; the timing wording in `docs/PROJECT.md`; the confirmed render look (`docs/DECISIONS.md`, 2026-12-01).
+- New surveys and analyses, the development dataset, the first evaluation run, images of 23 survey scenes, the animation of the README and the direct-path figures; see the sections above.
+- The worktree of the agent that had written spline, TOPP-RA and the benchmark held nothing that the branch lacks and was removed.
 
 ## Open points
-Work that is committed but not reviewed:
-- `2d484e1` "WIP: pending review - render fixes round two": `configs/viz/render.yaml`, `scripts/replay.py`, `src/movefree/config/viz.py`, `src/movefree/viz/camera.py`, `src/movefree/viz/scene.py` and their tests. Ruff is clean, the unit tests and `tests/integration/test_replay.py` and `test_scene_rendering.py` pass. The reviewer has not seen it.
-- `866e9cb` "WIP: pending review - spline, TOPP-RA, benchmark script (unfinished hand-over)": `src/movefree/optim/` (`spline.py`, `timing.py`, `postprocess.py`), `src/movefree/bench/evaluation.py`, `src/movefree/config/evaluation.py` and `postprocessing.py`, `configs/evaluation/development.yaml`, `configs/planners/postprocessing.yaml`, `scripts/evaluate.py`, changes to `src/movefree/planning/planner.py` (post-processing and a time per step), and their tests. Its agent stopped before it reported, so nobody has stated that it is complete or what is missing. Ruff is clean, the unit tests and `tests/integration/test_evaluate.py` pass. It was written on `9aad8cc` and moved onto the branch; the exports of `src/movefree/planning/__init__.py` were merged by hand. No evaluation has been run as a stored run, so no post-processing time is measured. Its copy in `.claude/worktrees/agent-a60114df23abc74d6` (commit `7ba6522`, not on a branch) can be removed once the WIP commit is reviewed.
-- This update of `docs/PROGRESS.md` and the entries of 2026-12-01 in `docs/DECISIONS.md` were not reviewed either.
+Confirmations of the owner:
+- A valid path that arrives after the 5 s limit is not a success and is counted apart; a planner that raises an exception fails that query and the run goes on (`docs/DECISIONS.md`, 2026-12-01, "The benchmark judges every result itself").
+- In the viewer window an edge of the box still shows through a ghost in front of it, since the window draws one pass; offscreen images are right.
+- Scene surveys plan with the 0.01 m of the evaluation, not with the 0.02 m of the expert; the classes of the expert's paths are reported with the dataset.
+- The animation is 768 px wide instead of 800, to stay under 5 MB at 20 frames per second.
 
-Decisions of the owner that everything else waits for:
-- The expert margin: keep 0.01 m, or 0.02 m with option A or option B for the 82 scenes (section "expert margin experiment").
-- The wording of the planning time in `docs/PROJECT.md` and how C2 is read with it; proposed in the session of 2026-12-01, not written into `docs/PROJECT.md`.
-- The look of the renders of round two, and whether the classic renderer stays.
+Not reviewed: `docs/PROGRESS.md` and the README text of this session, and the entries of 2026-12-01 in `docs/DECISIONS.md` as texts; the code they describe is reviewed.
+
+Known gaps of the post-processing, measured by a review and not acted on: a trajectory of a noisy path with many waypoints can need more than the 2 % reserve and is then slowed down as a whole, which is no longer time-optimal (40 waypoints with 2 mrad of jitter: 6 of 60 on the UR5e limits); none of the 200 trajectories of the evaluation run was slowed down. This matters for paths of a learned model.
 
 ## Next step
-- Owner: the three decisions above.
-- Then, one agent at a time: the review of `2d484e1`; the review of `866e9cb` and what it leaves to finish (among it, whether the unit test of the phase table that fails when a timed trajectory exceeds a limit is there and bites); findings fixed in commits of their own.
-- After the look is confirmed: the images of about 20 survey scenes and the first README GIF. After the margin is decided: the final dataset. Neither before.
+- Owner: the confirmations above, and the push of the branch with its pull request.
+- Then: the final dataset and the final test and OOD sets from scene seed 100,000 on; neither is generated yet.
 - The experiments skill of `docs/PROJECT_STRUCTURE.md`, section 5, is due in this phase and not written yet.
 
 ## Known issues
-- 12 of 1,000 OOD scenes are unsolved by RRT-Connect, also with 200,000 samples, without a proof that they cannot be solved; they stay in the set and count as failures of every method (`docs/DECISIONS.md`, 2026-11-30). All have the box near the base.
+- 8 of 1,000 OOD scenes (seeds 0–999, with option A) are unsolved by RRT-Connect without a proof that they cannot be solved; they stay in the set and count as failures of every method (`docs/DECISIONS.md`). Before option A they were 12, also with 200,000 samples.
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
-- With the expert at the evaluation margin, 34 of the 5,000 targets of the development dataset are not accepted by the collision checker, although their paths are: they come up to 0.05 mm closer to the box than the safety margin of 10 mm at points between the samples of the first check. None touches the box.
-- "Under" is rare: 6 % of the paths, and 302 paths in the development dataset (251 with an expert margin of 0.02 m).
-- With an expert margin of 0.02 m, 82 of the 1,000 development scenes have a start or goal that the expert refuses; see the section on the experiment.
-- Two commits on the branch carry work that the reviewer has not seen ("Open points").
-- The classic renderer has no soft shadows. Round two (not reviewed) lightens them and averages the picture down from twice its size, and the floor no longer mirrors the path; whether the steps in the shadow edges are gone is for the owner to judge on the images. The Filament renderer has smooth shadows but needs its own look (`docs/BACKLOG.md`).
+- "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths.
+- The classic renderer has no soft shadows; shadows are lightened and the picture is averaged down from twice its size. In the viewer window an edge of the box shows through a ghost in front of it. The Filament renderer stays out (`docs/BACKLOG.md`).
 - The rendering tests need a graphics context and are skipped on a machine without one; CI on Linux has none as it is set up, so the pictures are tested locally only. The scene composition (ghost, paths, marks, colours, framing) is tested everywhere, without drawing.
-- The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, also in the new look, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
+- The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
 - The first image that a renderer draws differs from later ones; it is dropped, and images are compared with a small tolerance.
 - A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (22 OOD scenes; the slowest scene took 8.4 s); a reachable goal costs a few hundredths of a second.
 - Shortcut and prune costs about three times the search at 50 iterations, so its iteration count moves C2; the owner keeps 50 (`docs/DECISIONS.md`, 2026-12-01).
 - The planning and generation times stored in the survey runs and in the dataset were taken under parallel load and are not benchmark timings; the shortcut measurement ran one query at a time on an otherwise quiet machine, but is one run on one machine.
 - `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The checker refuses any other collision shape. Reporting the issue upstream is in `docs/BACKLOG.md`.
-- Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points; the resulting requirement is in the phase 2 row of the phase table.
+- TOPP-RA (toppra 0.6.3) holds the limits at its gridpoints only; the post-processing plans for 98 % of the limits, checks every trajectory densely and slows one down that still exceeds a limit. A slowed trajectory is not time-optimal along its path.
 - `runs/2026-11-30_1543_survey_ood_1_to_3_obstacles` is an unfinished run that was stopped by hand (marked `FAILED`). The stored runs of the earlier scene design cannot be read by the scripts of today; they are reproducible through the commits named in them.
-- `scipy` is a dependency that the library does not import at present (the spline will); only a test uses it.
 - `mujoco.rendering.filament.renderer` of MuJoCo 4.0.1 does not import on Python 3.11, which the project supports; nothing in the library uses it.
