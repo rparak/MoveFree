@@ -24,6 +24,10 @@ from movefree.config import CollisionConfig, RobotConfig
 from movefree.robots import RobotModel
 from movefree.scenes import Scene, build_scene_model
 
+# What the offset of a tool position that was placed exactly at the largest allowed
+# offset can exceed it by, after the box and the kinematics were computed in floats.
+_ROUNDING = 1e-9
+
 
 @dataclass(frozen=True, eq=False)
 class DirectMotion:
@@ -45,9 +49,18 @@ class DirectMotion:
         tool_inside_box: True if the tool position at ``q(s)`` lies inside the
             box or on its surface.
         box_distance: Smallest signed distance between the robot at ``q(s)``
-            and the box [m], capped at the clearance cutoff of the checker.
+            and the obstacles of the scene, of which a generated scene has
+            the one box [m], capped at the clearance cutoff of the checker.
             Zero or negative means that they collide; the depth of a
             penetration is not exact (``movefree.collision.ConfigCheck``).
+
+    The two verdicts are stricter in one way and looser in another than what
+    the generator itself checks. The generator accepts a scene if the motion
+    comes closer to the box than the safety margin anywhere along it;
+    ``collides`` asks for contact at ``q(s)`` itself. The generator places the
+    tool position within ``max_center_offset`` of the half extents;
+    ``tool_inside_box`` holds up to the surface of the box, and
+    ``within_center_offset`` compares with the configured share.
     """
 
     path_fraction: float
@@ -63,6 +76,19 @@ class DirectMotion:
     def collides(self) -> bool:
         """True if the robot at ``q(s)`` touches or penetrates the box."""
         return self.box_distance <= 0.0
+
+    def within_center_offset(self, max_center_offset: float) -> bool:
+        """Tells whether the tool position lies as near the center as the generator promises.
+
+        Args:
+            max_center_offset: Largest offset of the tool position from the
+                center of the box along each of its axes, as a share of the
+                half extent (``obstacle.max_center_offset`` of the scene config).
+
+        Returns:
+            True if the offset is within that share on every axis, up to rounding.
+        """
+        return bool(np.all(np.abs(self.offset_in_box) <= max_center_offset + _ROUNDING))
 
 
 def direct_motion(

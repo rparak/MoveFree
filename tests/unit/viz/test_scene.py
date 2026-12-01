@@ -204,6 +204,41 @@ def test_box_gets_a_line_along_every_edge_that_the_camera_sees(renderer: SceneRe
     assert not middles & {(-1.0, 1.0, 0.0), (-1.0, 0.0, -1.0), (0.0, 1.0, -1.0)}
 
 
+def test_face_of_a_turned_box_is_seen_only_from_its_outer_side(
+    arm3: RobotConfig, render: RenderConfig, fixtures_root: Path
+) -> None:
+    # A box of 0.2 x 0.6 x 0.4 m, turned by 0.4 rad. The camera stands 1 m in front of
+    # its face on the side of +thickness, at the height of its middle and 0.2 m along
+    # its width from the middle of that face: in front of one face, and beside none,
+    # although it is not on the axis of the box.
+    yaw = 0.4
+    thickness_axis = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+    width_axis = np.array([-math.sin(yaw), math.cos(yaw), 0.0])
+    center = np.array([0.8, 0.0, 0.5])
+    box = Obstacle(position=tuple(center), size=(0.2, 0.6, 0.4), yaw=yaw)
+    scene_config = Scene(q_start=SCENE.q_start, q_goal=SCENE.q_goal, obstacles=(box,))
+    turned = SceneRenderer(arm3, scene_config, render, fixtures_root)
+    eye = center + 1.1 * thickness_axis + 0.2 * width_axis
+    camera = turned.camera()
+    # Looking back along the thickness axis, level, from that place.
+    camera.lookat[:] = eye - thickness_axis
+    camera.azimuth, camera.elevation, camera.distance = math.degrees(yaw) + 180.0, 0.0, 1.0
+    scene = scene_of(turned)
+    model_geoms = scene.ngeom
+
+    turned.decorate(scene, camera=camera)
+
+    # The four edges of that one face: each has its middle 0.1 m along the thickness axis.
+    middles = np.array([scene.geoms[index].pos for index in range(model_geoms, scene.ngeom)])
+    assert len(middles) == 4
+    assert (middles - center) @ thickness_axis == pytest.approx(np.full(4, 0.1))
+    # From 0.4 m along the width, beyond the side face at 0.3 m, that face is seen too.
+    camera.lookat[:] = center + 0.1 * thickness_axis + 0.4 * width_axis
+    beside = scene_of(turned)
+    turned.decorate(beside, camera=camera)
+    assert beside.ngeom - model_geoms == 7
+
+
 def test_edges_follow_the_camera_that_the_scene_is_seen_from(renderer: SceneRenderer) -> None:
     scene = scene_of(renderer)
     model_geoms = scene.ngeom
@@ -263,6 +298,9 @@ def test_ghost_is_the_robot_at_another_configuration_in_one_tint(
         assert geom.transparent == 1
         assert geom.matid == -1
         assert geom.category == mujoco.mjtCatBit.mjCAT_DECOR
+        # No object of the model, by which a picture tells a ghost from the robot; the
+        # number of its geom stays.
+        assert geom.objtype == mujoco.mjtObj.mjOBJ_UNKNOWN
         # Neither the floor nor the box is drawn a second time.
         assert renderer.model.geom_bodyid[geom.objid] != 0
         if geom.objid == link_3:
@@ -332,7 +370,7 @@ def test_direct_motion_is_a_thin_dashed_line_with_one_mark(
     # Dashed, every second stretch of 3 cm is left out: half of the pieces are drawn,
     # in five dashes with four gaps between them. Opaque, like every line.
     assert all(piece.type == mujoco.mjtGeom.mjGEOM_CAPSULE for piece in pieces)
-    assert all(piece.transparent == 0 for piece in added)
+    assert all(piece.transparent == 0 and piece.camdist == 0.0 for piece in added)
     assert abs(len(pieces) - solid_pieces / 2) <= 2
     along = np.sort([piece.pos[0] for piece in pieces])
     assert np.all(np.floor(along / 0.03) % 2 == 0)

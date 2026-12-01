@@ -148,3 +148,6 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-01 – The 12 unsolved OOD scenes stay in the set
 - 2026-12-01 – The safety margin of the expert is set apart from that of the evaluation
 - 2026-12-01 – Agents run one at a time; work without a review is committed as WIP
+- 2026-12-01 – Planning time is the time to the geometric path
+- 2026-12-01 – The benchmark judges every result itself
+- 2026-12-01 – Render look confirmed: matte floor, only the box edges that the camera sees

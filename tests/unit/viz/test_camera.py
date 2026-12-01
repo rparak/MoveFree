@@ -152,3 +152,43 @@ def test_malformed_input_is_rejected(changes: dict, message: str) -> None:
 
     with pytest.raises(ValueError, match=message):
         fit_camera(**{**arguments, **changes})
+
+
+def test_content_without_extent_across_the_view_cannot_be_framed() -> None:
+    forward, right, _ = camera_axes(VIEW["azimuth"], VIEW["elevation"])
+    no_radius = {"margin": 1.1, **VIEW}
+
+    # A camera that just fits these would stand at the nearest of them: one point, and
+    # two points on one line of sight.
+    for centers in (np.array([[0.3, 0.2, 0.5]]), np.array([np.zeros(3), forward])):
+        with pytest.raises(ValueError, match="no extent across the view"):
+            fit_camera(centers, np.zeros(len(centers)), **no_radius)
+    # A near point straight in front of a far pair can be framed: the camera stays
+    # behind the near point instead of being centred onto it.
+    centers = np.array([-3.0 * forward, right, -right])
+    pose = fit_camera(centers, np.zeros(3), **no_radius)
+    assert np.all(np.isfinite(pose.lookat)) and pose.distance > 0.0
+    eye = np.array(pose.lookat) - pose.distance * forward
+    assert ((centers - eye) @ forward).min() > 0.0
+
+
+def test_centring_does_not_walk_the_camera_onto_what_is_near_it() -> None:
+    forward, right, up = camera_axes(VIEW["azimuth"], VIEW["elevation"])
+    # A small sphere far in front of a wide pair, a little off the line of sight.
+    centers = np.array([-3.0 * forward + 0.2 * right + 0.1 * up, right, -right])
+    radii = np.array([0.05, 0.05, 0.05])
+
+    pose = fit_camera(centers, radii, margin=1.0, **VIEW)
+
+    assert np.all(np.isfinite(pose.lookat)) and math.isfinite(pose.distance)
+    eye = np.array(pose.lookat) - pose.distance * forward
+    depths = (centers - eye) @ forward
+    # Every sphere is in front of the camera and inside the picture.
+    assert depths.min() > 0.05
+    assert (
+        min(
+            inside(center, radius, np.array(pose.lookat), pose.distance)
+            for center, radius in zip(centers, radii, strict=True)
+        )
+        >= -1e-9
+    )

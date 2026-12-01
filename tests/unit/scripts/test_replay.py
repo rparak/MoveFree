@@ -182,7 +182,7 @@ def test_robot_on_the_direct_motion_is_drawn_in_every_image_and_kept_in_the_pict
 def test_report_of_the_direct_motion_says_where_the_box_lies_and_whether_it_is_hit(
     script: ModuleType,
 ) -> None:
-    report = script.direct_report(DIRECT)
+    report = script.direct_report(DIRECT, 0.7)
 
     assert report == {
         "s": 0.5,
@@ -190,13 +190,61 @@ def test_report_of_the_direct_motion_says_where_the_box_lies_and_whether_it_is_h
         "box_center_from_tool_position": [0.0, 0.0, -0.1],
         "tool_position_in_box": [0.0, 0.0, 2.0 / 3.0],
         "tool_position_inside_box": True,
+        "tool_position_within_center_offset": True,
         "robot_to_box_distance": -0.04,
         "robot_collides_with_box": True,
     }
     assert json.loads(json.dumps(report)) == report
+    # The tool position is two thirds of a half extent from the center: too far for a
+    # scene config that allows half.
+    assert script.direct_report(DIRECT, 0.5)["tool_position_within_center_offset"] is False
     # Touching counts as a collision, a gap does not.
     assert dataclasses.replace(DIRECT, box_distance=0.0).collides
     assert not dataclasses.replace(DIRECT, box_distance=0.001).collides
+
+
+def test_log_line_of_the_direct_motion_shouts_what_the_generator_rules_out(
+    script: ModuleType,
+) -> None:
+    fine = script.direct_message(7, DIRECT, 0.7)
+    too_far = script.direct_message(7, DIRECT, 0.5)
+    outside = dataclasses.replace(
+        DIRECT, offset_in_box=np.array([0.0, 1.5, 0.0]), tool_inside_box=False, box_distance=0.012
+    )
+
+    assert fine == (
+        "scene 7: direct path: s = 0.500; box centre from the tool position at q(s): "
+        "[+0.0000, +0.0000, -0.1000] m; tool position in the box, as fractions of the half "
+        "extents along thickness, width, height: [+0.000, +0.000, +0.667] (inside the box, "
+        "within the configured offset of 0.7); robot at q(s) to the box: -0.0400 m (collision)"
+    )
+    assert "(inside the box, BEYOND the configured offset of 0.5)" in too_far
+    assert too_far.endswith("(collision)")
+    wrong = script.direct_message(7, outside, 0.5)
+    assert "[+0.000, +1.500, +0.000] (OUTSIDE the box)" in wrong
+    assert wrong.endswith("robot at q(s) to the box: +0.0120 m (NO COLLISION at q(s))")
+    # Nothing in capitals where nothing is wrong.
+    assert not any(word in fine for word in ("OUTSIDE", "BEYOND", "NO COLLISION"))
+
+
+def test_drawing_of_a_scene_holds_the_direct_motion_only_when_it_is_asked_for(
+    script: ModuleType, render: RenderConfig
+) -> None:
+    plain = script.drawing_of(SOLVED, render, with_raw_path=False, direct=None)
+    drawing = script.drawing_of(SOLVED, render, with_raw_path=True, direct=DIRECT)
+
+    assert len(plain.overlays) == 1 and plain.more_ghosts == []
+    assert plain.overlays[0].dash_length is None
+    # The dashed line first, then the raw and the planned path, which are drawn over it.
+    assert [overlay.dash_length for overlay in drawing.overlays] == [0.03, None, None]
+    assert [overlay.color for overlay in drawing.overlays] == ["#e6c86e", "#8a96a8", "#8fe3a0"]
+    assert drawing.overlays[0].waypoints.tolist() == [[0.5, 0.0, 0.6]]
+    (ghost,) = drawing.more_ghosts
+    assert ghost.configuration.tolist() == [0.5, 1.0]
+    # The camera keeps the robot at q(s) in the picture.
+    assert [0.5, 1.0] in [q.tolist() for q in drawing.shown]
+    assert [0.5, 1.0] not in [q.tolist() for q in plain.shown]
+    assert len(drawing.shown) == len(plain.shown) + 1
 
 
 def test_raw_path_is_drawn_first_and_only_when_asked(

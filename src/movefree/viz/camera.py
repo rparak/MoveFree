@@ -22,6 +22,9 @@ _SPACE = 3
 # is exact as long as the same spheres stay the outermost ones and the distance does
 # not change; a few rounds settle both.
 _CENTERING_ROUNDS = 8
+# Centring stops when the nearest sphere is closer to the camera than this share of
+# the distance to the point it looks at.
+_MIN_DEPTH_SHARE = 0.05
 
 
 @dataclass(frozen=True)
@@ -91,7 +94,10 @@ def fit_camera(
 
     Raises:
         ValueError: If the spheres have the wrong shape, are not finite or
-            have a negative radius, or a parameter is out of range.
+            have a negative radius, or a parameter is out of range; or if the
+            spheres have no extent across the view, so that the camera would
+            stand at the nearest of them: a single point, or points on one
+            line of sight.
     """
     centers = np.asarray(centers, dtype=float)
     radii = np.asarray(radii, dtype=float)
@@ -139,6 +145,10 @@ def fit_camera(
     for _ in range(_CENTERING_ROUNDS):
         offset = along - middle
         depth = distance + offset[:, 2]
+        # The step divides by the depths. Where the camera has come close to the nearest
+        # sphere, another round would only walk it onto that sphere.
+        if depth.min() <= _MIN_DEPTH_SHARE * distance:
+            break
         for axis in range(len(half_angles)):
             # The spheres that reach furthest to either side, as tangents of the angle
             # from the direction of view. Moving the point by a length moves the reach of
@@ -151,4 +161,10 @@ def fit_camera(
             )
         distance = fitting_distance(along - middle)
     lookat = middle @ axes
+    nearest = distance + float(np.min(along[:, 2] - middle[2]))
+    if not (np.all(np.isfinite(lookat)) and math.isfinite(distance) and nearest > 0.0):
+        raise ValueError(
+            "the spheres have no extent across the view: the camera that just fits them "
+            "would stand at the nearest of them"
+        )
     return CameraPose(lookat=tuple(float(value) for value in lookat), distance=margin * distance)

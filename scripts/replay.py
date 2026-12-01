@@ -19,9 +19,12 @@ joint-space motion from the start to the goal. It draws the tool path of that
 motion as a thin dashed line, marks the tool position at q(s) on it and draws
 a faint robot at q(s), and it reports for the scene: s, where the center of
 the box lies from that tool position, whether the tool position is inside the
-box, and the smallest distance between the robot at q(s) and the box (zero or
-negative means that they collide). The box is drawn see-through in this mode,
-since the mark lies inside it.
+box and within the offset that the scene config allows, and the smallest
+distance between the robot at q(s) and the box (zero or negative means that
+they collide). What the generator rules out is written in capitals. The
+generator itself asks for less than a collision at q(s): the direct motion
+has to come closer to the box than the safety margin somewhere along it. The
+box is drawn see-through in this mode, since the mark lies inside it.
 
 The line is the path after shortcut and prune, which has corners at its
 waypoints; the smooth spline is drawn in its place once the spline and the
@@ -194,19 +197,22 @@ def direct_overlays(direct: DirectMotion, render: RenderConfig) -> tuple[PathOve
     )
 
 
-def direct_report(direct: DirectMotion) -> dict[str, Any]:
-    """What ``metrics.json`` and the log say about the direct motion of a scene.
+def direct_report(direct: DirectMotion, max_center_offset: float) -> dict[str, Any]:
+    """What ``metrics.json`` says about the direct motion of a scene.
 
     Args:
         direct: The direct motion.
+        max_center_offset: Largest offset of the tool position from the
+            center of the box that the scene config allows, as a share of the
+            half extents.
 
     Returns:
         JSON-serializable facts: ``s``, the tool position at q(s) [m], the
         offset from it to the center of the box in the world frame [m], where
         it lies in the box as fractions of the half extents along thickness,
-        width and height, whether that is inside the box, the smallest
-        distance between the robot at q(s) and the box [m] and whether they
-        collide.
+        width and height, whether that is inside the box and within the
+        configured offset, the smallest distance between the robot at q(s)
+        and the box [m] and whether they collide.
     """
     return {
         "s": direct.path_fraction,
@@ -214,9 +220,85 @@ def direct_report(direct: DirectMotion) -> dict[str, Any]:
         "box_center_from_tool_position": direct.box_offset.tolist(),
         "tool_position_in_box": direct.offset_in_box.tolist(),
         "tool_position_inside_box": direct.tool_inside_box,
+        "tool_position_within_center_offset": direct.within_center_offset(max_center_offset),
         "robot_to_box_distance": direct.box_distance,
         "robot_collides_with_box": direct.collides,
     }
+
+
+def direct_message(scene_seed: int, direct: DirectMotion, max_center_offset: float) -> str:
+    """The line that the log holds about the direct motion of a scene.
+
+    Args:
+        scene_seed: Seed of the scene.
+        direct: The direct motion.
+        max_center_offset: Largest offset of the tool position from the
+            center of the box that the scene config allows.
+
+    Returns:
+        ``s``, where the center of the box lies from the tool position at
+        q(s), where that position lies in the box, and the distance between
+        the robot at q(s) and the box. What the generator rules out is
+        written in capitals: a tool position outside the box or beyond the
+        configured offset, and a robot at q(s) that does not touch the box.
+    """
+    if not direct.tool_inside_box:
+        place = "OUTSIDE the box"
+    elif not direct.within_center_offset(max_center_offset):
+        place = f"inside the box, BEYOND the configured offset of {max_center_offset:g}"
+    else:
+        place = f"inside the box, within the configured offset of {max_center_offset:g}"
+    offset, in_box = direct.box_offset, direct.offset_in_box
+    return (
+        f"scene {scene_seed}: direct path: s = {direct.path_fraction:.3f}; box centre from "
+        f"the tool position at q(s): [{offset[0]:+.4f}, {offset[1]:+.4f}, {offset[2]:+.4f}] m; "
+        "tool position in the box, as fractions of the half extents along thickness, width, "
+        f"height: [{in_box[0]:+.3f}, {in_box[1]:+.3f}, {in_box[2]:+.3f}] ({place}); robot at "
+        f"q(s) to the box: {direct.box_distance:+.4f} m "
+        f"({'collision' if direct.collides else 'NO COLLISION at q(s)'})"
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Drawing:
+    """What is drawn for a planned scene.
+
+    Attributes:
+        overlays: The lines, in the order in which they are drawn.
+        more_ghosts: See-through robots besides the ghost at the goal.
+        shown: The configurations that the camera keeps in the picture [rad].
+    """
+
+    overlays: list[PathOverlay]
+    more_ghosts: list[GhostOverlay]
+    shown: list[np.ndarray]
+
+
+def drawing_of(
+    planned: PlannedScene,
+    render: RenderConfig,
+    *,
+    with_raw_path: bool,
+    direct: DirectMotion | None,
+) -> Drawing:
+    """Gathers what is drawn for a planned scene.
+
+    Args:
+        planned: The planned scene.
+        render: Render config.
+        with_raw_path: Also draw the raw search path.
+        direct: The direct motion of the scene, or ``None`` if it is not drawn.
+
+    Returns:
+        The paths of ``overlays_of``; with a direct motion its dashed line
+        before them, so that the planned path is drawn over it, and the faint
+        robot at q(s), which the camera then keeps in the picture as well.
+    """
+    overlays, more_ghosts = overlays_of(planned, render, with_raw_path), []
+    if direct is not None:
+        line, ghost = direct_overlays(direct, render)
+        overlays, more_ghosts = [line, *overlays], [ghost]
+    return Drawing(overlays, more_ghosts, shown_configurations(planned, render, direct))
 
 
 def still_image(
@@ -506,31 +588,18 @@ def main(argv: list[str] | None = None) -> int:
                 planned.status.value,
                 [passage.value for passage in planned.shortened.passages],
             )
-        overlays = overlays_of(planned, render, args.raw_path)
-        direct, more_ghosts = None, []
+        direct = None
         if args.direct_path:
             direct = direct_motion(
                 robot, scene, placement.path_fraction, configs["collision"], REPO_ROOT
             )
-            line, ghost = direct_overlays(direct, render)
-            # The line first, so that the planned path is drawn over it.
-            overlays, more_ghosts = [line, *overlays], [ghost]
-            outcome["direct_path"] = direct_report(direct)
-            logger.info(
-                "scene %d: direct path: s = %.3f; box centre from the tool position at "
-                "q(s): [%+.4f, %+.4f, %+.4f] m; tool position in the box, as fractions of "
-                "the half extents along thickness, width, height: [%+.3f, %+.3f, %+.3f] "
-                "(%s the box); robot at q(s) to the box: %+.4f m (%s)",
-                scene_seed,
-                direct.path_fraction,
-                *direct.box_offset,
-                *direct.offset_in_box,
-                "inside" if direct.tool_inside_box else "OUTSIDE",
-                direct.box_distance,
-                "collision" if direct.collides else "NO COLLISION",
-            )
+            max_center_offset = configs["scenes"].obstacle.max_center_offset
+            outcome["direct_path"] = direct_report(direct, max_center_offset)
+            logger.info("%s", direct_message(scene_seed, direct, max_center_offset))
+        drawing = drawing_of(planned, render, with_raw_path=args.raw_path, direct=direct)
+        overlays, more_ghosts = drawing.overlays, drawing.more_ghosts
         with SceneRenderer(robot, scene, render, REPO_ROOT) as renderer:
-            renderer.frame(shown_configurations(planned, render, direct), overlays)
+            renderer.frame(drawing.shown, overlays)
             if run_dir is None:
                 try:
                     _play_in_window(renderer, planned, render, overlays, more_ghosts, args.loops)

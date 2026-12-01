@@ -16,7 +16,7 @@ import pytest
 from movefree.bench.homotopy import Passage
 from movefree.config import RenderConfig, RobotConfig, from_dict
 from movefree.scenes import Obstacle, Scene
-from movefree.viz import SceneRenderer, planned_path_overlay
+from movefree.viz import GhostOverlay, SceneRenderer, planned_path_overlay
 
 BOX = Obstacle(position=(0.8, 0.0, 0.5), size=(0.01, 0.2, 0.2), yaw=math.pi / 2)
 SCENE = Scene(q_start=(-0.5, 0.0, 0.0), q_goal=(0.5, 0.2, 0.0), obstacles=(BOX,))
@@ -112,8 +112,14 @@ def test_renderer_can_be_closed_and_used_again(
     renderer.close()
 
 
+@pytest.mark.parametrize("as_goal_ghost", [True, False], ids=["ghost", "more_ghosts"])
+@pytest.mark.parametrize("smoothed", [False, True], ids=["plain", "smoothed"])
 def test_edge_of_the_box_does_not_show_through_a_ghost_in_front_of_it(
-    arm3: RobotConfig, render_config_data: Callable[[], dict], fixtures_root: Path
+    arm3: RobotConfig,
+    render_config_data: Callable[[], dict],
+    fixtures_root: Path,
+    as_goal_ghost: bool,
+    smoothed: bool,
 ) -> None:
     # The ghost reaches past the box on the side of the camera, at the height of its
     # middle: it crosses the two upright edges of the face that the camera looks at.
@@ -124,9 +130,15 @@ def test_edge_of_the_box_does_not_show_through_a_ghost_in_front_of_it(
         data["palette"]["obstacle_edge"] = edge_color
         # Thicker than the configured edge, which is thinner than a pixel of this image.
         data["overlay"]["obstacle_edge_radius"] = 0.01
+        if smoothed:
+            data["image"]["antialiasing_samples"] = 4
+            data["image"]["supersampling"] = 2
         config = from_dict(RenderConfig, data)
         with SceneRenderer(arm3, SCENE, config, fixtures_root) as renderer:
-            return renderer.render(START), renderer.render(START, in_front)
+            if as_goal_ghost:
+                return renderer.render(START), renderer.render(START, in_front)
+            other = GhostOverlay(configuration=in_front, color="#e6c86e", opacity=0.3)
+            return renderer.render(START), renderer.render(START, more_ghosts=[other])
 
     plain, with_ghost = images("#f3aaa1")
     plain_green, with_ghost_green = images("#00ff00")
@@ -138,8 +150,18 @@ def test_edge_of_the_box_does_not_show_through_a_ghost_in_front_of_it(
     # The ghost hides a part of the edges, although it is see-through ...
     hidden = edges & ~edges_with_ghost
     assert hidden.sum() >= 4
-    assert (difference(with_ghost, plain) > VISIBLE)[hidden].all()
-    # ... and brings none forth.
+    # ... and only where it is: away from the ghost every edge keeps all of its pixels,
+    # the smoothed ones along its rim too. A pixel on the rim of the ghost can lose its
+    # edge while the ghost itself hardly shows in it, so the ghost counts one pixel wider.
+    ghost = difference(with_ghost, plain) > VISIBLE
+    near_ghost = ghost.copy()
+    near_ghost[1:] |= ghost[:-1]
+    near_ghost[:-1] |= ghost[1:]
+    near_ghost[:, 1:] |= ghost[:, :-1]
+    near_ghost[:, :-1] |= ghost[:, 1:]
+    assert near_ghost[hidden].all()
+    assert hidden.sum() < 0.6 * edges.sum()
+    # It brings none forth.
     assert not np.any(edges_with_ghost & ~edges)
 
 

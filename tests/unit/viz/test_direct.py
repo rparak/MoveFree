@@ -105,3 +105,33 @@ def test_scene_without_a_box_and_fraction_off_the_motion_are_errors(
         )
     with pytest.raises(ValueError, match="path_fraction must lie within"):
         direct_motion(arm3, scene_with(box), 1.2, COLLISION, fixtures_root)
+
+
+def test_offset_in_a_box_at_any_yaw_is_measured_along_its_own_axes(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    # The tool at (1, 0, 0.5) lies 3 cm along the thickness axis of the box and 6 cm
+    # along its width axis from the center, and 8 cm below it; the box is turned by 0.4 rad.
+    yaw = 0.4
+    thickness_axis = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+    width_axis = np.array([-math.sin(yaw), math.cos(yaw), 0.0])
+    tool = np.array([1.0, 0.0, 0.5])
+    center = tool - 0.03 * thickness_axis - 0.06 * width_axis + np.array([0.0, 0.0, 0.08])
+    box = Obstacle(position=tuple(center), size=(0.1, 0.3, 0.4), yaw=yaw)
+
+    direct = direct_motion(arm3, scene_with(box), 0.5, COLLISION, fixtures_root)
+
+    assert direct.box_offset == pytest.approx(center - tool)
+    # As fractions of the half extents 0.05, 0.15 and 0.2 m.
+    assert direct.offset_in_box == pytest.approx([0.6, 0.4, -0.4])
+    assert direct.tool_inside_box
+    # Inside the box, but further from its center than a generator with an offset of
+    # at most half of each half extent would put it.
+    assert not direct.within_center_offset(0.5)
+    assert direct.within_center_offset(0.6)
+    assert direct.within_center_offset(0.7)
+    # Turned by half a turn the box is the same, and both horizontal signs flip.
+    flipped = Obstacle(position=tuple(center), size=(0.1, 0.3, 0.4), yaw=yaw - math.pi)
+    same_box = direct_motion(arm3, scene_with(flipped), 0.5, COLLISION, fixtures_root)
+    assert same_box.offset_in_box == pytest.approx([-0.6, -0.4, -0.4])
+    assert same_box.box_distance == direct.box_distance

@@ -13,7 +13,8 @@ import pytest
 import yaml
 from matplotlib import image as mpl_image
 
-from movefree.config import RobotConfig
+from movefree.config import CollisionConfig, RobotConfig, SceneConfig, load_config
+from movefree.scenes import SceneGenerator
 
 RunScript = Callable[..., subprocess.CompletedProcess]
 
@@ -88,6 +89,52 @@ def test_direct_motion_of_a_scene_is_drawn_and_reported(
             mpl_image.imread(directory / scene["image"]) for directory in (plain_dir, run_dir)
         ]
         assert (difference(*images) > VISIBLE).mean() > 0.002
+
+
+@pytest.mark.usefixtures("offscreen_rendering")
+def test_direct_motion_is_measured_where_the_generator_placed_the_box(
+    ur5e: RobotConfig, replay: RunScript, repo_root: Path, tmp_path: Path
+) -> None:
+    # Scenes of the OOD config, in which the box is not placed half way along the motion.
+    scenes_file = repo_root / "configs" / "scenes" / "ood.yaml"
+    seeds = (0, 1, 2)
+
+    done = replay(
+        *("--mode", "image", "--name", "direct", "--scenes", str(scenes_file)),
+        *("--scene-seeds", *(str(seed) for seed in seeds), "--planner-seed", "0", "--direct-path"),
+    )
+
+    assert done.returncode == 0, done.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    generator = SceneGenerator(
+        ur5e,
+        load_config(scenes_file, SceneConfig),
+        load_config(repo_root / "configs" / "collision" / "checker.yaml", CollisionConfig),
+        repo_root,
+    )
+    fractions = []
+    for seed, scene in zip(seeds, metrics["scenes"], strict=True):
+        _, _, placement = generator.generate_with_placement(seed)
+        direct = scene["direct_path"]
+        fractions.append(direct["s"])
+        # The fraction is the one the generator drew, and the tool position lies in the
+        # box where the generator put it: measured from the finished scene, it is the
+        # offset that was drawn, up to the half turn by which a box may be stored.
+        assert direct["s"] == placement.path_fraction
+        measured, drawn = np.array(direct["tool_position_in_box"]), placement.center_offset
+        assert measured[2] == pytest.approx(drawn[2], abs=1e-9)
+        assert measured[:2] == pytest.approx(drawn[:2], abs=1e-9) or measured[:2] == (
+            pytest.approx([-drawn[0], -drawn[1]], abs=1e-9)
+        )
+        assert direct["tool_position_inside_box"] is True
+        assert direct["tool_position_within_center_offset"] is True
+        assert direct["robot_collides_with_box"] is True
+        assert f"scene {seed}: direct path: s = {placement.path_fraction:.3f};" in done.stderr
+        assert "(inside the box, within the configured offset of 0.5)" in done.stderr
+    assert all(0.2 <= fraction <= 0.8 for fraction in fractions)
+    assert any(abs(fraction - 0.5) > 0.1 for fraction in fractions)
+    assert not any(word in done.stderr for word in ("OUTSIDE", "BEYOND", "NO COLLISION"))
 
 
 @pytest.mark.usefixtures("offscreen_rendering")

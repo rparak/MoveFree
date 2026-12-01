@@ -317,7 +317,8 @@ class OverlayConfig:
         color_path_by_class: Draw a planned path in the colour of its
             homotopy label (``palette.passages``) instead of the one path
             colour. For checks of a dataset; off by default.
-        emission: How much a path and its marks glow in their own colour,
+        emission: How much a path, its marks and the edges of the box glow in
+            their own colour,
             within [0, 1]. At 0 they are lit like objects and go dark in a
             shadow; at 1 they keep their colour everywhere.
         path_radius: Radius of the line that shows the tool path [m].

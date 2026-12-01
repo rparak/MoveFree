@@ -23,7 +23,7 @@ The ghost is see-through, so an edge of the box behind it would shine through
 it and read as lying in front of it. An offscreen image with a ghost is
 therefore put together from three passes: the scene with the edges, the scene
 without them, and a pass that tells for every pixel which geom is nearest to
-the camera; the edges are taken only where an edge is nearest. A viewer
+the camera; where a ghost is nearest, the picture without the edges is taken. A viewer
 window draws one pass, so there an edge shows through a ghost in front of
 it. An image is drawn larger than it is stored and averaged down, which
 smooths the edges of shadows.
@@ -528,7 +528,8 @@ class SceneRenderer:
 
         Raises:
             ValueError: If a configuration has the wrong shape or a value
-                that is not finite.
+                that is not finite, or there is nothing to frame: a scene
+                without an obstacle, a configuration or a path.
         """
         config = self._render.camera
         if not config.auto_frame:
@@ -672,19 +673,20 @@ class SceneRenderer:
         picture = self._draw(ghost, overlays, more_ghosts, edges=True)
         if (ghost is not None or more_ghosts) and self._obstacles:
             # The scene of the last pass is still that of the renderer: which geom is
-            # nearest to the camera in every pixel. There the ghost counts as solid.
+            # nearest to the camera in every pixel. There a ghost counts as solid.
             self._renderer.enable_segmentation_rendering()
             try:
                 nearest = self._renderer.render()
             finally:
                 self._renderer.disable_segmentation_rendering()
-            is_edge = (nearest[..., 0] == _EDGE_ID) & (
-                nearest[..., 1] == mujoco.mjtObj.mjOBJ_UNKNOWN
-            )
-            # An edge is kept only where it is nearest; behind the ghost it would shine
-            # through and read as lying in front of it.
+            # A ghost geom keeps the number of its geom of the model, but is no object
+            # of the model; decorations have negative numbers.
+            is_ghost = (nearest[..., 0] >= 0) & (nearest[..., 1] == mujoco.mjtObj.mjOBJ_UNKNOWN)
+            # Behind a ghost an edge would shine through and read as lying in front of it:
+            # where a ghost is nearest, the picture without the edges is taken. Everywhere
+            # else the edges keep their smoothed rims.
             without_edges = self._draw(ghost, overlays, more_ghosts, edges=False)
-            picture = np.where(is_edge[..., None], picture, without_edges)
+            picture = np.where(is_ghost[..., None], without_edges, picture)
         # The average of every block of factor by factor pixels.
         blocks = picture.reshape(image.height, factor, image.width, factor, picture.shape[2])
         return np.rint(blocks.mean(axis=(1, 3))).astype(np.uint8)
@@ -785,6 +787,9 @@ class SceneRenderer:
             geom.castshadow = 0
             geom.transparent = 1
             geom.category = mujoco.mjtCatBit.mjCAT_DECOR
+            # No object of the model, which a pass that tells the geoms apart reads; the
+            # number of its geom stays.
+            geom.objtype = mujoco.mjtObj.mjOBJ_UNKNOWN
 
     def _add_path(self, scene: mujoco.MjvScene, overlay: PathOverlay) -> None:
         """Appends the line, the waypoint markers and the direction marks of a path."""
@@ -888,6 +893,9 @@ class SceneRenderer:
         geom.objid = _DECORATION_ID
         geom.segid = scene.ngeom
         geom.transparent = 0
+        # The distance to the camera, by which see-through geoms are sorted; an opaque
+        # decoration has no use for it.
+        geom.camdist = 0.0
         geom.category = mujoco.mjtCatBit.mjCAT_DECOR
         geom.castshadow = 0
         geom.emission = self._render.overlay.emission
