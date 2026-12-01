@@ -58,7 +58,8 @@ palette:
   # The box: a muted coral. Opaque, so that it hides what is behind it.
   obstacle: "#e0766b"
   obstacle_opacity: 1.0
-  # A lighter coral along the edges of the box, which shows its depth.
+  # A lighter coral along the edges of the box that the camera sees, which shows
+  # its depth.
   obstacle_edge: "#f3aaa1"
   # The robot at the goal configuration: one light tint, see-through. The robot
   # at the start keeps the colours of its model.
@@ -80,10 +81,8 @@ palette:
     under: "#d28e05"
 
 floor:
+  # A matte floor: it mirrors nothing.
   tile_size: 0.5
-  # A faint mirror image of the robot and the box on the floor; paths, marks and
-  # the ghost are not mirrored.
-  reflectance: 0.08
   # The floor is drawn up to this distance from the camera and fades into the
   # background over the last part of it, this share: a long, even fade with no
   # edge at the horizon.

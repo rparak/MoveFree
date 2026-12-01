@@ -2,9 +2,9 @@
 
 The model that is drawn is the scene model of ``movefree.scenes`` with the
 visual meshes of the robot, plus the look of the render config: a dark
-background, a checkerboard floor that fades toward the horizon and mirrors
-the scene slightly, and one spot light from above. It is used for drawing
-only; collision checks never run on it.
+background, a matte checkerboard floor that fades toward the horizon, and one
+spot light from above. It is used for drawing only; collision checks never
+run on it.
 
 Drawing uses the classic MuJoCo renderer: ``mujoco.Renderer`` offscreen and
 ``mujoco.viewer`` in a window. Both draw an ``MjvScene``, and everything that
@@ -16,15 +16,16 @@ is not part of the model is appended to such a scene by ``SceneRenderer.decorate
   (``mujoco.mjv_connector``) and a sphere per waypoint (``mujoco.mjv_initGeom``);
 * the direction of a path: a ring around its start, a filled marker at its
   goal and an arrow on it;
-* lines along the edges of the box, which show its depth.
+* lines along the edges of the box that the camera sees, which show its depth.
 
-The floor mirrors the robot and the box only. The classic renderer mirrors
-every geom of a scene, so an offscreen image is put together from three
-passes: the whole scene without the mirror image, and the robot and the box
-alone with and without it; the difference of the last two is the mirror
-image, which is added where nothing was drawn over the floor. An image is
-drawn larger than it is stored and averaged down, which smooths the edges
-of shadows.
+The ghost is see-through, so an edge of the box behind it would shine through
+it and read as lying in front of it. An offscreen image with a ghost is
+therefore put together from three passes: the scene with the edges, the scene
+without them, and a pass that tells for every pixel which geom is nearest to
+the camera; the edges are taken only where an edge is nearest. A viewer
+window draws one pass, so there an edge shows through a ghost in front of
+it. An image is drawn larger than it is stored and averaged down, which
+smooths the edges of shadows.
 
 Units: angles in radians, lengths in meters. MuJoCo takes camera and light
 angles in degrees; they are converted where they are handed over.
@@ -52,7 +53,7 @@ from movefree.scenes import (
     build_scene_spec,
     obstacle_geom_name,
 )
-from movefree.viz.camera import CameraPose, fit_camera
+from movefree.viz.camera import CameraPose, camera_axes, fit_camera
 
 _SKY_TEXTURE = "background"
 _FLOOR_TEXTURE = "floor_tiles"
@@ -86,8 +87,19 @@ _EDGES = [
     for first, second in itertools.combinations(range(len(_CORNERS)), 2)
     if np.count_nonzero(_CORNERS[first] != _CORNERS[second]) == 1
 ]
-# Two renders of the same pixels agree to this many of the 255 levels of a channel.
-_SAME_PIXEL = 1
+# The two faces that meet in an edge, each as its axis and its side of the box.
+_EDGE_FACES = [
+    [
+        (axis, _CORNERS[first, axis])
+        for axis in range(_SPACE)
+        if _CORNERS[first, axis] == _CORNERS[second, axis]
+    ]
+    for first, second in _EDGES
+]
+# What a decoration says it is in a pass that tells the geoms apart: no object of the
+# model. The lines along the edges of a box have a number of their own.
+_DECORATION_ID = -1
+_EDGE_ID = -2
 _IDENTITY = np.eye(3).ravel()
 _NO_SIZE = np.zeros(3)
 _ORIGIN = np.zeros(3)
@@ -244,9 +256,8 @@ def build_visual_model(
 
     The geometry is that of ``movefree.scenes.build_scene_spec``, with the
     visual meshes of the robot. Added are the look of the render config: the
-    background, the checkerboard floor with its haze and reflection, the
-    colour of the boxes, the lights, and the size and quality of the
-    offscreen image.
+    background, the matte checkerboard floor with its haze, the colour of the
+    boxes, the lights, and the size and quality of the offscreen image.
 
     Args:
         robot: Robot config.
@@ -305,7 +316,6 @@ def build_visual_model(
         texuniform=True,
         specular=0.0,
         shininess=0.0,
-        reflectance=floor.reflectance,
     )
     textures = list(material.textures)
     textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = _FLOOR_TEXTURE
@@ -505,12 +515,17 @@ class SceneRenderer:
         scene: mujoco.MjvScene,
         ghost: np.ndarray | None = None,
         overlays: Sequence[PathOverlay] = (),
+        camera: mujoco.MjvCamera | None = None,
     ) -> None:
         """Appends the edges of the box, the ghost and paths to a scene that MuJoCo draws.
 
         The scene is that of an offscreen renderer after its update, or the
         user scene of a viewer after its geoms were removed
         (``scene.ngeom = 0``).
+
+        Of the edges of a box only those are drawn that the camera sees: the
+        edges of the faces that are turned toward it. Whether something else
+        stands in front of an edge is left to the renderer.
 
         Configurations are drawn as they are given; they are not checked
         against the joint limits or for collisions.
@@ -520,12 +535,27 @@ class SceneRenderer:
             ghost: Configuration of the see-through robot [rad], or ``None``
                 for no ghost.
             overlays: Paths to draw.
+            camera: The free camera that the scene is seen from, or ``None``
+                for the camera of this renderer (``camera()``).
 
         Raises:
             ValueError: If the scene has no room for the geoms, or the ghost
                 configuration has the wrong shape or a value that is not finite.
         """
-        self._add_obstacle_edges(scene)
+        self._decorate(scene, ghost, overlays, camera, edges=True)
+
+    def _decorate(
+        self,
+        scene: mujoco.MjvScene,
+        ghost: np.ndarray | None,
+        overlays: Sequence[PathOverlay],
+        camera: mujoco.MjvCamera | None,
+        *,
+        edges: bool,
+    ) -> None:
+        """Appends the ghost and paths to a scene and, if asked, the edges of the box."""
+        if edges:
+            self._add_obstacle_edges(scene, _eye(camera if camera is not None else self.camera()))
         if ghost is not None:
             self._add_ghost(scene, ghost)
         for overlay in overlays:
@@ -559,33 +589,34 @@ class SceneRenderer:
             # The first image of a renderer differs visibly from all later ones of the
             # same scene (seen with MuJoCo 4.0.1, in most pixels of the textured floor),
             # so one image is drawn and dropped.
-            self._draw(mirror=False)
-        # Everything, without a mirror image on the floor.
-        self._renderer.update_scene(self._data, self.camera(), self._option)
-        self.decorate(self._renderer.scene, ghost, overlays)
-        picture = self._renderer.render().astype(np.int16)
-        if self._render.floor.reflectance > 0.0:
-            # The robot and the box alone, with and without their mirror image: the
-            # difference is added where the full picture shows the same as they do, which
-            # is where neither the ghost nor a path was drawn.
-            plain = self._draw(mirror=False).astype(np.int16)
-            mirrored = self._draw(mirror=True).astype(np.int16)
-            untouched = np.abs(picture - plain).max(axis=2) <= _SAME_PIXEL
-            picture[untouched] += (mirrored - plain)[untouched]
-        picture = np.clip(picture, 0, np.iinfo(np.uint8).max)
+            self._draw(None, (), edges=False)
+        picture = self._draw(ghost, overlays, edges=True)
+        if ghost is not None and self._obstacles:
+            # The scene of the last pass is still that of the renderer: which geom is
+            # nearest to the camera in every pixel. There the ghost counts as solid.
+            self._renderer.enable_segmentation_rendering()
+            try:
+                nearest = self._renderer.render()
+            finally:
+                self._renderer.disable_segmentation_rendering()
+            is_edge = (nearest[..., 0] == _EDGE_ID) & (
+                nearest[..., 1] == mujoco.mjtObj.mjOBJ_UNKNOWN
+            )
+            # An edge is kept only where it is nearest; behind the ghost it would shine
+            # through and read as lying in front of it.
+            without_edges = self._draw(ghost, overlays, edges=False)
+            picture = np.where(is_edge[..., None], picture, without_edges)
         # The average of every block of factor by factor pixels.
         blocks = picture.reshape(image.height, factor, image.width, factor, picture.shape[2])
         return np.rint(blocks.mean(axis=(1, 3))).astype(np.uint8)
 
-    def _draw(self, *, mirror: bool) -> np.ndarray:
-        """Draws the model alone, the robot and the box, with or without the mirror image."""
-        scene = self._renderer.scene
+    def _draw(
+        self, ghost: np.ndarray | None, overlays: Sequence[PathOverlay], *, edges: bool
+    ) -> np.ndarray:
+        """One pass of the offscreen renderer, with or without the edges of the box."""
         self._renderer.update_scene(self._data, self.camera(), self._option)
-        scene.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = int(mirror)
-        try:
-            return self._renderer.render()
-        finally:
-            scene.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = 0
+        self._decorate(self._renderer.scene, ghost, overlays, None, edges=edges)
+        return self._renderer.render()
 
     def _place(self, data: mujoco.MjData, q: np.ndarray) -> None:
         """Writes a configuration into data and computes the poses of geoms and lights."""
@@ -604,34 +635,36 @@ class SceneRenderer:
         world = np.einsum("nij,nkj->nki", rotations, local) + data.geom_xpos[geoms][:, None, :]
         return world.reshape(-1, _SPACE)
 
-    def _add_obstacle_edges(self, scene: mujoco.MjvScene) -> None:
-        """Appends a line along every edge of every box."""
-        needed = len(_EDGES) * len(self._obstacles)
-        if scene.ngeom + needed > scene.maxgeom:
-            raise ValueError(
-                f"the scene has no room for the {needed} edges of the obstacles "
-                f"({scene.ngeom} of {scene.maxgeom} are in use)"
-            )
-        color = _rgba(self._render.palette.obstacle_edge)
-        radius = self._render.overlay.obstacle_edge_radius
+    def _add_obstacle_edges(self, scene: mujoco.MjvScene, eye: np.ndarray) -> None:
+        """Appends a line along every edge of every box that is seen from a point."""
+        seen = []
         for obstacle in self._obstacles:
             cos_yaw, sin_yaw = math.cos(obstacle.yaw), math.sin(obstacle.yaw)
             rotation = np.array(
                 [[cos_yaw, -sin_yaw, 0.0], [sin_yaw, cos_yaw, 0.0], [0.0, 0.0, 1.0]]
             )
-            corners = (
-                np.array(obstacle.position)
-                + (_CORNERS * np.array(obstacle.size) / 2.0) @ rotation.T
+            center, half_size = np.array(obstacle.position), np.array(obstacle.size) / 2.0
+            corners = center + (_CORNERS * half_size) @ rotation.T
+            # A face is turned toward the eye if the eye is on its outer side; the box is
+            # convex, so an edge is seen exactly if one of its two faces is.
+            toward = (eye - center) @ rotation
+            seen += [
+                (corners[first], corners[second])
+                for (first, second), faces in zip(_EDGES, _EDGE_FACES, strict=True)
+                if any(side * toward[axis] > half_size[axis] for axis, side in faces)
+            ]
+        if scene.ngeom + len(seen) > scene.maxgeom:
+            raise ValueError(
+                f"the scene has no room for the {len(seen)} edges of the obstacles "
+                f"({scene.ngeom} of {scene.maxgeom} are in use)"
             )
-            for first, second in _EDGES:
-                self._add_connector(
-                    scene,
-                    mujoco.mjtGeom.mjGEOM_CAPSULE,
-                    radius,
-                    corners[first],
-                    corners[second],
-                    color,
-                )
+        color = _rgba(self._render.palette.obstacle_edge)
+        radius = self._render.overlay.obstacle_edge_radius
+        for start, end in seen:
+            edge = self._add_connector(
+                scene, mujoco.mjtGeom.mjGEOM_CAPSULE, radius, start, end, color
+            )
+            edge.objid = _EDGE_ID
 
     def _add_ghost(self, scene: mujoco.MjvScene, q: np.ndarray) -> None:
         """Appends the robot at a configuration, in the tint of the ghost."""
@@ -745,11 +778,12 @@ class SceneRenderer:
         start: np.ndarray,
         end: np.ndarray,
         rgba: np.ndarray,
-    ) -> None:
+    ) -> mujoco.MjvGeom:
         """Appends a capsule or an arrow from one point to another."""
         geom = self._new_decoration(scene, geom_type, _NO_SIZE, _ORIGIN, rgba)
         # Sets the size and the pose of the geom between the two points.
         mujoco.mjv_connector(geom, geom_type, radius, start, end)
+        return geom
 
     def _new_decoration(
         self,
@@ -762,11 +796,22 @@ class SceneRenderer:
         """Takes the next free geom of a scene as a glowing decoration without a shadow."""
         geom = scene.geoms[scene.ngeom]
         mujoco.mjv_initGeom(geom, geom_type, size, position, _IDENTITY, rgba)
+        # mjv_initGeom leaves these as they were in memory (seen with MuJoCo 4.0.1); a
+        # pass that tells the geoms apart reads them.
+        geom.objtype = mujoco.mjtObj.mjOBJ_UNKNOWN
+        geom.objid = _DECORATION_ID
+        geom.segid = scene.ngeom
         geom.category = mujoco.mjtCatBit.mjCAT_DECOR
         geom.castshadow = 0
         geom.emission = self._render.overlay.emission
         scene.ngeom += 1
         return geom
+
+
+def _eye(camera: mujoco.MjvCamera) -> np.ndarray:
+    """Where a free camera stands, in the world frame [m]."""
+    forward, _, _ = camera_axes(math.radians(camera.azimuth), math.radians(camera.elevation))
+    return np.array(camera.lookat) - camera.distance * forward
 
 
 def _rgba(color: str) -> np.ndarray:

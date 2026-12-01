@@ -75,7 +75,6 @@ def test_valid_render_config_is_loaded(render_config_data: Callable[[], dict]) -
         (("palette", "path"), "green", "path: expected a colour of the form #rrggbb"),
         (("palette", "floor_alternate"), "#55", "floor_alternate: expected a colour"),
         (("floor", "tile_size"), 0.0, "tile_size must be positive"),
-        (("floor", "reflectance"), 1.5, "reflectance must lie within [0, 1]"),
         (("floor", "haze"), -0.1, "haze must lie within [0, 1]"),
         (("plots", "neutral"), "grey", "neutral: expected a colour of the form #rrggbb"),
         (("plots", "passages", "left"), "#12", "left: expected a colour"),

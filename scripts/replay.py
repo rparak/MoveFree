@@ -7,6 +7,7 @@ drawn: the robot at the start, a see-through ghost of the robot at the goal,
 the box, the floor, and the tool path of the path after shortcut and prune as
 a line with its waypoints as markers. A ring marks the start of the path, a
 filled marker its goal, and an arrow in its middle points toward the goal.
+The box has lines along the edges that the camera sees.
 ``--raw-path`` adds the raw search path as a thin grey line, and
 ``--class-colors`` draws the path in the colour of its homotopy class instead
 of the one path colour. The camera frames each scene on what it shows, unless
@@ -22,7 +23,9 @@ Modes:
 * ``frames``: the motion along the path as a sequence of images, offscreen.
 * ``window``: the motion played in a viewer window, in a loop. Nothing is
   stored. The window draws the scene in one pass: its shadows have harder
-  edges than those of the offscreen images, and its floor mirrors nothing.
+  edges than those of the offscreen images, and an edge of the box shows
+  through a ghost in front of it. The edges follow the camera when it is
+  moved.
   On macOS this mode must be started with ``mjpython`` instead of ``python``,
   because the viewer has to run on the main thread there.
 
@@ -302,10 +305,10 @@ def _play_in_window(
     renderer: SceneRenderer, planned: PlannedScene, args: argparse.Namespace, render: RenderConfig
 ) -> None:
     """Plays the motion of a planned scene in a viewer window until it is closed."""
-    import mujoco
     import mujoco.viewer  # Needs a display; imported only where a window is opened.
 
     q_goal = np.array(planned.scene.q_goal)
+    overlays = overlays_of(planned, render, args.raw_path)
     frames = frames_of(planned, render)
     frame_time = 1.0 / render.playback.frames_per_second
     try:
@@ -323,11 +326,6 @@ def _play_in_window(
             viewer.cam.azimuth = camera.azimuth
             viewer.cam.elevation = camera.elevation
             viewer.opt.sitegroup[:] = renderer.option.sitegroup
-            # A window mirrors everything on the floor, the path and the ghost too, which
-            # reads as an error; offscreen images mirror the robot and the box only.
-            viewer.user_scn.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = 0
-            viewer.user_scn.ngeom = 0
-            renderer.decorate(viewer.user_scn, q_goal, overlays_of(planned, render, args.raw_path))
         played = 0
         while viewer.is_running() and (args.loops is None or played < args.loops):
             for q in frames:
@@ -336,6 +334,10 @@ def _play_in_window(
                 shown = time.perf_counter()
                 with viewer.lock():
                     renderer.set_configuration(q)
+                    # Again for every frame: which edges of the box are seen depends on
+                    # the camera, which can be moved in the window.
+                    viewer.user_scn.ngeom = 0
+                    renderer.decorate(viewer.user_scn, q_goal, overlays, camera=viewer.cam)
                 viewer.sync()
                 time.sleep(max(0.0, frame_time - (time.perf_counter() - shown)))
             played += 1

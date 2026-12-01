@@ -96,9 +96,8 @@ def test_ghost_and_path_are_drawn_over_the_scene(
     red, green, blue = (with_path[path_pixels][:, channel].mean() for channel in range(3))
     assert green > red and green > blue
     assert green > 120
-    # In the upper half, where the line is; below it only its faint mirror image on the
-    # floor changes the picture.
-    assert path_pixels[:60].sum() > 0.8 * path_pixels.sum()
+    # In the upper half, where the line is; the floor below mirrors nothing.
+    assert path_pixels[:60].sum() == path_pixels.sum()
 
 
 def test_renderer_can_be_closed_and_used_again(
@@ -113,34 +112,35 @@ def test_renderer_can_be_closed_and_used_again(
     renderer.close()
 
 
-def test_floor_mirrors_the_robot_and_the_box_but_not_a_path(
+def test_edge_of_the_box_does_not_show_through_a_ghost_in_front_of_it(
     arm3: RobotConfig, render_config_data: Callable[[], dict], fixtures_root: Path
 ) -> None:
-    def images(reflectance: float) -> tuple[np.ndarray, np.ndarray]:
+    # The ghost reaches past the box on the side of the camera, at the height of its
+    # middle: it crosses the two upright edges of the face that the camera looks at.
+    in_front = np.array([-0.15, 0.0, 0.0])
+
+    def images(edge_color: str) -> tuple[np.ndarray, np.ndarray]:
         data = render_config_data()
-        data["floor"]["reflectance"] = reflectance
+        data["palette"]["obstacle_edge"] = edge_color
+        # Thicker than the configured edge, which is thinner than a pixel of this image.
+        data["overlay"]["obstacle_edge_radius"] = 0.01
         config = from_dict(RenderConfig, data)
-        overlay = dataclasses.replace(
-            planned_path_overlay(config, LINE, LINE, Passage.LEFT),
-            radius=0.03,
-            waypoint_radius=0.05,
-        )
         with SceneRenderer(arm3, SCENE, config, fixtures_root) as renderer:
-            return renderer.render(START), renderer.render(START, overlays=[overlay])
+            return renderer.render(START), renderer.render(START, in_front)
 
-    matte, matte_with_path = images(0.0)
-    mirror, mirror_with_path = images(0.6)
+    plain, with_ghost = images("#f3aaa1")
+    plain_green, with_ghost_green = images("#00ff00")
 
-    # A strong mirror shows the arm and the box on the floor.
-    mirror_image = difference(mirror, matte) > VISIBLE
-    assert mirror_image.sum() > 100
-    # The path itself is drawn the same on both floors ...
-    path_pixels = difference(matte_with_path, matte) > VISIBLE
-    assert path_pixels.sum() > 50
-    # ... and adds nothing to the mirror image: away from the path, the mirroring floor
-    # with the path shows what it shows without it.
-    assert difference(mirror_with_path, mirror)[~path_pixels].max() <= ROUNDING
-    assert difference(mirror_with_path, matte_with_path)[path_pixels].max() <= ROUNDING
+    # Where the colour of the edges changes the picture, an edge is shown.
+    edges = difference(plain, plain_green) > VISIBLE
+    edges_with_ghost = difference(with_ghost, with_ghost_green) > VISIBLE
+    assert edges.sum() > 30
+    # The ghost hides a part of the edges, although it is see-through ...
+    hidden = edges & ~edges_with_ghost
+    assert hidden.sum() >= 4
+    assert (difference(with_ghost, plain) > VISIBLE)[hidden].all()
+    # ... and brings none forth.
+    assert not np.any(edges_with_ghost & ~edges)
 
 
 def test_supersampled_image_has_the_same_size_and_smoother_edges(

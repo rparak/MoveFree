@@ -38,8 +38,9 @@ MAX_GEOMS = 300
 # The direction marks of a path: a ring of 32 pieces, the marker at the goal, the arrow.
 RING, MARKS = 32, 34
 PATH, WAYPOINT, GHOST = "#8fe3a0", "#55cc85", "#dbe6f5"
-# Every decorated scene gets the twelve edges of its one box first.
-BOX_EDGES = 12
+# Every decorated scene gets the edges of its one box first: the nine that the camera
+# of the render config sees, which looks at three of its faces.
+BOX_EDGES = 9
 
 
 @pytest.fixture(scope="module")
@@ -110,11 +111,12 @@ def test_visual_model_has_the_look_of_the_render_config(
         [*hex_to_rgb("#e0766b"), 1.0], abs=1e-6
     )
     # The floor is a checkerboard: one texture holds two tiles of 0.5 m, so it repeats
-    # every meter, which a plane does at a repeat of 2. It mirrors the scene slightly.
+    # every meter, which a plane does at a repeat of 2. It mirrors nothing.
     floor = model.mat(model.geom(FLOOR_GEOM_NAME).matid[0])
     assert floor.texrepeat.tolist() == pytest.approx([2.0, 2.0])
     assert floor.texuniform[0]
-    assert floor.reflectance[0] == pytest.approx(0.08)
+    assert floor.reflectance[0] == 0.0
+    assert not np.any(model.mat_reflectance)
     # One spot light that casts shadows, shining from its position at its target.
     assert model.nlight == 1
     assert model.light_castshadow[0]
@@ -159,7 +161,20 @@ def test_sites_are_not_drawn(renderer: SceneRenderer) -> None:
     assert mujoco.mjtObj.mjOBJ_GEOM in kinds
 
 
-def test_box_gets_a_line_along_each_of_its_twelve_edges(renderer: SceneRenderer) -> None:
+# The box of the scene: 0.01 x 0.2 x 0.2 m, turned by a quarter turn about the vertical
+# axis, so its thin side lies along the world y-axis.
+BOX_HALF_SIZE = np.array([0.1, 0.005, 0.1])
+
+
+def edge_middles(scene: mujoco.MjvScene, first: int) -> set[tuple[float, ...]]:
+    """Where the edges from a geom on lie on the box: per world axis -1, 0 or 1."""
+    return {
+        tuple(np.round((scene.geoms[index].pos - np.array(BOX.position)) / BOX_HALF_SIZE, 6))
+        for index in range(first, scene.ngeom)
+    }
+
+
+def test_box_gets_a_line_along_every_edge_that_the_camera_sees(renderer: SceneRenderer) -> None:
     scene = scene_of(renderer)
     model_geoms = scene.ngeom
 
@@ -167,20 +182,42 @@ def test_box_gets_a_line_along_each_of_its_twelve_edges(renderer: SceneRenderer)
 
     edges = [scene.geoms[index] for index in range(model_geoms, scene.ngeom)]
     assert len(edges) == BOX_EDGES
-    # The box of the scene: 0.01 x 0.2 x 0.2 m, turned by a quarter turn about the
-    # vertical axis, so its thin side lies along the world y-axis.
-    half = np.array([0.1, 0.005, 0.1])
     lengths = sorted(round(2.0 * float(edge.size[2]), 6) for edge in edges)
-    assert lengths == [0.01] * 4 + [0.2] * 8
+    assert lengths == [0.01] * 3 + [0.2] * 6
     for edge in edges:
         assert edge.type == mujoco.mjtGeom.mjGEOM_CAPSULE
         assert edge.size[0] == pytest.approx(0.0035)
         assert edge.rgba.tolist() == pytest.approx([*hex_to_rgb("#f3aaa1"), 1.0], abs=1e-6)
         assert edge.castshadow == 0
-        # The middle of an edge lies on the surface of the box, half way along one axis
-        # and at the far end of the other two.
-        offset = np.abs(edge.pos - np.array(BOX.position)) / half
-        assert sorted(np.round(offset, 6).tolist()) == [0.0, 1.0, 1.0]
+        # A decoration with a number of its own, by which a picture tells the edges apart.
+        assert (edge.objtype, edge.objid) == (mujoco.mjtObj.mjOBJ_UNKNOWN, -2)
+    # The camera stands in front of the box on the side of +x and -y, and above it: it
+    # sees those two faces and the top. The middle of an edge lies half way along one
+    # axis and at an end of the other two; the three edges between two of the faces
+    # that are turned away, which meet in the far lower corner, are not drawn.
+    middles = edge_middles(scene, model_geoms)
+    assert len(middles) == BOX_EDGES
+    assert all(sorted(np.abs(middle)) == [0.0, 1.0, 1.0] for middle in middles)
+    assert not middles & {(-1.0, 1.0, 0.0), (-1.0, 0.0, -1.0), (0.0, 1.0, -1.0)}
+
+
+def test_edges_follow_the_camera_that_the_scene_is_seen_from(renderer: SceneRenderer) -> None:
+    scene = scene_of(renderer)
+    model_geoms = scene.ngeom
+    # Straight in front of the face of the box on the side of +x, at its height.
+    camera = renderer.camera()
+    camera.lookat[:] = BOX.position
+    camera.azimuth, camera.elevation, camera.distance = 180.0, 0.0, 2.0
+
+    renderer.decorate(scene, camera=camera)
+
+    # Only that face is seen: its four edges.
+    assert edge_middles(scene, model_geoms) == {
+        (1.0, -1.0, 0.0),
+        (1.0, 1.0, 0.0),
+        (1.0, 0.0, -1.0),
+        (1.0, 0.0, 1.0),
+    }
 
 
 def test_ghost_is_the_robot_at_another_configuration_in_one_tint(
@@ -422,7 +459,7 @@ def test_scene_without_room_is_an_error(renderer: SceneRenderer, render: RenderC
         renderer.decorate(
             mujoco.MjvScene(renderer.model, maxgeom=BOX_EDGES + 2), ghost=np.array(SCENE.q_goal)
         )
-    with pytest.raises(ValueError, match="no room for the 12 edges of the obstacles"):
+    with pytest.raises(ValueError, match="no room for the 9 edges of the obstacles"):
         renderer.decorate(mujoco.MjvScene(renderer.model, maxgeom=BOX_EDGES - 1))
     with pytest.raises(ValueError, match="expected a configuration of shape"):
         renderer.decorate(scene, ghost=np.zeros(2))

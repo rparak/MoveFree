@@ -138,7 +138,7 @@ def render_data() -> dict:
                 "under": "#d28e05",
             },
         },
-        "floor": {"tile_size": 0.5, "reflectance": 0.08, "haze": 0.8, "view_distance": 14.0},
+        "floor": {"tile_size": 0.5, "haze": 0.8, "view_distance": 14.0},
         "overlay": {
             "color_path_by_class": False,
             "emission": 0.3,

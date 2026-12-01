@@ -270,12 +270,10 @@ class PaletteConfig:
 
 @dataclass(frozen=True)
 class FloorConfig:
-    """The floor of a rendered scene: a checkerboard that fades toward the horizon.
+    """The floor of a rendered scene: a matte checkerboard that fades toward the horizon.
 
     Attributes:
         tile_size: Edge length of a tile [m].
-        reflectance: How much the floor mirrors the scene, within [0, 1];
-            0 is a matte floor.
         haze: Share of the distance to the horizon over which the floor fades
             into the background, within [0, 1].
         view_distance: Distance from the camera up to which the floor is
@@ -284,13 +282,12 @@ class FloorConfig:
     """
 
     tile_size: float
-    reflectance: float
     haze: float
     view_distance: float
 
     def __post_init__(self) -> None:
         _require_positive(self, ("tile_size", "view_distance"))
-        _require_unit_interval(self, ("reflectance", "haze"))
+        _require_unit_interval(self, ("haze",))
 
 
 @dataclass(frozen=True)
