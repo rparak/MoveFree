@@ -73,6 +73,29 @@ def test_every_sphere_is_inside_the_picture_and_one_touches_its_border() -> None
         assert min(margins) == pytest.approx(0.0, abs=1e-9)
 
 
+def test_spheres_reach_as_far_to_one_side_of_the_picture_as_to_the_other() -> None:
+    rng = np.random.default_rng(1)
+    forward, right, up = camera_axes(VIEW["azimuth"], VIEW["elevation"])
+    half_vertical = VIEW["field_of_view"] / 2.0
+    for _ in range(20):
+        # Spheres at very different depths, so that the middle of the spheres is far
+        # from the middle of the picture.
+        centers = rng.uniform(-1.0, 1.0, size=(12, 3)) + np.outer(rng.uniform(-2, 2, 12), forward)
+        radii = rng.uniform(0.0, 0.2, size=12)
+
+        pose = fit_camera(centers, radii, margin=1.0, **VIEW)
+
+        seen = centers - (np.array(pose.lookat) - pose.distance * forward)
+        depth = seen @ forward
+        assert np.all(depth > 0.0)
+        for axis in (up, right):
+            highest = np.max((seen @ axis + radii) / depth)
+            lowest = np.min((seen @ axis - radii) / depth)
+            # To a hundredth of half the height of the picture, also for these spheres
+            # that come as close to the camera as a fifth of its distance.
+            assert highest == pytest.approx(-lowest, abs=1e-2 * math.tan(half_vertical))
+
+
 def test_margin_moves_the_camera_back() -> None:
     centers = np.array([[0.0, 0.0, 0.0], [1.0, 0.5, 0.8]])
     radii = np.array([0.2, 0.1])

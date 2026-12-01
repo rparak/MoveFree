@@ -6,6 +6,7 @@ no graphics context. Drawing is tested in tests/integration/test_replay.py.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable
 from pathlib import Path
@@ -36,7 +37,9 @@ ARM_GEOMS = 3
 MAX_GEOMS = 300
 # The direction marks of a path: a ring of 32 pieces, the marker at the goal, the arrow.
 RING, MARKS = 32, 34
-PATH, WAYPOINT, GHOST = "#8fe3a0", "#d6f7dc", "#dbe6f5"
+PATH, WAYPOINT, GHOST = "#8fe3a0", "#55cc85", "#dbe6f5"
+# Every decorated scene gets the twelve edges of its one box first.
+BOX_EDGES = 12
 
 
 @pytest.fixture(scope="module")
@@ -84,6 +87,10 @@ def test_visual_model_has_the_look_of_the_render_config(
     model = build_visual_model(arm3, SCENE.obstacles, fixtures_root, render)
 
     assert (model.vis.global_.offwidth, model.vis.global_.offheight) == (160, 120)
+    # With supersampling the offscreen buffer holds the image before it is averaged down.
+    doubled = dataclasses.replace(render, image=dataclasses.replace(render.image, supersampling=2))
+    larger = build_visual_model(arm3, SCENE.obstacles, fixtures_root, doubled)
+    assert (larger.vis.global_.offwidth, larger.vis.global_.offheight) == (320, 240)
     assert model.vis.global_.fovy == pytest.approx(math.degrees(0.785))
     assert model.vis.quality.offsamples == 0
     assert model.vis.quality.shadowsize == 512
@@ -91,7 +98,12 @@ def test_visual_model_has_the_look_of_the_render_config(
     assert model.vis.headlight.diffuse.tolist() == pytest.approx([0.22] * 3)
     # The floor fades into the dark background.
     assert model.vis.rgba.haze.tolist() == pytest.approx([*hex_to_rgb("#0b0f17"), 1.0])
-    assert model.vis.map.haze == pytest.approx(0.45)
+    assert model.vis.map.haze == pytest.approx(0.8)
+    # The floor is drawn up to 14 m from the camera; MuJoCo takes the distance as a
+    # multiple of the extent of the model.
+    assert model.vis.map.zfar * model.stat.extent == pytest.approx(14.0, rel=1e-6)
+    # Shadows are cast within half of the cone of the spot light.
+    assert model.vis.map.shadowscale == pytest.approx(0.5)
     # The box in the coral of the palette, opaque.
     box = model.geom(obstacle_geom_name(0))
     assert model.mat_rgba[box.matid[0]].tolist() == pytest.approx(
@@ -147,14 +159,39 @@ def test_sites_are_not_drawn(renderer: SceneRenderer) -> None:
     assert mujoco.mjtObj.mjOBJ_GEOM in kinds
 
 
+def test_box_gets_a_line_along_each_of_its_twelve_edges(renderer: SceneRenderer) -> None:
+    scene = scene_of(renderer)
+    model_geoms = scene.ngeom
+
+    renderer.decorate(scene)
+
+    edges = [scene.geoms[index] for index in range(model_geoms, scene.ngeom)]
+    assert len(edges) == BOX_EDGES
+    # The box of the scene: 0.01 x 0.2 x 0.2 m, turned by a quarter turn about the
+    # vertical axis, so its thin side lies along the world y-axis.
+    half = np.array([0.1, 0.005, 0.1])
+    lengths = sorted(round(2.0 * float(edge.size[2]), 6) for edge in edges)
+    assert lengths == [0.01] * 4 + [0.2] * 8
+    for edge in edges:
+        assert edge.type == mujoco.mjtGeom.mjGEOM_CAPSULE
+        assert edge.size[0] == pytest.approx(0.0035)
+        assert edge.rgba.tolist() == pytest.approx([*hex_to_rgb("#f3aaa1"), 1.0], abs=1e-6)
+        assert edge.castshadow == 0
+        # The middle of an edge lies on the surface of the box, half way along one axis
+        # and at the far end of the other two.
+        offset = np.abs(edge.pos - np.array(BOX.position)) / half
+        assert sorted(np.round(offset, 6).tolist()) == [0.0, 1.0, 1.0]
+
+
 def test_ghost_is_the_robot_at_another_configuration_in_one_tint(
     renderer: SceneRenderer,
 ) -> None:
     scene = scene_of(renderer)
-    before = scene.ngeom
+    model_geoms = scene.ngeom
+    before = model_geoms + BOX_EDGES
     drawn = {
         scene.geoms[index].objid: scene.geoms[index].pos.copy()
-        for index in range(before)
+        for index in range(model_geoms)
         if scene.geoms[index].objtype == mujoco.mjtObj.mjOBJ_GEOM
     }
 
@@ -165,7 +202,7 @@ def test_ghost_is_the_robot_at_another_configuration_in_one_tint(
             scene.geoms[index].category,
             scene.geoms[index].castshadow,
         )
-        for index in range(before)
+        for index in range(model_geoms)
     ]
 
     renderer.decorate(scene, ghost=np.array(SCENE.q_goal))
@@ -176,8 +213,8 @@ def test_ghost_is_the_robot_at_another_configuration_in_one_tint(
         geom = scene.geoms[index]
         assert geom.rgba.tolist() == rgba.tolist()
         assert (geom.matid, geom.category, geom.castshadow) == (matid, category, castshadow)
-    assert any(scene.geoms[index].castshadow for index in range(before))
-    tint = [*hex_to_rgb(GHOST), 0.22]
+    assert any(scene.geoms[index].castshadow for index in range(model_geoms))
+    tint = [*hex_to_rgb(GHOST), 0.34]
     link_3 = renderer.model.geom("link_3_geom").id
     for index in range(before, scene.ngeom):
         geom = scene.geoms[index]
@@ -201,7 +238,7 @@ def test_path_is_a_line_of_capsules_with_a_marker_per_waypoint(
     line = np.array([[0.0, 0.0, 1.0], [0.1, 0.0, 1.0], [0.1, 0.2, 1.0], [0.1, 0.2, 1.5]])
     waypoints = line[[0, 3]]
     scene = scene_of(renderer)
-    before = scene.ngeom
+    before = scene.ngeom + BOX_EDGES
 
     renderer.decorate(scene, overlays=[planned_path_overlay(render, line, waypoints, Passage.OVER)])
 
@@ -219,7 +256,7 @@ def test_path_is_a_line_of_capsules_with_a_marker_per_waypoint(
         assert geom.rgba.tolist() == pytest.approx([*hex_to_rgb(PATH), 1.0], abs=1e-6)
     for geom, position in zip(markers, waypoints, strict=True):
         assert geom.pos == pytest.approx(position)
-        assert geom.size[0] == pytest.approx(0.014)
+        assert geom.size[0] == pytest.approx(0.02)
         assert geom.rgba.tolist() == pytest.approx([*hex_to_rgb(WAYPOINT), 1.0], abs=1e-6)
     # Decorations cast no shadow and glow, so they keep their colour in a shadow.
     assert all(geom.castshadow == 0 for geom in added)
@@ -234,7 +271,7 @@ def test_direction_of_a_path_is_marked_at_its_start_its_goal_and_in_between(
     start, goal = np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 1.0])
     line = np.linspace(start, goal, 101)
     scene = scene_of(renderer)
-    before = scene.ngeom
+    before = scene.ngeom + BOX_EDGES
 
     renderer.decorate(scene, overlays=[planned_path_overlay(render, line, line[[0, -1]], None)])
 
@@ -307,7 +344,7 @@ def test_dense_positions_are_thinned_to_the_radius_of_the_line(
     # 1001 positions 1 mm apart, drawn as a raw path with a radius of 2.5 mm.
     line = np.column_stack([np.linspace(0.0, 1.0, 1001), np.zeros(1001), np.ones(1001)])
     scene = scene_of(renderer, max_geoms=400)
-    before = scene.ngeom
+    before = scene.ngeom + BOX_EDGES
 
     renderer.decorate(scene, overlays=[raw_path_overlay(render, line)])
 
@@ -328,7 +365,7 @@ def test_raw_path_is_a_thin_neutral_line_without_markers(
 ) -> None:
     line = np.array([[0.0, 0.0, 1.0], [0.5, 0.0, 1.0]])
     scene = scene_of(renderer)
-    before = scene.ngeom
+    before = scene.ngeom + BOX_EDGES
 
     renderer.decorate(scene, overlays=[raw_path_overlay(render, line)])
 
@@ -351,7 +388,7 @@ def test_positions_without_extent_give_no_line(
     renderer: SceneRenderer, render: RenderConfig, line: np.ndarray
 ) -> None:
     scene = scene_of(renderer)
-    before = scene.ngeom
+    before = scene.ngeom + BOX_EDGES
 
     renderer.decorate(
         scene,
@@ -368,7 +405,7 @@ def test_positions_without_extent_give_no_line(
 def test_scene_without_room_is_an_error(renderer: SceneRenderer, render: RenderConfig) -> None:
     line = np.column_stack([np.linspace(0.0, 1.0, 11), np.zeros(11), np.ones(11)])
     scene = scene_of(renderer)
-    full = mujoco.MjvScene(renderer.model, maxgeom=scene.ngeom + 5)
+    full = mujoco.MjvScene(renderer.model, maxgeom=scene.ngeom + BOX_EDGES + 5)
     mujoco.mjv_updateScene(
         renderer.model,
         renderer.data,
@@ -382,7 +419,11 @@ def test_scene_without_room_is_an_error(renderer: SceneRenderer, render: RenderC
     with pytest.raises(ValueError, match="no room for a path of 10 geoms"):
         renderer.decorate(full, overlays=[raw_path_overlay(render, line)])
     with pytest.raises(ValueError, match="no room for the ghost"):
-        renderer.decorate(mujoco.MjvScene(renderer.model, maxgeom=2), ghost=np.array(SCENE.q_goal))
+        renderer.decorate(
+            mujoco.MjvScene(renderer.model, maxgeom=BOX_EDGES + 2), ghost=np.array(SCENE.q_goal)
+        )
+    with pytest.raises(ValueError, match="no room for the 12 edges of the obstacles"):
+        renderer.decorate(mujoco.MjvScene(renderer.model, maxgeom=BOX_EDGES - 1))
     with pytest.raises(ValueError, match="expected a configuration of shape"):
         renderer.decorate(scene, ghost=np.zeros(2))
 
@@ -459,7 +500,7 @@ def test_camera_frames_the_robot_the_box_and_the_path(
         ([math.cos(-0.5), math.sin(-0.5), 0.5], 0.0),
         ([0.0, 0.0, 0.5], 0.0),
         (list(BOX.position), 0.0),
-        (line[1], 0.014),
+        (line[1], 0.02),
         (line[0], 0.06 + 0.006),
         (line[2], 0.026),
     ]

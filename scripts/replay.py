@@ -21,8 +21,10 @@ Modes:
 * ``image``: one still image per scene, offscreen.
 * ``frames``: the motion along the path as a sequence of images, offscreen.
 * ``window``: the motion played in a viewer window, in a loop. Nothing is
-  stored. On macOS this mode must be started with ``mjpython`` instead of
-  ``python``, because the viewer has to run on the main thread there.
+  stored. The window draws the scene in one pass: its shadows have harder
+  edges than those of the offscreen images, and its floor mirrors nothing.
+  On macOS this mode must be started with ``mjpython`` instead of ``python``,
+  because the viewer has to run on the main thread there.
 
 Until the spline and the time parametrization exist, the motion is played at a
 constant joint-space speed along the straight segments of the path
@@ -300,6 +302,7 @@ def _play_in_window(
     renderer: SceneRenderer, planned: PlannedScene, args: argparse.Namespace, render: RenderConfig
 ) -> None:
     """Plays the motion of a planned scene in a viewer window until it is closed."""
+    import mujoco
     import mujoco.viewer  # Needs a display; imported only where a window is opened.
 
     q_goal = np.array(planned.scene.q_goal)
@@ -320,6 +323,9 @@ def _play_in_window(
             viewer.cam.azimuth = camera.azimuth
             viewer.cam.elevation = camera.elevation
             viewer.opt.sitegroup[:] = renderer.option.sitegroup
+            # A window mirrors everything on the floor, the path and the ghost too, which
+            # reads as an error; offscreen images mirror the robot and the box only.
+            viewer.user_scn.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = 0
             viewer.user_scn.ngeom = 0
             renderer.decorate(viewer.user_scn, q_goal, overlays_of(planned, render, args.raw_path))
         played = 0

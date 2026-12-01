@@ -72,17 +72,22 @@ class ImageConfig:
         height: Image height [pixels].
         antialiasing_samples: Samples per pixel of the multisample
             anti-aliasing of the offscreen buffer; 0 switches it off.
+        supersampling: The scene is drawn this many times larger in each
+            direction and averaged down to the image. It smooths what the
+            multisample anti-aliasing does not reach, the edges of shadows
+            among them; 1 switches it off.
         shadow_map_size: Edge length of the shadow map [pixels]; larger maps
-            give sharper shadow edges.
+            give smoother shadow edges.
     """
 
     width: int
     height: int
     antialiasing_samples: int
+    supersampling: int
     shadow_map_size: int
 
     def __post_init__(self) -> None:
-        _require_positive(self, ("width", "height", "shadow_map_size"))
+        _require_positive(self, ("width", "height", "supersampling", "shadow_map_size"))
         if self.antialiasing_samples < 0:
             raise ValueError(
                 f"antialiasing_samples must not be negative, got {self.antialiasing_samples}"
@@ -152,6 +157,10 @@ class LightingConfig:
         key_cutoff: Half angle of the cone of the spot light [rad].
         key_exponent: How fast the light falls off from the axis of the cone
             toward its edge; 0 lights the whole cone evenly.
+        shadow_cone: Half angle of the cone in which the spot light casts
+            shadows, as a fraction of ``key_cutoff``, within (0, 1]. The
+            shadow map covers this cone only, so a smaller cone gives
+            smoother shadow edges; what lies outside it casts no shadow.
     """
 
     ambient: float
@@ -162,6 +171,7 @@ class LightingConfig:
     key_target: tuple[float, float, float]
     key_cutoff: float
     key_exponent: float
+    shadow_cone: float
 
     def __post_init__(self) -> None:
         _require_unit_interval(self, ("ambient", "fill", "key", "key_specular"))
@@ -174,6 +184,8 @@ class LightingConfig:
             raise ValueError(f"key_cutoff must lie within (0, pi/2], got {self.key_cutoff}")
         if self.key_exponent < 0.0:
             raise ValueError(f"key_exponent must not be negative, got {self.key_exponent}")
+        if not 0.0 < self.shadow_cone <= 1.0:
+            raise ValueError(f"shadow_cone must lie within (0, 1], got {self.shadow_cone}")
 
 
 @dataclass(frozen=True)
@@ -213,6 +225,8 @@ class PaletteConfig:
         obstacle: Colour of the box.
         obstacle_opacity: Opacity of the box. At 1 the box hides what is
             behind it, also the ghost.
+        obstacle_edge: Colour of the lines along the edges of the box, which
+            show its depth when a face looks straight at the camera.
         ghost: Colour of the robot at the goal configuration.
         ghost_opacity: Opacity of that robot.
         path: Colour of a planned path, whatever its homotopy class.
@@ -228,6 +242,7 @@ class PaletteConfig:
     floor_alternate: str
     obstacle: str
     obstacle_opacity: float
+    obstacle_edge: str
     ghost: str
     ghost_opacity: float
     path: str
@@ -243,6 +258,7 @@ class PaletteConfig:
                 "floor",
                 "floor_alternate",
                 "obstacle",
+                "obstacle_edge",
                 "ghost",
                 "path",
                 "waypoint",
@@ -262,14 +278,18 @@ class FloorConfig:
             0 is a matte floor.
         haze: Share of the distance to the horizon over which the floor fades
             into the background, within [0, 1].
+        view_distance: Distance from the camera up to which the floor is
+            drawn [m]. The floor has faded into the background before it, so
+            that no edge shows where it ends.
     """
 
     tile_size: float
     reflectance: float
     haze: float
+    view_distance: float
 
     def __post_init__(self) -> None:
-        _require_positive(self, ("tile_size",))
+        _require_positive(self, ("tile_size", "view_distance"))
         _require_unit_interval(self, ("reflectance", "haze"))
 
 
@@ -294,6 +314,7 @@ class OverlayConfig:
         arrow_length: Length of the arrow that shows the direction of motion
             in the middle of a path [m].
         arrow_radius: Radius of the shaft of that arrow [m].
+        obstacle_edge_radius: Radius of the lines along the edges of the box [m].
     """
 
     color_path_by_class: bool
@@ -305,6 +326,7 @@ class OverlayConfig:
     goal_marker_radius: float
     arrow_length: float
     arrow_radius: float
+    obstacle_edge_radius: float
 
     def __post_init__(self) -> None:
         _require_unit_interval(self, ("emission",))
@@ -318,6 +340,7 @@ class OverlayConfig:
                 "goal_marker_radius",
                 "arrow_length",
                 "arrow_radius",
+                "obstacle_edge_radius",
             ),
         )
 

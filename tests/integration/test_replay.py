@@ -78,6 +78,7 @@ def test_images_of_scenes_are_written_to_a_run(
         "width": 160,
         "height": 120,
         "antialiasing_samples": 0,
+        "supersampling": 1,
         "shadow_map_size": 512,
     }
     assert config["scenes"]["obstacle"]["path_fraction"] == [{"min": 0.5, "max": 0.5}]

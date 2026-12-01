@@ -10,6 +10,9 @@ image:
   height: 720
   # Multisample anti-aliasing of the offscreen buffer, samples per pixel.
   antialiasing_samples: 8
+  # The scene is drawn twice as large in each direction and averaged down, which
+  # smooths the edges of shadows.
+  supersampling: 2
   shadow_map_size: 8192
 
 camera:
@@ -33,14 +36,18 @@ camera:
 # area around the robot, leaves the floor further out darker and casts the
 # shadows.
 lighting:
-  ambient: 0.30
-  fill: 0.22
-  key: 0.65
+  # Much ambient light against the spot: shadows are lighter than black.
+  ambient: 0.42
+  fill: 0.20
+  key: 0.52
   key_specular: 0.20
   key_position: [0.6, -0.6, 3.2]
   key_target: [0.0, 0.0, 0.2]
   key_cutoff: 0.8726646259971648 # 50 deg
   key_exponent: 6.0
+  # The spot casts shadows within half of its cone, about 1.4 m around the point
+  # it shines at: the shadow map covers the scene and no more.
+  shadow_cone: 0.5
 
 palette:
   # Blue-black above the horizon; the floor fades into it.
@@ -51,14 +58,16 @@ palette:
   # The box: a muted coral. Opaque, so that it hides what is behind it.
   obstacle: "#e0766b"
   obstacle_opacity: 1.0
+  # A lighter coral along the edges of the box, which shows its depth.
+  obstacle_edge: "#f3aaa1"
   # The robot at the goal configuration: one light tint, see-through. The robot
   # at the start keeps the colours of its model.
-  ghost: "#dbe6f5"
-  ghost_opacity: 0.22
+  ghost: "#e4edfb"
+  ghost_opacity: 0.34
   # A planned path: one pastel green for every homotopy class, clearly lighter
-  # than the coral of the box. Its markers are a lighter tint of the same green.
+  # than the coral of the box. Its markers are a deeper green of the same family.
   path: "#8fe3a0"
-  waypoint: "#d6f7dc"
+  waypoint: "#55cc85"
   raw_path: "#8a96a8"
   # Only with overlay.color_path_by_class: the path in the colour of its
   # homotopy label. The four colours pass the checks for neighbours in this
@@ -72,10 +81,14 @@ palette:
 
 floor:
   tile_size: 0.5
-  # A slight mirror image of the scene on the floor.
+  # A faint mirror image of the robot and the box on the floor; paths, marks and
+  # the ghost are not mirrored.
   reflectance: 0.08
-  # The floor fades into the background over this share of the way to the horizon.
-  haze: 0.45
+  # The floor is drawn up to this distance from the camera and fades into the
+  # background over the last part of it, this share: a long, even fade with no
+  # edge at the horizon.
+  view_distance: 14.0
+  haze: 0.8
 
 overlay:
   # For checks of a dataset: colour a path by its homotopy class. Also
@@ -86,13 +99,14 @@ overlay:
   emission: 0.3
   path_radius: 0.006
   raw_path_radius: 0.0025
-  waypoint_radius: 0.014
+  waypoint_radius: 0.02
   # The direction of motion: a ring around the start of the path, a filled
   # marker at its goal, and an arrow in the longest stretch between two waypoints.
   start_ring_radius: 0.06
   goal_marker_radius: 0.026
   arrow_length: 0.16
   arrow_radius: 0.016
+  obstacle_edge_radius: 0.0035
 
 # Until the spline and the time parametrization exist, a path is played back at
 # a constant speed along its straight joint-space segments.

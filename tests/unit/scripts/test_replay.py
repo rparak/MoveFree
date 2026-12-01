@@ -62,7 +62,7 @@ def test_shortened_path_is_drawn_in_the_one_path_colour_with_direction_marks(
     assert np.array_equal(overlay.waypoints, SHORTENED.waypoint_positions)
     assert overlay.waypoints[0].tolist() == SHORTENED.tool_positions[0].tolist()
     assert overlay.waypoints[-1].tolist() == SHORTENED.tool_positions[-1].tolist()
-    assert overlay.waypoint_radius == 0.014
+    assert overlay.waypoint_radius == 0.02
     assert overlay.direction is not None
 
 

@@ -51,6 +51,12 @@ def test_valid_render_config_is_loaded(render_config_data: Callable[[], dict]) -
         (("image", "width"), 0, "width must be positive"),
         (("image", "antialiasing_samples"), -1, "antialiasing_samples must not be negative"),
         (("image", "shadow_map_size"), 0, "shadow_map_size must be positive"),
+        (("image", "supersampling"), 0, "supersampling must be positive"),
+        (("lighting", "shadow_cone"), 0.0, "shadow_cone must lie within (0, 1]"),
+        (("lighting", "shadow_cone"), 1.2, "shadow_cone must lie within (0, 1]"),
+        (("palette", "obstacle_edge"), "pink", "obstacle_edge: expected a colour"),
+        (("floor", "view_distance"), 0.0, "view_distance must be positive"),
+        (("overlay", "obstacle_edge_radius"), 0.0, "obstacle_edge_radius must be positive"),
         (("camera", "distance"), 0.0, "distance must be positive"),
         (("camera", "azimuth"), 4.0, "azimuth must lie within [-pi, pi]"),
         (("camera", "elevation"), -2.0, "elevation must lie within [-pi/2, pi/2]"),
@@ -156,7 +162,13 @@ def test_shipped_render_config_is_valid(repo_root: Path) -> None:
     # luminance of the two colours.
     assert luminance(palette.background) < 0.02
     assert luminance(palette.path) > 2.0 * luminance(palette.obstacle)
-    assert luminance(palette.waypoint) > luminance(palette.path)
+    # The markers are in the green of the path, not white: green is their strongest
+    # channel by far, and they are deeper than the path.
+    red, green, blue = hex_to_rgb(palette.waypoint)
+    assert green > 1.3 * max(red, blue)
+    assert luminance(palette.waypoint) < luminance(palette.path)
+    # The edges of the box are a lighter tint of the box.
+    assert luminance(palette.obstacle_edge) > luminance(palette.obstacle)
 
 
 def luminance(color: str) -> float:

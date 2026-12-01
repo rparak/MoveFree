@@ -18,6 +18,10 @@ import numpy as np
 # Positions of shape (n, 3).
 _POSITIONS_NDIM = 2
 _SPACE = 3
+# Rounds in which the point to look at is moved to the middle of the picture. A round
+# is exact as long as the same spheres stay the outermost ones and the distance does
+# not change; a few rounds settle both.
+_CENTERING_ROUNDS = 8
 
 
 @dataclass(frozen=True)
@@ -67,9 +71,10 @@ def fit_camera(
 ) -> CameraPose:
     """Places a camera so that a set of spheres lies inside its picture.
 
-    The camera looks at the middle of the spheres, taken along its own axes,
-    from the smallest distance at which every sphere is inside the picture,
-    times the margin.
+    The camera looks at the point that puts the spheres in the middle of the
+    picture, so that they reach as far to the left as to the right and as far
+    up as down, from the smallest distance at which every sphere is inside
+    the picture, times the margin.
 
     Args:
         centers: Centers of the spheres in the world frame, shape ``(n, 3)``
@@ -110,20 +115,40 @@ def fit_camera(
     forward, right, up = camera_axes(azimuth, elevation)
     axes = np.stack([right, up, forward])
     along = centers @ axes.T
-    # The middle of the spheres along each axis of the camera.
+    # Start at the middle of the spheres along each axis of the camera.
     middle = (np.min(along - radii[:, None], axis=0) + np.max(along + radii[:, None], axis=0)) / 2.0
-    lookat = middle @ axes
-    offset = along - middle
-
-    # A sphere is inside the picture if it stays on the inner side of the four planes that
-    # bound the view. For the planes above and below, at half the field of view from the
-    # direction of view: |up| * cos + radius <= (distance + forward) * sin.
     half_vertical = field_of_view / 2.0
-    half_horizontal = math.atan(aspect * math.tan(half_vertical))
-    needed = 0.0
-    for across, half_angle in ((offset[:, 1], half_vertical), (offset[:, 0], half_horizontal)):
-        distances = (np.abs(across) * math.cos(half_angle) + radii) / math.sin(half_angle) - offset[
-            :, 2
-        ]
-        needed = max(needed, float(distances.max()))
-    return CameraPose(lookat=tuple(float(value) for value in lookat), distance=margin * needed)
+    half_angles = (math.atan(aspect * math.tan(half_vertical)), half_vertical)
+
+    def fitting_distance(offset: np.ndarray) -> float:
+        # A sphere is inside the picture if it stays on the inner side of the four planes
+        # that bound the view. For the planes above and below, at half the field of view
+        # from the direction of view: |up| * cos + radius <= (distance + forward) * sin.
+        needed = 0.0
+        for axis, half_angle in enumerate(half_angles):
+            distances = (np.abs(offset[:, axis]) * math.cos(half_angle) + radii) / math.sin(
+                half_angle
+            ) - offset[:, 2]
+            needed = max(needed, float(distances.max()))
+        return needed
+
+    distance = fitting_distance(along - middle)
+    # What is near the camera looks larger than what is far, so the middle of the spheres
+    # is not the middle of the picture. The point to look at is moved across the view
+    # until the spheres reach as far to one side of the picture as to the other.
+    for _ in range(_CENTERING_ROUNDS):
+        offset = along - middle
+        depth = distance + offset[:, 2]
+        for axis in range(len(half_angles)):
+            # The spheres that reach furthest to either side, as tangents of the angle
+            # from the direction of view. Moving the point by a length moves the reach of
+            # a sphere by that length over its depth.
+            upper = (offset[:, axis] + radii) / depth
+            lower = (offset[:, axis] - radii) / depth
+            furthest, nearest = int(np.argmax(upper)), int(np.argmin(lower))
+            middle[axis] += (upper[furthest] + lower[nearest]) / (
+                1.0 / depth[furthest] + 1.0 / depth[nearest]
+            )
+        distance = fitting_distance(along - middle)
+    lookat = middle @ axes
+    return CameraPose(lookat=tuple(float(value) for value in lookat), distance=margin * distance)

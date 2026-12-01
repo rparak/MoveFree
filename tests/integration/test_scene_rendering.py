@@ -111,3 +111,57 @@ def test_renderer_can_be_closed_and_used_again(
 
     assert difference(renderer.render(START), first).max() <= ROUNDING
     renderer.close()
+
+
+def test_floor_mirrors_the_robot_and_the_box_but_not_a_path(
+    arm3: RobotConfig, render_config_data: Callable[[], dict], fixtures_root: Path
+) -> None:
+    def images(reflectance: float) -> tuple[np.ndarray, np.ndarray]:
+        data = render_config_data()
+        data["floor"]["reflectance"] = reflectance
+        config = from_dict(RenderConfig, data)
+        overlay = dataclasses.replace(
+            planned_path_overlay(config, LINE, LINE, Passage.LEFT),
+            radius=0.03,
+            waypoint_radius=0.05,
+        )
+        with SceneRenderer(arm3, SCENE, config, fixtures_root) as renderer:
+            return renderer.render(START), renderer.render(START, overlays=[overlay])
+
+    matte, matte_with_path = images(0.0)
+    mirror, mirror_with_path = images(0.6)
+
+    # A strong mirror shows the arm and the box on the floor.
+    mirror_image = difference(mirror, matte) > VISIBLE
+    assert mirror_image.sum() > 100
+    # The path itself is drawn the same on both floors ...
+    path_pixels = difference(matte_with_path, matte) > VISIBLE
+    assert path_pixels.sum() > 50
+    # ... and adds nothing to the mirror image: away from the path, the mirroring floor
+    # with the path shows what it shows without it.
+    assert difference(mirror_with_path, mirror)[~path_pixels].max() <= ROUNDING
+    assert difference(mirror_with_path, matte_with_path)[path_pixels].max() <= ROUNDING
+
+
+def test_supersampled_image_has_the_same_size_and_smoother_edges(
+    arm3: RobotConfig, render_config_data: Callable[[], dict], fixtures_root: Path
+) -> None:
+    def image(supersampling: int) -> np.ndarray:
+        data = render_config_data()
+        data["image"]["supersampling"] = supersampling
+        with SceneRenderer(arm3, SCENE, from_dict(RenderConfig, data), fixtures_root) as renderer:
+            return renderer.render(START, GOAL)
+
+    plain, smooth = image(1), image(3)
+
+    assert plain.shape == smooth.shape == (120, 160, 3)
+    # The same picture ...
+    assert np.mean(difference(plain, smooth) > 60) < 0.03
+
+    # ... with softer steps from one pixel to the next: the largest jumps between
+    # neighbouring pixels, which are the edges, are smaller on average.
+    def edge_strength(picture: np.ndarray) -> float:
+        jumps = np.abs(np.diff(picture.astype(int), axis=1)).max(axis=2)
+        return float(np.sort(jumps.ravel())[-200:].mean())
+
+    assert edge_strength(smooth) < 0.9 * edge_strength(plain)
