@@ -69,6 +69,7 @@ def arguments(tmp_path: Path, render_config_data: Callable[[], dict]) -> list[st
                     "ood_run": "2026-01-01_0001_survey_ood",
                 },
                 "motion": None,
+                "direct_path": None,
             }
         ),
         encoding="utf-8",
@@ -606,4 +607,101 @@ def test_number_that_cannot_be_recorded_leaves_no_draft_of_the_animation(
 
     assert script.main(arguments) == 1
 
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+DIRECT_RUN = "2026-01-01_0004_direct_path_train"
+DIRECT_COMMIT = "4" * 40
+DIRECT_REPORT = {
+    "s": 0.5,
+    "tool_position": [0.5, 0.0, 0.6],
+    "box_center_from_tool_position": [0.03, 0.05, 0.06],
+    "tool_position_in_box": [0.2, 0.4, -0.4],
+    "tool_position_inside_box": True,
+    "tool_position_within_center_offset": True,
+    "robot_to_box_distance": -0.04,
+    "robot_collides_with_box": True,
+}
+
+
+def write_direct_run(
+    runs_dir: Path, *, seed: int = 8, mode: str = "image", direct: bool = True, image: bool = True
+) -> bytes:
+    """A hand-made image run of replay with the direct motion drawn; returns its image."""
+    run_dir = runs_dir / DIRECT_RUN
+    (run_dir / "figures").mkdir(parents=True)
+    picture = np.zeros((9, 16, 3))
+    picture[2:5, 3:9] = (0.9, 0.8, 0.4)
+    file = run_dir / "figures" / f"scene_{seed:04d}.png"
+    if image:
+        mpl_image.imsave(file, picture)
+    config = {"script": "replay.py", "mode": mode, "direct_path": direct}
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    (run_dir / "git_commit.txt").write_text(f"{DIRECT_COMMIT}\nwork tree clean\n", encoding="utf-8")
+    scene = {"scene_seed": seed, "planner_seed": 0, "image": f"figures/scene_{seed:04d}.png"}
+    if direct:
+        scene["direct_path"] = DIRECT_REPORT
+    (run_dir / "metrics.json").write_text(json.dumps({"scenes": [scene]}), encoding="utf-8")
+    return file.read_bytes() if image else b""
+
+
+def with_direct_path(arguments: list[str], figure: dict | None) -> list[str]:
+    """The arguments with a config that also asks for the figure of the direct motion."""
+    config = Path(arguments[arguments.index("--config") + 1])
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["direct_path"] = figure
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return arguments
+
+
+def test_figure_of_the_direct_motion_is_the_image_of_its_run_with_what_it_measured(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    image = write_direct_run(tmp_path / "runs")
+    figure = {"run": DIRECT_RUN, "scene_seed": 8}
+
+    assert script.main(with_direct_path(arguments, figure)) == 0
+
+    assets_dir = tmp_path / "assets"
+    # The image as the run holds it, byte for byte, and no draft beside it.
+    assert (assets_dir / "direct_path.png").read_bytes() == image
+    assert not any("draft" in path.name for path in assets_dir.iterdir())
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert recorded["direct_path"] == {
+        "files": ["direct_path.png"],
+        "runs": [{"run": DIRECT_RUN, "git_commit": DIRECT_COMMIT, "work_tree_modified": False}],
+        "data": {"scene_seed": 8, "planner_seed": 0, **DIRECT_REPORT},
+    }
+    # A config that no longer asks for the figure removes it with its record.
+    assert script.main(with_direct_path(arguments, None)) == 0
+    assert not (assets_dir / "direct_path.png").exists()
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert "direct_path" not in recorded
+
+
+@pytest.mark.parametrize(
+    ("run", "message"),
+    [
+        ({"mode": "frames"}, "is not a run of the image mode with --direct-path"),
+        ({"direct": False}, "is not a run of the image mode with --direct-path"),
+        ({"seed": 9}, "does not hold scene 8"),
+        ({"image": False}, "has no figures/scene_0008.png"),
+    ],
+)
+def test_figure_of_the_direct_motion_that_cannot_be_made_leaves_the_assets_as_they_are(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    run: dict,
+    message: str,
+) -> None:
+    assert script.main(arguments) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    write_direct_run(tmp_path / "runs", **run)
+
+    assert script.main(with_direct_path(arguments, {"run": DIRECT_RUN, "scene_seed": 8})) == 1
+
+    assert message in caplog.text
     assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before

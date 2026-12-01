@@ -12,6 +12,10 @@ Assets today:
   paths of the training and the OOD scene survey;
 * ``survey_distinct_classes``: the number of scenes whose paths fall into 0,
   1, 2, ... different classes, for the same two surveys;
+* ``direct_path``, if the config names a run for it: the image of one scene
+  with the straight joint-space motion on which the generator placed its box,
+  copied as it is from a run of ``scripts/replay.py --mode image
+  --direct-path``, with what that run measured about the scene;
 * ``motion``, if the config names a run for it: an animated picture (GIF) of
   one planned motion, made from the frames of a run of ``scripts/replay.py
   --mode frames``. It plays in real time, holds its last frame and starts
@@ -38,6 +42,7 @@ import json
 import logging
 import math
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -50,6 +55,7 @@ from movefree.bench.homotopy import Passage
 from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, stored_git_state
 from movefree.config import (
     ConfigError,
+    DirectPathFigureConfig,
     MotionGifConfig,
     ReadmeAssetsConfig,
     RenderConfig,
@@ -78,6 +84,9 @@ FRAMES_MODE = "frames"
 SPLINE_LINE = "spline"
 MOTION = "motion"
 MOTION_FILE = "motion.gif"
+IMAGE_MODE = "image"
+DIRECT_PATH = "direct_path"
+DIRECT_PATH_FILE = "direct_path.png"
 # A GIF holds the time of a frame in hundredths of a second.
 GIF_TIME_UNIT = 0.01
 MILLISECONDS = 1000
@@ -231,6 +240,52 @@ def read_motion(
     if missing:
         raise AssetError(f"{directory} has no {missing[0]}")
     return frames, shown, provenance
+
+
+def read_direct_path(
+    runs_dir: Path, figure: DirectPathFigureConfig
+) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+    """Finds the image of the direct motion of a scene and what its run measured.
+
+    Args:
+        runs_dir: Directory of all runs.
+        figure: Which run and which scene of it.
+
+    Returns:
+        The file of the image; what the figure shows: the scene seed, the
+        planner seed and what the run reports about the direct motion (the
+        fraction ``s``, where the box lies from the tool position at q(s),
+        and the distance between the robot at q(s) and the box); and the
+        provenance of the run.
+
+    Raises:
+        AssetError: If the run is not a finished image run of
+            ``scripts/replay.py`` with the direct motion drawn, or does not
+            hold the scene or its image.
+    """
+    config, metrics, provenance = read_run(runs_dir, figure.run, REPLAY_SCRIPT)
+    run_dir = runs_dir / figure.run
+    try:
+        if config["mode"] != IMAGE_MODE or config["direct_path"] is not True:
+            raise AssetError(f"{run_dir} is not a run of the image mode with --direct-path")
+        scenes = [scene for scene in metrics["scenes"] if scene["scene_seed"] == figure.scene_seed]
+        if len(scenes) != 1:
+            raise AssetError(f"{run_dir} does not hold scene {figure.scene_seed}")
+        (scene,) = scenes
+        image = run_dir / scene["image"]
+        shown = {
+            "scene_seed": figure.scene_seed,
+            "planner_seed": scene["planner_seed"],
+            **scene["direct_path"],
+        }
+    except (KeyError, TypeError) as err:
+        raise AssetError(
+            f"{run_dir} does not describe the direct motion of a scene "
+            f"({type(err).__name__}: {err})"
+        ) from err
+    if not image.is_file():
+        raise AssetError(f"{run_dir} has no {scene['image']}")
+    return image, shown, provenance
 
 
 def motion_palette(frames: list[Image.Image], motion: MotionGifConfig) -> Image.Image:
@@ -482,12 +537,26 @@ def main(argv: list[str] | None = None) -> int:
         args.assets_dir.mkdir(parents=True, exist_ok=True)
         motion_file = args.assets_dir / MOTION_FILE
         provenance_file = args.assets_dir / PROVENANCE_FILE
+        direct_file = args.assets_dir / DIRECT_PATH_FILE
+        direct_draft = args.assets_dir / f".draft_{DIRECT_PATH_FILE}"
         drafts = [
             args.assets_dir / f".draft_{MOTION_FILE}",
             args.assets_dir / f".draft_{PROVENANCE_FILE}",
         ]
         motion_draft, record_draft = drafts
+        drafts.append(direct_draft)
         try:
+            if assets.direct_path is not None:
+                # The image as the run holds it, byte for byte.
+                image, direct_data, direct_source = read_direct_path(
+                    args.runs_dir, assets.direct_path
+                )
+                shutil.copyfile(image, direct_draft)
+                record["assets"][DIRECT_PATH] = {
+                    "files": [DIRECT_PATH_FILE],
+                    "runs": [direct_source],
+                    "data": direct_data,
+                }
             if assets.motion is not None:
                 # The animation is written beside its place first: it replaces the one
                 # that exists only if it is small enough and everything else was written.
@@ -527,6 +596,12 @@ def main(argv: list[str] | None = None) -> int:
                 # config would lie in the assets without a record of where it came from.
                 motion_file.unlink()
                 logger.info("removed %s, which the config no longer asks for", motion_file)
+            if assets.direct_path is not None:
+                os.replace(direct_draft, direct_file)
+                logger.info("wrote %s", direct_file)
+            elif direct_file.exists():
+                direct_file.unlink()
+                logger.info("removed %s, which the config no longer asks for", direct_file)
             os.replace(record_draft, provenance_file)
         finally:
             for draft in drafts:

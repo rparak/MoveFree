@@ -552,6 +552,28 @@ class MotionGifConfig:
 
 
 @dataclass(frozen=True)
+class DirectPathFigureConfig:
+    """The stored run that the figure of the direct motion of a scene is taken from.
+
+    Attributes:
+        run: Name of the run folder of ``scripts/replay.py --mode image
+            --direct-path`` that holds the image.
+        scene_seed: Seed of the scene of that run that is shown.
+    """
+
+    run: str
+    scene_seed: int
+
+    def __post_init__(self) -> None:
+        if not _RUN_FOLDER.fullmatch(self.run):
+            raise ValueError(
+                f"run must be the name of a run folder, <YYYY-MM-DD_HHMM>_<name>, got {self.run!r}"
+            )
+        if self.scene_seed < 0:
+            raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
+
+
+@dataclass(frozen=True)
 class ReadmeAssetsConfig:
     """The stored runs that the assets of the README are made from.
 
@@ -559,7 +581,10 @@ class ReadmeAssetsConfig:
         survey_plots: Runs of the survey plots.
         motion: Run of the animated picture of a motion; ``None`` as long as
             the README has none.
+        direct_path: Run of the figure of the direct motion of a scene;
+            ``None`` as long as the README has none.
     """
 
     survey_plots: SurveyPlotsConfig
     motion: MotionGifConfig | None
+    direct_path: DirectPathFigureConfig | None

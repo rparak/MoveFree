@@ -64,6 +64,42 @@
         }
       }
     },
+    "direct_path": {
+      "files": [
+        "direct_path.png"
+      ],
+      "runs": [
+        {
+          "run": "2026-12-01_1728_direct_path_train",
+          "git_commit": "6f1ecf15ae468c2b006416442b7480c2a2764c49",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "scene_seed": 8,
+        "planner_seed": 0,
+        "s": 0.5,
+        "tool_position": [
+          -0.4067444149461392,
+          0.4004596677940599,
+          0.68436933753058
+        ],
+        "box_center_from_tool_position": [
+          0.03623750767921746,
+          0.05327892402929724,
+          0.06572538214953172
+        ],
+        "tool_position_in_box": [
+          0.21898864388951386,
+          0.36702486933541273,
+          -0.4481643474833257
+        ],
+        "tool_position_inside_box": true,
+        "tool_position_within_center_offset": true,
+        "robot_to_box_distance": -0.04,
+        "robot_collides_with_box": true
+      }
+    },
     "motion": {
       "files": [
         "motion.gif"

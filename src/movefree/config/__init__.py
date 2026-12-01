@@ -20,6 +20,7 @@ from movefree.config.robot import (
 from movefree.config.scene import MAX_OBSTACLES, Interval, ObstacleConfig, SceneConfig
 from movefree.config.viz import (
     CameraConfig,
+    DirectPathFigureConfig,
     FloorConfig,
     ImageConfig,
     LightingConfig,
@@ -42,6 +43,7 @@ __all__ = [
     "CollisionConfig",
     "ConfigError",
     "DatasetConfig",
+    "DirectPathFigureConfig",
     "EvaluationConfig",
     "FloorConfig",
     "ImageConfig",

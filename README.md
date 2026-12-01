@@ -133,6 +133,10 @@ python scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0     # Li
 
 The motion that is played is the timed trajectory, in real time; a path without one is played at a constant joint-space speed along its straight segments, which is not a timed trajectory. Camera, lights, colours and the frame rate are set in `configs/viz/render.yaml`; `--frames-per-second` sets the frame rate for one run. Further options: `--direct-path` draws the straight joint-space motion on which the generator placed the box and reports where the box lies from it, a check of the scene generator; `--survey-run` writes still images of scenes of a finished scene survey into the folder of that survey.
 
+![Training scene 8 with the straight joint-space motion from the start to the goal as a dashed line, and a faint robot on it that reaches into the see-through box](docs/assets/direct_path.png)
+
+`--direct-path` on training scene 8, the scene of the animation at the top. Every scene is built around its direct motion: the generator places the box on the tool position of the configuration q(s) at a fraction s of the straight joint-space motion from the start to the goal. The dashed line is the tool path of that motion, the mark on it the tool position at q(s), here half way (s = 0.5), and the faint yellow robot stands at q(s). The box is drawn see-through in this mode. Measured from the finished scene: that tool position lies inside the box, at 0.22, 0.37 and −0.45 of its half extents from its center along thickness, width and height, and the robot at q(s) collides with the box, so the direct motion is blocked and the planner has to find a way around.
+
 ## Generate a dataset
 
 A dataset holds expert paths for the scenes of a scene config: every scene is planned with several planner seeds, and every solved path is stored with its homotopy class, its scene seed and its planner seed. The scenes are split by scene seed, so no scene is in two sets.

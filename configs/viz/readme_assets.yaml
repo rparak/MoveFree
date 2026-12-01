@@ -48,3 +48,12 @@ motion:
   # frame to frame behind the moving arm and put coloured specks on its dark
   # links (throwaway measurement of a review).
   dither_strength: 8.0
+
+# The figure of the direct motion of a scene: a still image of a run of
+# scripts/replay.py --mode image --direct-path; null if there is none. Training
+# scene 8, the scene of the animation: the straight joint-space motion from the
+# start to the goal as a dashed line, and the robot at the configuration on it
+# at which the generator placed the box.
+direct_path:
+  run: 2026-12-01_1728_direct_path_train
+  scene_seed: 8
