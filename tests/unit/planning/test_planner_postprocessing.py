@@ -114,36 +114,45 @@ def test_scene_model_is_built_once_per_scene_and_its_time_is_reported_apart(
 ) -> None:
     planner = RRTConnectPlanner(arm3, COLLISION, CONFIG, fixtures_root)
     other = Scene(q_start=tuple(START), q_goal=tuple(GOAL), obstacles=())
-    pause, built = 0.2, []
-    build = planner_module.build_scene_model
+    # A clock that only the build of a model and the search move: 7 s and 3 s. No real
+    # time is compared, so a slow machine cannot change the outcome.
+    build_time, search_time = 7.0, 3.0
+    clock, built = [0.0], []
+    build, search = planner_module.build_scene_model, planner_module.rrt_connect
 
-    def slow_build(*arguments: object) -> object:
-        # Every build is noted with its obstacles, and takes at least the pause.
-        built.append(arguments[1])
-        time.sleep(pause)
-        return build(*arguments)
+    def timed_build(robot: object, obstacles: object, root: object) -> object:
+        built.append(obstacles)
+        clock[0] += build_time
+        return build(robot, obstacles, root)
 
-    monkeypatch.setattr(planner_module, "build_scene_model", slow_build)
-    started = time.perf_counter()
+    def timed_search(*arguments: object, **keywords: object) -> object:
+        clock[0] += search_time
+        return search(*arguments, **keywords)
+
+    monkeypatch.setattr(planner_module.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(planner_module, "build_scene_model", timed_build)
+    monkeypatch.setattr(planner_module, "rrt_connect", timed_search)
 
     first = planner.plan(START, GOAL, SCENE, math.inf, seed=0)
 
-    elapsed = time.perf_counter() - started
-    # The first query of a scene builds its model. The time of the build, with its
-    # pause, is reported as the scene model time and is not in the planning time.
+    # The first query of a scene builds its model. The time of the build is the scene
+    # model time, all of it and nothing else, and no part of the planning time.
     assert built == [SCENE.obstacles]
-    assert first.scene_model_time >= pause
-    assert first.planning_time <= elapsed - pause
+    assert first.scene_model_time == build_time
+    assert first.planning_time == search_time
+    assert first.step_times == {SEARCH_STEP: search_time, SHORTCUT_STEP: 0.0}
     prepared = planner.prepare(SCENE)
-    # A second query in the same scene gets the model that is there: nothing is built.
+    # A second query in the same scene gets the model that is there: nothing is built,
+    # and the time of the build is not reported a second time.
     again = planner.plan(START, GOAL, SCENE, math.inf, seed=1)
     assert built == [SCENE.obstacles]
     assert planner.prepare(SCENE) is prepared
-    assert again.scene_model_time >= 0.0
+    assert again.scene_model_time == 0.0
+    assert again.planning_time == search_time
     # A query in another scene builds the model of that scene, and reports its time.
     moved = planner.plan(START, GOAL, other, math.inf, seed=0)
     assert built == [SCENE.obstacles, ()]
-    assert moved.scene_model_time >= pause
+    assert moved.scene_model_time == build_time
     assert planner.prepare(other) is not prepared
 
 
