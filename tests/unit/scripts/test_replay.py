@@ -387,3 +387,41 @@ def test_outcome_of_an_unsolved_scene_has_no_paths(script: ModuleType) -> None:
         "line": None,
         "motion": "none: the start at rest",
     }
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (("--mode", "image", "--name", "x", "--frames-per-second", "20"), "belongs to a motion"),
+        (("--mode", "frames", "--name", "x", "--frames-per-second", "0"), "must be at least 1"),
+        (("--mode", "frames", "--survey-run", "runs/s"), "use it with the image mode"),
+        (("--mode", "image", "--survey-run", "runs/s", "--name", "x"), "cannot be combined"),
+        (
+            ("--mode", "image", "--survey-run", "runs/s", "--scenes", "ood.yaml"),
+            "cannot be combined with --name, --scenes",
+        ),
+        (
+            ("--mode", "image", "--survey-run", "runs/s", "--planner", "p.yaml"),
+            "cannot be combined with --name, --planner",
+        ),
+        (("--mode", "image", "--survey-run", "runs/s", "--class-colors"), "takes plain images"),
+        (("--mode", "image"), "writes a run and needs --name"),
+    ],
+)
+def test_options_that_do_not_fit_together_are_refused(
+    script: ModuleType, arguments: tuple[str, ...], message: str
+) -> None:
+    args = script._parse_arguments([*arguments, "--scene-seeds", "0", "--planner-seed", "0"])
+
+    with pytest.raises(script.ReplayError, match=message):
+        script._check_arguments(args)
+
+
+def test_frame_rate_and_survey_run_are_accepted_where_they_belong(script: ModuleType) -> None:
+    seeds = ("--scene-seeds", "0", "--planner-seed", "0")
+    for arguments in (
+        ("--mode", "frames", "--name", "x", "--frames-per-second", "20"),
+        ("--mode", "window", "--frames-per-second", "20"),
+        ("--mode", "image", "--survey-run", "runs/s", "--raw-path"),
+    ):
+        script._check_arguments(script._parse_arguments([*arguments, *seeds]))

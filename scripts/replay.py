@@ -57,10 +57,18 @@ that of the render config.
 
 ``--survey-run`` writes the still images of scenes of a finished scene survey
 into the folder of that survey instead of a new run: ``figures/`` with the
-images and ``figures/replay.json`` with the configuration, the git commit and
-the outcome of every scene. The robot, scene and collision configs are those
-that the survey stored, so the scenes are its scenes. A survey that already
-has ``figures/`` is left as it is.
+images and ``figures/replay.json`` with the configuration, the git commits of
+the survey and of this replay, and the outcome of every scene. The robot,
+scene, collision and planner configs are those that the survey stored, and
+every scene is checked against the query of the survey with the same seeds:
+the search must end as it did there, after as many samples and with the same
+homotopy labels of its raw path. The survey counted that raw path; the line
+of an image is the path after shortcut and prune and the post-processing,
+which can pass the box otherwise, so ``--raw-path`` shows the counted one too.
+The images are made in a work folder that becomes ``figures/`` only when all
+of them and the record exist; a failure leaves the survey as it was, and a
+survey that already has ``figures/`` is left as it is. ``--runs-dir`` plays no
+part here.
 
 Usage:
     python scripts/replay.py --mode image --name render_train --scene-seeds 0 1 2
@@ -78,6 +86,7 @@ import argparse
 import dataclasses
 import datetime
 import logging
+import shutil
 import sys
 import time
 from collections.abc import Iterator, Sequence
@@ -94,8 +103,10 @@ from movefree.bench.runs import (
     RunError,
     create_run,
     git_state,
+    stored_git_state,
     write_json,
 )
+from movefree.bench.survey import QueryLogError, QueryRecord, read_queries
 from movefree.config import (
     CollisionConfig,
     PostProcessingConfig,
@@ -148,8 +159,11 @@ SPLINE_LINE = "spline"
 PATH_LINE = "path after shortcut and prune"
 SURVEY_SCRIPT = "survey_scenes.py"
 REPLAY_RECORD = "replay.json"
-# The configs that a survey stored and that decide its scenes.
-SURVEY_CONFIGS = ("robot", "scenes", "collision")
+SURVEY_QUERIES = "queries.jsonl"
+# The images of a survey are made in this folder, which becomes figures/ at the end.
+FIGURES_WORK_DIR = ".figures_in_progress"
+# The configs that a survey stored and that decide its scenes and its searches.
+SURVEY_CONFIGS = ("robot", "scenes", "collision", "planner")
 
 logger = logging.getLogger("replay")
 
@@ -449,19 +463,20 @@ def outcome_of(planned: PlannedScene) -> dict[str, Any]:
 
 
 def survey_configs(survey_run: Path) -> dict[str, Any]:
-    """Reads the configs that decide the scenes of a finished scene survey.
+    """Reads the configs that decide the scenes and the searches of a finished scene survey.
 
     Args:
         survey_run: Folder of the survey run.
 
     Returns:
-        The robot, scene and collision configs that the survey stored, as
-        typed configs by their option names.
+        The robot, scene, collision and planner configs that the survey
+        stored, as typed configs by their option names.
 
     Raises:
         ReplayError: If the folder is not a finished scene survey, or already
             has figures.
-        ConfigError: If the stored configs do not match the schemas of today.
+        ConfigError: If the stored configs do not match the schemas of today,
+            as those of a survey of an earlier scene design do not.
     """
     try:
         stored = yaml.safe_load((survey_run / CONFIG_FILE).read_text(encoding="utf-8"))
@@ -475,10 +490,67 @@ def survey_configs(survey_run: Path) -> dict[str, Any]:
         raise ReplayError(
             f"{survey_run} already has {FIGURES_DIR}/; what a run holds is never overwritten"
         )
+    missing = [option for option in SURVEY_CONFIGS if option not in stored]
+    if missing:
+        raise ReplayError(f"{survey_run} does not store its {', '.join(missing)} config")
     return {
         option: from_dict(DEFAULT_CONFIGS[option][1], stored[option], source=str(survey_run))
         for option in SURVEY_CONFIGS
     }
+
+
+def survey_queries(
+    survey_run: Path, scene_seeds: Sequence[int], planner_seed: int
+) -> dict[int, QueryRecord]:
+    """Finds the queries of a survey that the scenes of a replay repeat.
+
+    Args:
+        survey_run: Folder of the survey run.
+        scene_seeds: Seeds of the scenes that are drawn.
+        planner_seed: Seed of the search.
+
+    Returns:
+        The query of the survey for every scene seed, with that planner seed.
+
+    Raises:
+        ReplayError: If the log of the survey cannot be read, or the survey
+            holds no query with these seeds.
+    """
+    try:
+        queries = read_queries(survey_run / SURVEY_QUERIES)
+    except QueryLogError as err:
+        raise ReplayError(str(err)) from err
+    stored = {(query.scene_seed, query.planner_seed): query for query in queries}
+    missing = [seed for seed in scene_seeds if (seed, planner_seed) not in stored]
+    if missing:
+        raise ReplayError(
+            f"{survey_run} holds no query of scene seed(s) {missing} with planner seed "
+            f"{planner_seed}"
+        )
+    return {seed: stored[seed, planner_seed] for seed in scene_seeds}
+
+
+def survey_mismatch(planned: PlannedScene, query: QueryRecord) -> str | None:
+    """Tells how the search of a replayed scene differs from the query of its survey.
+
+    Args:
+        planned: The scene as it was planned now.
+        query: The query of the survey with the same seeds.
+
+    Returns:
+        ``None`` if the search ended as in the survey, after as many samples
+        and with the same homotopy labels of its raw path; otherwise what
+        differs.
+    """
+    passages = None if planned.raw is None else tuple(p.value for p in planned.raw.passages)
+    now = (planned.status.value, planned.iterations, passages)
+    then = (query.status, query.iterations, query.passages)
+    if now == then:
+        return None
+    return (
+        f"the survey recorded status, samples and labels of the raw path as {then}, "
+        f"the replay gives {now}"
+    )
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -563,6 +635,10 @@ def _check_arguments(args: argparse.Namespace) -> None:
         if args.mode != "image":
             raise ReplayError("--survey-run takes still images: use it with the image mode")
         given = [f"--{option}" for option in SURVEY_CONFIGS if getattr(args, option) is not None]
+        if args.direct_path or args.class_colors:
+            raise ReplayError(
+                "--survey-run takes plain images: without --direct-path and --class-colors"
+            )
         if args.name is not None or given:
             raise ReplayError(
                 "--survey-run writes into a survey with the configs of that survey: it cannot "
@@ -659,8 +735,10 @@ def main(argv: list[str] | None = None) -> int:
             option: load_config(getattr(args, option) or CONFIGS_DIR / default, schema)
             for option, (default, schema) in DEFAULT_CONFIGS.items()
         }
+        queries: dict[int, QueryRecord] = {}
         if args.survey_run is not None:
             configs |= survey_configs(args.survey_run)
+            queries = survey_queries(args.survey_run, args.scene_seeds, args.planner_seed)
         if args.frames_per_second is not None:
             playback = dataclasses.replace(
                 configs["render"].playback, frames_per_second=args.frames_per_second
@@ -673,9 +751,10 @@ def main(argv: list[str] | None = None) -> int:
             palette = configs["render"].palette
             palette = dataclasses.replace(palette, obstacle_opacity=palette.direct_obstacle_opacity)
             configs["render"] = dataclasses.replace(configs["render"], palette=palette)
-        robot, render = configs["robot"], configs["render"]
-        generator = SceneGenerator(robot, configs["scenes"], configs["collision"], REPO_ROOT)
-        run_dir = None
+        generator = SceneGenerator(
+            configs["robot"], configs["scenes"], configs["collision"], REPO_ROOT
+        )
+        run_dir = image_dir = work_dir = survey_record = None
         if args.mode != "window":
             config = {
                 "script": Path(__file__).name,
@@ -692,17 +771,44 @@ def main(argv: list[str] | None = None) -> int:
                 run_dir = create_run(
                     args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT
                 )
+                image_dir = run_dir / FIGURES_DIR
             else:
-                code = git_state(REPO_ROOT)
+                code, survey_code = git_state(REPO_ROOT), stored_git_state(args.survey_run)
+                survey_record = {
+                    "config": config,
+                    "git_commit": code.commit,
+                    "work_tree_modified": code.modified,
+                    "survey_git_commit": survey_code.commit,
+                }
                 run_dir = args.survey_run
-                # Fails if the survey got figures since they were looked for.
-                (run_dir / FIGURES_DIR).mkdir()
+                # Fails if another replay is at work on the survey.
+                work_dir = image_dir = run_dir / FIGURES_WORK_DIR
+                work_dir.mkdir()
     # Config and robot model errors are ValueErrors, and so is a scene config that the
     # generator refuses.
-    except (ReplayError, RunError, ValueError) as err:
+    except (OSError, ReplayError, RunError, ValueError) as err:
         logger.error("error: %s", err)
         return 1
 
+    try:
+        return _render(args, configs, generator, run_dir, image_dir, queries, survey_record)
+    finally:
+        # Whatever went wrong on the way, a survey keeps no half-made figures.
+        if work_dir is not None and work_dir.exists():
+            shutil.rmtree(work_dir)
+
+
+def _render(
+    args: argparse.Namespace,
+    configs: dict[str, Any],
+    generator: SceneGenerator,
+    run_dir: Path | None,
+    image_dir: Path | None,
+    queries: dict[int, QueryRecord],
+    record_of_survey: dict[str, Any] | None,
+) -> int:
+    """Plans and draws every scene; returns the exit code of the process."""
+    robot, render = configs["robot"], configs["render"]
     outcomes = []
     for scene_seed in args.scene_seeds:
         try:
@@ -720,6 +826,19 @@ def main(argv: list[str] | None = None) -> int:
             postprocessing=configs["postprocessing"],
         )
         outcome = outcome_of(planned)
+        if scene_seed in queries:
+            mismatch = survey_mismatch(planned, queries[scene_seed])
+            if mismatch is not None:
+                logger.error(
+                    "error: scene %d is not the scene of the survey: %s", scene_seed, mismatch
+                )
+                return 1
+            query = queries[scene_seed]
+            outcome["survey_query"] = {
+                "status": query.status,
+                "iterations": query.iterations,
+                "raw_path_passages": None if query.passages is None else list(query.passages),
+            }
         if planned.shortened is None:
             logger.warning(
                 "warning: scene %d: no path (%s after %d samples); it is drawn without a "
@@ -764,8 +883,10 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
             elif args.mode == "image":
                 target = Path(FIGURES_DIR) / f"scene_{scene_seed:04d}.png"
-                (run_dir / FIGURES_DIR).mkdir(exist_ok=True)
-                _save(run_dir / target, still_image(renderer, planned, overlays, more_ghosts))
+                image_dir.mkdir(exist_ok=True)
+                _save(
+                    image_dir / target.name, still_image(renderer, planned, overlays, more_ghosts)
+                )
                 outcome["image"] = target.as_posix()
             else:
                 target = Path(FRAMES_DIR) / f"scene_{scene_seed:04d}"
@@ -777,14 +898,21 @@ def main(argv: list[str] | None = None) -> int:
                 outcome["frames"] = {"directory": target.as_posix(), "count": count}
         outcomes.append(outcome)
 
-    if args.survey_run is not None:
-        record = {
-            "config": config,
-            "git_commit": code.commit,
-            "work_tree_modified": code.modified,
-            "scenes": outcomes,
-        }
-        write_json(run_dir / FIGURES_DIR / REPLAY_RECORD, record)
+    if record_of_survey is not None:
+        note = (
+            "the line of an image is the path after shortcut and prune and the "
+            "post-processing; the survey counted the raw search path (survey_query), "
+            "which can pass the box otherwise"
+        )
+        write_json(
+            image_dir / REPLAY_RECORD, {**record_of_survey, "note": note, "scenes": outcomes}
+        )
+        try:
+            # The work folder becomes the figures of the survey in one step.
+            image_dir.rename(run_dir / FIGURES_DIR)
+        except OSError as err:
+            logger.error("error: %s", err)
+            return 1
         logger.info("wrote %s", run_dir / FIGURES_DIR)
     elif run_dir is not None:
         write_json(run_dir / METRICS_FILE, {"scenes": outcomes})

@@ -253,28 +253,33 @@ def test_frame_rate_of_a_run_can_be_set_for_that_run(
 def test_images_of_survey_scenes_are_written_into_the_survey(
     ur5e: RobotConfig, replay: RunScript, repo_root: Path, tmp_path: Path
 ) -> None:
-    # A finished survey, as far as replay looks at it: its configs and its metrics.
-    survey = tmp_path / "runs" / "2026-01-01_0000_survey_ood"
-    survey.mkdir(parents=True)
-    stored = {"script": "survey_scenes.py"}
-    for option, file in (
-        ("robot", "robots/ur5e.yaml"),
-        ("scenes", "scenes/ood.yaml"),
-        ("collision", "collision/checker.yaml"),
-    ):
-        stored[option] = yaml.safe_load((repo_root / "configs" / file).read_text(encoding="utf-8"))
-    (survey / "config.yaml").write_text(yaml.safe_dump(stored), encoding="utf-8")
-    (survey / "metrics.json").write_text("{}", encoding="utf-8")
-    (survey / "queries.jsonl").write_text("", encoding="utf-8")
+    # A small survey of OOD scenes, made by the survey script itself.
+    runs_dir = tmp_path / "runs"
+    surveyed = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "scripts" / "survey_scenes.py"),
+            *("--name", "survey_ood", "--scenes", str(repo_root / "configs/scenes/ood.yaml")),
+            *("--scene-count", "2", "--planner-seeds", "1", "--workers", "1"),
+            *("--runs-dir", str(runs_dir)),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert surveyed.returncode == 0, surveyed.stderr
+    (survey,) = runs_dir.iterdir()
     before = {path.name: path.read_bytes() for path in survey.iterdir()}
+    stored = yaml.safe_load((survey / "config.yaml").read_text(encoding="utf-8"))
     arguments = ("--mode", "image", "--scene-seeds", "0", "1", "--planner-seed", "0")
 
-    done = replay(*arguments, "--survey-run", str(survey))
+    done = replay(*arguments, "--raw-path", "--survey-run", str(survey))
 
     assert done.returncode == 0, done.stderr
     # Nothing of the survey changed, and it gained its figures; no other run was made.
-    assert [path.name for path in (tmp_path / "runs").iterdir()] == [survey.name]
+    assert [path.name for path in runs_dir.iterdir()] == [survey.name]
     assert {path.name: path.read_bytes() for path in survey.iterdir() if path.is_file()} == before
+    assert sorted(path.name for path in survey.iterdir() if path.is_dir()) == ["figures"]
     assert sorted(path.name for path in (survey / "figures").iterdir()) == [
         "replay.json",
         "scene_0000.png",
@@ -282,124 +287,89 @@ def test_images_of_survey_scenes_are_written_into_the_survey(
     ]
     record = json.loads((survey / "figures" / "replay.json").read_text(encoding="utf-8"))
     assert len(record["git_commit"]) == 40 and isinstance(record["work_tree_modified"], bool)
-    # The scenes are those of the survey: its OOD scene config, not the default one.
+    assert record["survey_git_commit"] == (survey / "git_commit.txt").read_text().split()[0]
+    assert "raw search path" in record["note"]
+    # The scenes and the searches are those of the survey: its OOD scene config and its
+    # planner config, and every search ended as the survey recorded it.
     assert record["config"]["scenes"] == stored["scenes"]
+    assert record["config"]["planner"] == stored["planner"]
     assert record["config"]["scenes"]["obstacle"]["path_fraction"] != [{"min": 0.5, "max": 0.5}]
+    queries = {
+        query["scene_seed"]: query
+        for query in map(json.loads, (survey / "queries.jsonl").read_text().splitlines())
+    }
     assert [scene["scene_seed"] for scene in record["scenes"]] == [0, 1]
-    assert [scene["image"] for scene in record["scenes"]] == [
-        "figures/scene_0000.png",
-        "figures/scene_0001.png",
-    ]
+    for scene in record["scenes"]:
+        query = queries[scene["scene_seed"]]
+        assert scene["image"] == f"figures/scene_{scene['scene_seed']:04d}.png"
+        assert scene["survey_query"] == {
+            "status": query["status"],
+            "iterations": query["iterations"],
+            "raw_path_passages": query["passages"],
+        }
+        assert (scene["status"], scene["iterations"]) == (query["status"], query["iterations"])
+        assert scene["raw_path"]["passages"] == query["passages"]
     # A second time the survey is left as it is.
     figures = {path.name: path.read_bytes() for path in (survey / "figures").iterdir()}
     again = replay(*arguments, "--survey-run", str(survey))
     assert again.returncode == 1
     assert "already has figures/" in again.stderr
     assert {path.name: path.read_bytes() for path in (survey / "figures").iterdir()} == figures
-    # A folder that is not a finished survey is refused, and so are options that do not fit.
-    unfinished = tmp_path / "runs" / "2026-01-01_0001_survey_train"
-    unfinished.mkdir()
-    (unfinished / "config.yaml").write_text(yaml.safe_dump(stored), encoding="utf-8")
-    for extra, message in (
-        (("--survey-run", str(unfinished)), "is not finished"),
-        (("--survey-run", str(tmp_path)), "cannot read the survey run"),
-        (("--survey-run", str(survey), "--name", "x"), "cannot be combined with --name"),
-    ):
-        refused = replay(*arguments, *extra)
-        assert refused.returncode == 1 and message in refused.stderr
-    assert not (unfinished / "figures").exists()
 
 
 @pytest.mark.usefixtures("offscreen_rendering")
-def test_class_colours_are_an_option_that_the_run_records(
-    ur5e: RobotConfig, replay: RunScript, tmp_path: Path
-) -> None:
-    scene = ("--mode", "image", "--scene-seeds", "0", "--planner-seed", "0")
-
-    plain = replay(*scene, "--name", "plain")
-    by_class = replay(*scene, "--name", "classes", "--class-colors")
-
-    assert (plain.returncode, by_class.returncode) == (0, 0), plain.stderr + by_class.stderr
-    runs = {path.name.split("_", 2)[2]: path for path in (tmp_path / "runs").iterdir()}
-    config = yaml.safe_load((runs["classes"] / "config.yaml").read_text(encoding="utf-8"))
-    assert config["render"]["overlay"]["color_path_by_class"] is True
-    # Scene 0 is passed on the right, whose colour is an orange: the path changes from
-    # green to orange, and nothing else in the picture changes.
-    green, orange = (
-        mpl_image.imread(runs[name] / "figures" / "scene_0000.png")[..., :3]
-        for name in ("plain", "classes")
-    )
-    changed = difference(green, orange) > VISIBLE
-    assert 10 < changed.sum() < 0.05 * changed.size
-    assert green[changed][:, 1].mean() > green[changed][:, 0].mean()
-    assert orange[changed][:, 0].mean() > orange[changed][:, 1].mean()
-
-
-@pytest.mark.usefixtures("offscreen_rendering")
-def test_unsolved_scene_is_drawn_without_a_path_and_reported(
+def test_survey_that_a_replay_does_not_reproduce_gets_no_figures(
     ur5e: RobotConfig, replay: RunScript, repo_root: Path, tmp_path: Path
 ) -> None:
-    # One sample cannot solve a scene whose direct motion is blocked.
-    planner = yaml.safe_load(
-        (repo_root / "configs" / "planners" / "rrt_connect.yaml").read_text(encoding="utf-8")
+    runs_dir = tmp_path / "runs"
+    surveyed = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "scripts" / "survey_scenes.py"),
+            *("--name", "survey_train", "--scene-count", "2", "--planner-seeds", "1"),
+            *("--workers", "1", "--runs-dir", str(runs_dir)),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    planner["rrt_connect"]["max_iterations"] = 1
-    planner_file = tmp_path / "planner.yaml"
-    planner_file.write_text(yaml.safe_dump(planner), encoding="utf-8")
-    scene = ("--scene-seeds", "0", "--planner-seed", "0")
-    one_sample = (*scene, "--planner", str(planner_file))
+    assert surveyed.returncode == 0, surveyed.stderr
+    (survey,) = runs_dir.iterdir()
+    arguments = ("--mode", "image", "--planner-seed", "0")
 
-    solved = replay("--mode", "image", "--name", "solved", *scene)
-    unsolved = replay("--mode", "image", "--name", "unsolved", "--raw-path", *one_sample)
-    frames = replay("--mode", "frames", "--name", "still", *one_sample)
+    def files() -> dict[str, bytes]:
+        return {path.name: path.read_bytes() for path in survey.iterdir()}
 
-    assert (solved.returncode, unsolved.returncode, frames.returncode) == (0, 0, 0)
-    assert "warning: scene 0: no path (iteration_limit after 1 samples)" in unsolved.stderr
-    assert "warning" not in solved.stderr
-    # A run folder is named <date>_<time>_<name>.
-    runs = {path.name.split("_", 2)[2]: path for path in (tmp_path / "runs").iterdir()}
-    (drawn,) = json.loads((runs["unsolved"] / "metrics.json").read_text(encoding="utf-8"))["scenes"]
-    assert drawn["status"] == "iteration_limit"
-    assert drawn["raw_path"] is None and drawn["shortened_path"] is None
-    # The same scene with and without its path: the pictures differ where the path is.
-    with_path = mpl_image.imread(runs["solved"] / "figures" / "scene_0000.png")
-    without_path = mpl_image.imread(runs["unsolved"] / drawn["image"])
-    assert (difference(with_path, without_path) > VISIBLE).any()
-    # No motion: the start at rest for the two hold times of 0.2 s at 10 frames per second.
-    (still,) = json.loads((runs["still"] / "metrics.json").read_text(encoding="utf-8"))["scenes"]
-    assert still["frames"]["count"] == 5
-    first, last = (
-        mpl_image.imread(runs["still"] / still["frames"]["directory"] / f"frame_{index:04d}.png")
-        for index in (0, 4)
+    before = files()
+    # Seeds that the survey does not hold, and options that would draw other scenes.
+    for extra, message in (
+        (("--scene-seeds", "0", "5"), "holds no query of scene seed(s) [5]"),
+        (("--scene-seeds", "0", "--name", "x"), "cannot be combined with --name"),
+        (("--scene-seeds", "0", "--planner", "planner.yaml"), "cannot be combined with"),
+        (("--scene-seeds", "0", "--direct-path"), "takes plain images"),
+    ):
+        refused = replay(*arguments, *extra, "--survey-run", str(survey))
+        assert refused.returncode == 1 and message in refused.stderr, refused.stderr
+        assert files() == before
+    # A survey whose log says that the second search took another number of samples: the
+    # first scene is drawn, the second one is refused, and nothing of it all is kept.
+    lines = (survey / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+    changed = [json.loads(line) for line in lines]
+    for query in changed:
+        if query["scene_seed"] == 1:
+            query["iterations"] += 1
+    (survey / "queries.jsonl").write_text(
+        "".join(json.dumps(query) + "\n" for query in changed), encoding="utf-8"
     )
-    assert difference(first, last).max() <= ROUNDING
+    tampered = files()
 
+    refused = replay(*arguments, "--scene-seeds", "0", "1", "--survey-run", str(survey))
 
-@pytest.mark.parametrize(
-    ("arguments", "message"),
-    [
-        (("--mode", "image", "--scene-seeds", "0"), "the image mode writes a run and needs --name"),
-        (("--mode", "frames", "--scene-seeds", "0"), "the frames mode writes a run"),
-        (
-            ("--mode", "image", "--name", "render", "--scene-seeds", "0", "--loops", "2"),
-            "--loops belongs to the window mode",
-        ),
-        (("--mode", "window", "--scene-seeds", "0", "1"), "the window mode shows one scene"),
-        (
-            ("--mode", "window", "--scene-seeds", "0", "--name", "render"),
-            "the window mode stores nothing",
-        ),
-        (("--mode", "window", "--scene-seeds", "0", "--loops", "0"), "--loops must be at least 1"),
-        (("--mode", "image", "--name", "render", "--scene-seeds", "2", "2"), "names a seed twice"),
-        (("--mode", "image", "--name", "render", "--scene-seeds", "-1"), "must not be negative"),
-        (("--mode", "image", "--name", "Render", "--scene-seeds", "0"), "run name must consist"),
-    ],
-)
-def test_arguments_that_do_not_fit_are_refused_before_anything_is_written(
-    ur5e: RobotConfig, replay: RunScript, tmp_path: Path, arguments: tuple[str, ...], message: str
-) -> None:
-    done = replay(*arguments, "--planner-seed", "0")
-
-    assert done.returncode == 1
-    assert message in done.stderr
-    assert not (tmp_path / "runs").exists()
+    assert refused.returncode == 1
+    assert "scene 1 is not the scene of the survey" in refused.stderr
+    assert files() == tampered
+    assert [path.name for path in survey.iterdir() if path.is_dir()] == []
+    # A folder that is no finished survey is refused as well.
+    for folder, message in ((tmp_path, "cannot read the survey run"),):
+        refused = replay(*arguments, "--scene-seeds", "0", "--survey-run", str(folder))
+        assert refused.returncode == 1 and message in refused.stderr

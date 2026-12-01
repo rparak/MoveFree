@@ -228,7 +228,14 @@ MOTION = {
 
 
 def write_frames_run(
-    runs_dir: Path, *, frames: int = 7, rate: int = 20, mode: str = "frames", seed: int = 8
+    runs_dir: Path,
+    *,
+    frames: int = 7,
+    rate: int = 20,
+    mode: str = "frames",
+    seed: int = 8,
+    line: str | None = "spline",
+    missing: int | None = None,
 ) -> None:
     """A hand-made frames run of replay: a bright bar that moves across a dark picture."""
     run_dir = runs_dir / FRAMES_RUN
@@ -237,7 +244,8 @@ def write_frames_run(
     for index in range(frames):
         image = np.full((36, 64, 3), 0.1)
         image[:, 8 * index : 8 * index + 8] = (0.2, 0.9, 0.4)
-        mpl_image.imsave(directory / f"frame_{index:04d}.png", image)
+        if index != missing:
+            mpl_image.imsave(directory / f"frame_{index:04d}.png", image)
     config = {
         "script": "replay.py",
         "mode": mode,
@@ -248,6 +256,7 @@ def write_frames_run(
     scene = {
         "scene_seed": seed,
         "planner_seed": 0,
+        "line": line,
         "motion": "timed trajectory along the spline, played in real time",
         "trajectory_duration": 0.3,
         "frames": {"directory": f"frames/scene_{seed:04d}", "count": frames},
@@ -322,6 +331,52 @@ def test_last_frame_of_the_run_is_shown_also_when_the_step_skips_it(
     data = json.loads((tmp_path / "assets" / "assets.json").read_text(encoding="utf-8"))
     # Frames 0, 2 and 4, and frame 5, which shows the goal.
     assert data["assets"]["motion"]["data"]["frames"] == 4
+    assert data["assets"]["motion"]["data"]["final_hold_s"] == 0.0
+    with Image.open(tmp_path / "assets" / "motion.gif") as animation:
+        animation.seek(animation.n_frames - 1)
+        green = np.asarray(animation.convert("RGB"))[..., 1]
+    # The bar of frame 5 of the run, which lies at columns 40 to 47 of 64: at 20 to 23
+    # of the 32 columns of the animation, and not where frame 4 or 6 would have it.
+    assert 20 <= int(np.argmax(green.mean(axis=0))) <= 23
+
+
+def test_hold_is_recorded_as_it_is_played(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs", rate=25)
+
+    # Every second frame of a run at 25 per second: 12.5 frames per second, 80 ms each.
+    assert script.main(with_motion(arguments, final_hold=1.0)) == 0
+
+    data = json.loads((tmp_path / "assets" / "assets.json").read_text(encoding="utf-8"))
+    motion = data["assets"]["motion"]["data"]
+    # A second is twelve and a half frames; twelve are held, which is 0.96 s.
+    assert motion["frames_per_second"] == 12.5
+    assert motion["final_hold_s"] == pytest.approx(0.96)
+    with Image.open(tmp_path / "assets" / "motion.gif") as animation:
+        durations = []
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            durations.append(animation.info["duration"])
+    assert sum(durations) == 80 * (4 + 12)
+
+
+def test_animation_that_is_no_longer_asked_for_is_removed_with_its_record(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs")
+    config = Path(arguments[arguments.index("--config") + 1])
+    without_motion = config.read_text(encoding="utf-8")
+    assert script.main(with_motion(arguments)) == 0
+    assets_dir = tmp_path / "assets"
+    assert (assets_dir / "motion.gif").exists()
+
+    config.write_text(without_motion, encoding="utf-8")
+    assert script.main(arguments) == 0
+
+    assert not (assets_dir / "motion.gif").exists()
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert "motion" not in recorded
 
 
 @pytest.mark.parametrize(
@@ -330,6 +385,12 @@ def test_last_frame_of_the_run_is_shown_also_when_the_step_skips_it(
         ({"mode": "image"}, {}, "is not a run of the frames mode"),
         ({"seed": 9}, {}, "does not hold scene 8"),
         ({"rate": 30}, {}, "not a whole number of hundredths of a second"),
+        # 120 ms per frame, which the writer would cut down to 110 ms.
+        ({"rate": 25}, {"frame_step": 3}, "cannot be written with its exact frame time"),
+        ({"line": "path after shortcut and prune"}, {}, "has no timed trajectory"),
+        ({"line": None}, {}, "has no timed trajectory"),
+        ({"frames": 0}, {}, "has no frames of scene 8 to show"),
+        ({"missing": 4}, {}, "has no frame_0004.png"),
         ({}, {"max_megabytes": 1e-5}, "more than the 1e-05 MB that the config allows"),
     ],
 )
@@ -342,12 +403,37 @@ def test_motion_that_cannot_be_made_leaves_the_assets_as_they_are(
     motion: dict,
     message: str,
 ) -> None:
-    assert script.main(arguments) == 0
+    # Assets with an animation exist already, made from a good run under another name.
+    write_frames_run(tmp_path / "runs")
+    good = tmp_path / "runs" / FRAMES_RUN
+    good.rename(tmp_path / "runs" / "2026-01-01_0003_readme_motion")
+    assert script.main(with_motion(arguments, frames_run="2026-01-01_0003_readme_motion")) == 0
     assets_dir = tmp_path / "assets"
     before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    assert "motion.gif" in before
     write_frames_run(tmp_path / "runs", **run)
 
     assert script.main(with_motion(arguments, **motion)) == 1
 
+    # The animation, the figures and their record are as they were, byte for byte, and
+    # no draft is left beside them.
     assert message in caplog.text
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+def test_number_that_cannot_be_recorded_leaves_no_draft_of_the_animation(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs")
+    assert script.main(with_motion(arguments)) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    # The share of a class in the training survey is not a number.
+    metrics_file = tmp_path / "runs" / "2026-01-01_0000_survey_train" / "metrics.json"
+    metrics = json.loads(metrics_file.read_text(encoding="utf-8"))
+    metrics["passages"]["nearest_obstacle"]["left"]["fraction"] = float("nan")
+    metrics_file.write_text(json.dumps(metrics), encoding="utf-8")
+
+    assert script.main(arguments) == 1
+
     assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before

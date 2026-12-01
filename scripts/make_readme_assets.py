@@ -69,14 +69,20 @@ PROVENANCE_FILE = "assets.json"
 SURVEY_SCRIPT = "survey_scenes.py"
 REPLAY_SCRIPT = "replay.py"
 FRAMES_MODE = "frames"
+# What a frames run of replay says of a scene whose line and motion are the timed spline.
+SPLINE_LINE = "spline"
 MOTION = "motion"
 MOTION_FILE = "motion.gif"
 # A GIF holds the time of a frame in hundredths of a second.
 GIF_TIME_UNIT = 0.01
+MILLISECONDS = 1000
+MILLISECONDS_PER_UNIT = 10
 # Pixels per inch of the figure that the frames are drawn into; only its product with
 # the size of the figure matters.
 GIF_DPI = 100
 BYTES_PER_MEGABYTE = 1_000_000
+# Red, green and blue of a frame; a fourth channel, its opacity, is left out.
+_COLOR_CHANNELS = 3
 PASSAGE_SHARES = "survey_passage_shares"
 DISTINCT_CLASSES = "survey_distinct_classes"
 TRAIN_TITLE = "Training scenes"
@@ -165,8 +171,9 @@ def read_motion(
 
     Raises:
         AssetError: If the run is not a finished frames run of
-            ``scripts/replay.py``, does not hold the scene, or its frame
-            rate and the frame step give a frame time that a GIF cannot hold.
+            ``scripts/replay.py``, does not hold the scene, shows a motion
+            that is not a timed trajectory, or its frame rate and the frame
+            step give a frame time that the animation cannot play exactly.
     """
     config, metrics, provenance = read_run(runs_dir, motion.frames_run, REPLAY_SCRIPT)
     run_dir = runs_dir / motion.frames_run
@@ -180,6 +187,13 @@ def read_motion(
         (scene,) = scenes
         directory = run_dir / scene["frames"]["directory"]
         count = int(scene["frames"]["count"])
+        if run_rate < 1 or count < 1:
+            raise AssetError(f"{run_dir} has no frames of scene {motion.scene_seed} to show")
+        if scene.get("line") != SPLINE_LINE:
+            raise AssetError(
+                f"{run_dir}: scene {motion.scene_seed} has no timed trajectory "
+                f"({scene.get('motion')}); the animation shows a motion in real time"
+            )
         shown = {
             "scene_seed": motion.scene_seed,
             "planner_seed": scene["planner_seed"],
@@ -198,6 +212,14 @@ def read_motion(
             f"{motion.frame_step / run_rate:.4f} s, which is not a whole number of hundredths "
             "of a second: a GIF cannot play it in real time"
         )
+    # The writer of matplotlib cuts 1000 / fps down to whole milliseconds, and Pillow
+    # those to hundredths of a second: a rate whose frame time comes out a hair below
+    # its whole number would be played a hundredth of a second too fast per frame.
+    if int(MILLISECONDS / shown["frames_per_second"]) != MILLISECONDS_PER_UNIT * round(frame_time):
+        raise AssetError(
+            f"every {motion.frame_step}. frame of a run at {run_rate} frames per second cannot "
+            "be written with its exact frame time; take another frame step or frame rate"
+        )
     indices = list(range(0, count, motion.frame_step))
     if indices[-1] != count - 1:
         # The last frame shows the goal at rest.
@@ -211,7 +233,7 @@ def read_motion(
 
 def write_motion(
     frames: list[Path], target: Path, *, width: int, frames_per_second: float, final_hold: float
-) -> tuple[int, int, int]:
+) -> tuple[int, int, int, int]:
     """Writes frames as an animation that plays in a loop.
 
     Args:
@@ -223,29 +245,36 @@ def write_motion(
             animation starts again [s].
 
     Returns:
-        Width and height of the animation [px] and its number of frames,
-        the repeated last frame included.
+        Width and height of the animation [px], its number of frames, the
+        repeated last frame included, and how often the last frame was
+        repeated.
 
     Raises:
         OSError: If a frame cannot be read or the animation cannot be written.
         ValueError: If the frames do not have one shape.
     """
-    images = [mpl_image.imread(frame)[..., :3] for frame in frames]
-    if len({image.shape for image in images}) != 1:
-        raise ValueError("the frames of the motion do not have one shape")
-    rows, columns = images[0].shape[:2]
+    first = mpl_image.imread(frames[0])[..., :_COLOR_CHANNELS]
+    rows, columns = first.shape[:2]
     height = round(width * rows / columns)
     canvas = figure.Figure(figsize=(width / GIF_DPI, height / GIF_DPI), dpi=GIF_DPI)
     axes = canvas.add_axes((0.0, 0.0, 1.0, 1.0))
     axes.set_axis_off()
-    shown = axes.imshow(images[0], interpolation="lanczos", aspect="auto")
+    shown = axes.imshow(first, interpolation="lanczos", aspect="auto")
     held = round(final_hold * frames_per_second)
     writer = animation.PillowWriter(fps=frames_per_second)
     with writer.saving(canvas, str(target), dpi=GIF_DPI):
-        for image in [*images, *([images[-1]] * held)]:
+        # One frame in memory at a time.
+        for frame in frames:
+            image = mpl_image.imread(frame)[..., :_COLOR_CHANNELS]
+            if image.shape != first.shape:
+                raise ValueError(
+                    f"{frame.name} has the shape {image.shape}, the first frame {first.shape}"
+                )
             shown.set_data(image)
             writer.grab_frame()
-    return width, height, len(images) + held
+        for _ in range(held):
+            writer.grab_frame()
+    return width, height, len(frames) + held, held
 
 
 def survey_data(run: str, metrics: dict[str, Any]) -> tuple[dict[Passage, float], dict[int, int]]:
@@ -350,52 +379,70 @@ def main(argv: list[str] | None = None) -> int:
             }
         }
         args.assets_dir.mkdir(parents=True, exist_ok=True)
-        draft = args.assets_dir / f".draft_{MOTION_FILE}"
-        if assets.motion is not None:
-            # The animation is written beside its place first: it replaces the one that
-            # exists only if it is small enough and the record of the assets can be written.
-            frames, motion_data, motion_source = read_motion(args.runs_dir, assets.motion)
-            width, height, count = write_motion(
-                frames,
-                draft,
-                width=assets.motion.width,
-                frames_per_second=motion_data["frames_per_second"],
-                final_hold=assets.motion.final_hold,
-            )
-            size = draft.stat().st_size
-            if size > assets.motion.max_megabytes * BYTES_PER_MEGABYTE:
-                draft.unlink()
-                raise AssetError(
-                    f"the animation would have {size / BYTES_PER_MEGABYTE:.2f} MB, more than "
-                    f"the {assets.motion.max_megabytes:g} MB that the config allows; take "
-                    "fewer frames or a smaller width"
-                )
-            record["assets"][MOTION] = {
-                "files": [MOTION_FILE],
-                "runs": [motion_source],
-                "data": {
-                    **motion_data,
-                    "width": width,
-                    "height": height,
-                    "frames": count,
-                    "final_hold_s": assets.motion.final_hold,
-                    "bytes": size,
-                },
-            }
-        # The record of the assets first: if it cannot be written, no figure is replaced.
-        record_text = json.dumps(record, indent=2, allow_nan=False) + "\n"
-        with plot_style(usetex=args.usetex):
-            for stem, figure in (
-                (PASSAGE_SHARES, plot_passage_shares(shares, palette)),
-                (DISTINCT_CLASSES, plot_distinct_classes(classes, palette)),
-            ):
-                files = save_figure(figure, args.assets_dir / stem)
-                logger.info("wrote %s", ", ".join(str(file) for file in files))
-        if assets.motion is not None:
-            os.replace(draft, args.assets_dir / MOTION_FILE)
-            logger.info("wrote %s", args.assets_dir / MOTION_FILE)
+        motion_file = args.assets_dir / MOTION_FILE
         provenance_file = args.assets_dir / PROVENANCE_FILE
-        provenance_file.write_text(record_text, encoding="utf-8")
+        drafts = [
+            args.assets_dir / f".draft_{MOTION_FILE}",
+            args.assets_dir / f".draft_{PROVENANCE_FILE}",
+        ]
+        motion_draft, record_draft = drafts
+        try:
+            if assets.motion is not None:
+                # The animation is written beside its place first: it replaces the one
+                # that exists only if it is small enough and everything else was written.
+                frames, motion_data, motion_source = read_motion(args.runs_dir, assets.motion)
+                rate = motion_data["frames_per_second"]
+                width, height, count, held = write_motion(
+                    frames,
+                    motion_draft,
+                    width=assets.motion.width,
+                    frames_per_second=rate,
+                    final_hold=assets.motion.final_hold,
+                )
+                size = motion_draft.stat().st_size
+                if size > assets.motion.max_megabytes * BYTES_PER_MEGABYTE:
+                    raise AssetError(
+                        f"the animation would have {size / BYTES_PER_MEGABYTE:.2f} MB, more "
+                        f"than the {assets.motion.max_megabytes:g} MB that the config allows; "
+                        "take fewer frames or a smaller width"
+                    )
+                record["assets"][MOTION] = {
+                    "files": [MOTION_FILE],
+                    "runs": [motion_source],
+                    "data": {
+                        **motion_data,
+                        "width": width,
+                        "height": height,
+                        "frames": count,
+                        # The time the last frame is shown beyond its own frame time.
+                        "final_hold_s": held / rate,
+                        "bytes": size,
+                    },
+                }
+            # The record of the assets before any asset is replaced: a number that it
+            # cannot hold stops the script here.
+            record_draft.write_text(
+                json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+            )
+            with plot_style(usetex=args.usetex):
+                for stem, figure_of_stem in (
+                    (PASSAGE_SHARES, plot_passage_shares(shares, palette)),
+                    (DISTINCT_CLASSES, plot_distinct_classes(classes, palette)),
+                ):
+                    files = save_figure(figure_of_stem, args.assets_dir / stem)
+                    logger.info("wrote %s", ", ".join(str(file) for file in files))
+            if assets.motion is not None:
+                os.replace(motion_draft, motion_file)
+                logger.info("wrote %s", motion_file)
+            elif motion_file.exists():
+                # No animation is asked for any more: one that is left from an earlier
+                # config would lie in the assets without a record of where it came from.
+                motion_file.unlink()
+                logger.info("removed %s, which the config no longer asks for", motion_file)
+            os.replace(record_draft, provenance_file)
+        finally:
+            for draft in drafts:
+                draft.unlink(missing_ok=True)
     # A number that JSON cannot hold (NaN) is a ValueError.
     except (AssetError, ConfigError, OSError, PlotStyleError, ValueError) as err:
         logger.error("error: %s", err)
