@@ -21,9 +21,13 @@ planner_seeds: 5
 # checked with the evaluation margin; the manifest reports how many pass.
 checked_waypoints: 16
 
-# The safety margin with which the expert plans [m]; null is the margin of the
-# collision config, 0.01 m, with which paths are evaluated.
-expert_safety_margin: null
+# The safety margin with which the expert plans the paths of the dataset [m]:
+# twice the margin of the collision config, 0.01 m, with which paths are
+# evaluated, so that a model that copies a path with a small error still passes
+# the evaluation. It applies to dataset generation only; null would be the
+# margin of the collision config. The scenes keep at least this much at start
+# and goal (endpoint_clearance of the scene config).
+expert_safety_margin: 0.02
 
 # Split by scene: disjoint ranges of scene seeds, 1,000 scenes in all.
 splits:

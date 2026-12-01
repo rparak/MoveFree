@@ -23,6 +23,9 @@ obstacle:
   # Same as in train.yaml.
   max_center_offset: 0.5
 
+# Same as in train.yaml.
+endpoint_clearance: 0.02
+
 reject_unreachable_goal: true
 
 max_pair_attempts: 200

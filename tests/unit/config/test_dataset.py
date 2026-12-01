@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import copy
-import dataclasses
 from pathlib import Path
 
 import pytest
 
-from movefree.config import ConfigError, DatasetConfig, SplitConfig, from_dict, load_config
+from movefree.config import (
+    CollisionConfig,
+    ConfigError,
+    DatasetConfig,
+    SceneConfig,
+    SplitConfig,
+    from_dict,
+    load_config,
+)
 
 
 def valid_dataset() -> dict:
@@ -101,16 +108,9 @@ def test_shipped_development_config_is_valid(repo_root: Path) -> None:
     scenes = {split.name: split.scene_count for split in config.splits}
     assert scenes["test"] == 200
     assert sum(scenes.values()) * config.planner_seeds == 5000
-    # The expert plans with the margin of the evaluation.
-    assert config.expert_safety_margin is None
-
-
-def test_expert_margin_experiment_differs_from_the_development_config_in_the_margin_only(
-    repo_root: Path,
-) -> None:
-    datasets = repo_root / "configs" / "datasets"
-    development = load_config(datasets / "development.yaml", DatasetConfig)
-    experiment = load_config(datasets / "development_expert_margin.yaml", DatasetConfig)
-
-    assert experiment.expert_safety_margin == 0.02
-    assert dataclasses.replace(experiment, expert_safety_margin=None) == development
+    # The expert plans with twice the margin of the evaluation, and the scenes keep that
+    # much at start and goal, so that it can plan in every one of them.
+    collision = load_config(configs / config.collision, CollisionConfig)
+    scenes = load_config(configs / config.scenes, SceneConfig)
+    assert config.expert_safety_margin == 0.02 == 2.0 * collision.safety_margin
+    assert scenes.endpoint_clearance >= config.expert_safety_margin

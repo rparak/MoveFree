@@ -151,3 +151,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-01 – Planning time is the time to the geometric path
 - 2026-12-01 – The benchmark judges every result itself
 - 2026-12-01 – Render look confirmed: matte floor, only the box edges that the camera sees
+- 2026-12-01 – The expert plans datasets with a margin of 0.02 m; scenes keep 0.02 m at start and goal

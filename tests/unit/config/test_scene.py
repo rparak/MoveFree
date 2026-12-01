@@ -29,6 +29,7 @@ def valid_scene() -> dict:
             "path_fraction": [{"min": 0.2, "max": 0.35}, {"min": 0.65, "max": 0.8}],
             "max_center_offset": 0.5,
         },
+        "endpoint_clearance": 0.02,
         "reject_unreachable_goal": True,
         "max_pair_attempts": 100,
         "max_size_attempts": 5,
@@ -51,6 +52,7 @@ def test_valid_scene_config_is_loaded() -> None:
     assert config.obstacle.path_fraction[0].length == pytest.approx(0.15)
     assert config.obstacle.max_center_offset == 0.5
     assert config.reject_unreachable_goal is True
+    assert config.endpoint_clearance == 0.02
     assert (config.max_pair_attempts, config.max_size_attempts) == (100, 5)
 
 
@@ -71,6 +73,7 @@ def test_valid_scene_config_is_loaded() -> None:
         (("reject_unreachable_goal",), "yes", "expected bool, got str"),
         (("max_pair_attempts",), 0, "max_pair_attempts must be at least 1"),
         (("max_size_attempts",), 0, "max_size_attempts must be at least 1"),
+        (("endpoint_clearance",), -0.01, "endpoint_clearance must be finite and not negative"),
         (("max_size_attempts",), 2.5, "expected int, got float"),
         (("obstacle_count",), {"min": 1, "max": 3}, "unknown key"),
     ],

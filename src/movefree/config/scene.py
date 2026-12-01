@@ -89,6 +89,12 @@ class SceneConfig:
 
     Attributes:
         obstacle: Sampling ranges of the obstacle.
+        endpoint_clearance: Smallest distance that the robot keeps at the
+            start and at the goal of a scene from the box, from the floor and
+            between its own links [m]. Not smaller than the safety margin of
+            the collision checker, and not smaller than the margin with which
+            an expert plans in the scenes: a planner refuses a query whose
+            start or goal is closer to something than its margin.
         reject_unreachable_goal: Reject a start and goal pair whose goal is
             proven unreachable from the start, by the reachability test of the
             robot config.
@@ -98,11 +104,16 @@ class SceneConfig:
     """
 
     obstacle: ObstacleConfig
+    endpoint_clearance: float
     reject_unreachable_goal: bool
     max_pair_attempts: int
     max_size_attempts: int
 
     def __post_init__(self) -> None:
+        if not (math.isfinite(self.endpoint_clearance) and self.endpoint_clearance >= 0.0):
+            raise ValueError(
+                f"endpoint_clearance must be finite and not negative, got {self.endpoint_clearance}"
+            )
         if self.max_pair_attempts < 1:
             raise ValueError(f"max_pair_attempts must be at least 1, got {self.max_pair_attempts}")
         if self.max_size_attempts < 1:

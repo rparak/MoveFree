@@ -266,13 +266,12 @@ def test_expert_with_a_larger_margin_keeps_its_paths_further_from_the_box(
     fixtures_root: Path,
     generated: list[DatasetRecord],
 ) -> None:
-    scenes = from_dict(SceneConfig, arm3_scenes())
+    # Scenes that keep the margin of this expert, 4 cm, at start and goal.
+    scenes = from_dict(SceneConfig, arm3_scenes() | {"endpoint_clearance": 0.04})
     careful = DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, 0.04, fixtures_root)
 
     records = [item for seed in range(6) for item in careful.generate(seed, (0, 1, 2))]
 
-    # The scenes are those of the expert with the evaluation margin of 0.01 m.
-    assert [item.scene_input for item in records] == [item.scene_input for item in generated]
     solved = [item for item in records if item.status == "success"]
     assert len(solved) >= 6
     for item in solved:
@@ -282,9 +281,22 @@ def test_expert_with_a_larger_margin_keeps_its_paths_further_from_the_box(
         assert item.target_min_clearance >= 0.04 - 2e-3
     # With the evaluation margin the expert comes closer than that.
     assert min(item.min_clearance for item in generated) < 0.02
-    # A start or a goal that is closer to the box, the floor or the robot itself than the
-    # margin of the expert is not a query that this expert can plan; no other failure occurs.
-    assert {item.status for item in records} <= {"success", "invalid_start", "invalid_goal"}
+    # No start and no goal is closer to the box, the floor or the robot itself than the
+    # margin of the expert, so it refuses no query.
+    assert not {item.status for item in records} & {"invalid_start", "invalid_goal"}
+
+
+def test_expert_margin_above_the_clearance_of_the_scenes_is_refused(
+    arm3: RobotConfig, arm3_scenes: Callable[[], dict], fixtures_root: Path
+) -> None:
+    # The scenes keep 2 cm at start and goal.
+    scenes = from_dict(SceneConfig, arm3_scenes())
+
+    with pytest.raises(ValueError, match="the expert would refuse scenes"):
+        DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, 0.04, fixtures_root)
+    # The clearance itself is fine, and so is the margin of the evaluation.
+    DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, 0.02, fixtures_root)
+    DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, None, fixtures_root)
 
 
 def test_targets_are_checked_with_the_evaluation_margin_not_with_that_of_the_expert(

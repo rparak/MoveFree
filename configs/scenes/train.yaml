@@ -23,6 +23,13 @@ obstacle:
   # the tool position is in the inner half of the box.
   max_center_offset: 0.5
 
+# At the start and at the goal the robot keeps this distance from the box, from
+# the floor and between its own links [m]. It is the margin with which the
+# expert plans the paths of a dataset (configs/datasets/), so that the expert
+# can plan in every scene; evaluation uses the safety margin of the collision
+# config, 0.01 m, which is smaller.
+endpoint_clearance: 0.02
+
 # Reject a start and goal pair whose goal is proven unreachable: the links that
 # the first joints move cannot get from the start to the goal joint angles past
 # the obstacle (configs/robots/, reachability). A pair for which nothing is

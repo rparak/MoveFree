@@ -83,6 +83,7 @@ def arm3_scene_data() -> dict:
             "path_fraction": [{"min": 0.5, "max": 0.5}],
             "max_center_offset": 0.5,
         },
+        "endpoint_clearance": 0.02,
         "reject_unreachable_goal": False,
         "max_pair_attempts": 200,
         "max_size_attempts": 5,

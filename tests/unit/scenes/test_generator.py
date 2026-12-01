@@ -41,6 +41,8 @@ from movefree.scenes.encoding import wrap_angle
 from movefree.scenes.generator import sample_from_intervals
 
 COLLISION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
+# The clearance at start and goal of the scenes of the test arm (tests/conftest.py).
+ENDPOINT_CLEARANCE = 0.02
 SEEDS = range(20)
 
 MakeGenerator = Callable[..., SceneGenerator]
@@ -230,19 +232,69 @@ def test_direct_motion_is_free_without_the_obstacle_and_blocked_by_it(
         assert direct.obstacle_clearance < 0.0
 
 
-def test_start_and_goal_keep_the_safety_margin_by_independent_geometry(
+def test_start_and_goal_keep_the_endpoint_clearance_by_independent_geometry(
     generated: Generated,
     arm3: RobotConfig,
     fixtures_root: Path,
     oracle: Callable[..., object],
 ) -> None:
+    closest = []
     for scene, _ in generated:
         model = build_scene_model(arm3, scene.obstacles, fixtures_root)
         checker = checker_of(arm3, fixtures_root, scene)
         for q in (np.array(scene.q_start), np.array(scene.q_goal)):
             assert checker.check_config(q).free
-            # Not through the checker: obstacle, floor and the arm itself.
-            assert oracle(model, q, arm3.mount_bodies).smallest >= COLLISION.safety_margin - 1e-9
+            # Not through the checker: obstacle, floor and the arm itself. The scenes
+            # keep 2 cm there, twice the safety margin of the checker.
+            closest.append(oracle(model, q, arm3.mount_bodies).smallest)
+    assert min(closest) >= ENDPOINT_CLEARANCE - 1e-9
+    assert 2.0 * COLLISION.safety_margin == ENDPOINT_CLEARANCE
+
+
+def test_endpoint_clearance_decides_which_scenes_are_kept(
+    make_generator: MakeGenerator,
+    arm3: RobotConfig,
+    fixtures_root: Path,
+    oracle: Callable[..., object],
+) -> None:
+    def closest(scene: Scene) -> float:
+        model = build_scene_model(arm3, scene.obstacles, fixtures_root)
+        return min(
+            oracle(model, np.array(q), arm3.mount_bodies).smallest
+            for q in (scene.q_start, scene.q_goal)
+        )
+
+    at_the_margin = make_generator(endpoint_clearance=COLLISION.safety_margin)
+    wide = make_generator(endpoint_clearance=0.08)
+    seeds = range(40)
+    close = [at_the_margin.generate(seed) for seed in seeds]
+    clear = [wide.generate_with_rejections(seed) for seed in seeds]
+
+    # With the safety margin as the clearance some scenes have a start or a goal closer
+    # than 8 cm to something; with a clearance of 8 cm none has.
+    assert min(closest(scene) for scene in close) < 0.08
+    assert min(closest(scene) for scene, _ in clear) >= 0.08 - 1e-9
+    # A scene that already kept the clearance is the same scene: the draws are the same,
+    # only more of them are rejected.
+    same = [first == second for first, (second, _) in zip(close, clear, strict=True)]
+    assert any(same) and not all(same)
+    assert same == [closest(scene) >= 0.08 - 1e-9 for scene in close]
+    # What is rejected is counted: pairs that are too close without the box, and boxes.
+    counted = sum(
+        rejections.pairs_blocked_without_obstacle + rejections.obstacles_at_start_or_goal
+        for _, rejections in clear
+    )
+    assert counted > sum(
+        rejections.pairs_blocked_without_obstacle + rejections.obstacles_at_start_or_goal
+        for _, rejections in (at_the_margin.generate_with_rejections(seed) for seed in seeds)
+    )
+
+
+def test_endpoint_clearance_below_the_safety_margin_is_refused(
+    make_generator: MakeGenerator,
+) -> None:
+    with pytest.raises(ValueError, match="must not be smaller than the safety margin"):
+        make_generator(endpoint_clearance=COLLISION.safety_margin / 2.0)
 
 
 def test_obstacle_holds_the_tool_position_at_the_middle_of_the_direct_motion(

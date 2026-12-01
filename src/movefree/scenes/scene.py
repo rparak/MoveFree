@@ -44,10 +44,11 @@ class SceneRejections:
     Attributes:
         pairs_blocked_without_obstacle: Start and goal pairs whose direct
             motion is not collision-free in the scene without the obstacle,
-            where only the floor and the robot itself can be in the way.
+            where only the floor and the robot itself can be in the way, or
+            whose start or goal is closer to them than the endpoint clearance.
         obstacles_at_start_or_goal: Boxes that left the start or the goal
-            closer than the safety margin to something; another size was
-            tried.
+            closer than the endpoint clearance to something; another size
+            was tried.
         pairs_without_obstacle: Pairs that were given up because no box size
             of the budget kept the start and the goal clear.
         pairs_unreachable_goal: Pairs whose goal is proven unreachable.

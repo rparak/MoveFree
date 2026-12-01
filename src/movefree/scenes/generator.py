@@ -5,13 +5,17 @@ A scene is built query first, with one obstacle on the direct path:
 1. Start and goal are sampled uniformly from the start and goal ranges of the
    robot config. Their straight joint-space motion must be collision-free in
    the scene without the obstacle, where only the floor and the robot itself
-   can be in the way.
+   can be in the way, and at the start and at the goal the robot must keep
+   the endpoint clearance of the scene config from both.
 2. One box is placed on that motion: on the tool position of the configuration
    at a sampled fraction of the way from start to goal, shifted by a random
    offset that keeps this tool position inside the box. Size and yaw are
    sampled from the scene config. The box may float.
-3. Start and goal must be collision-free with the safety margin. If the box
-   is in their way, another size is tried, a few times, and then another pair.
+3. At the start and at the goal the robot must keep the endpoint clearance
+   from the box as well. If the box is closer, another size is tried, a few
+   times, and then another pair. The endpoint clearance is at least the
+   safety margin of the collision checker; it is larger where an expert plans
+   with a larger margin than the evaluation uses.
 4. The direct motion now collides with the box. This holds by construction
    and is checked.
 5. If the scene config asks for it, a pair whose goal is proven unreachable
@@ -111,10 +115,22 @@ class SceneGenerator:
         Raises:
             RobotModelError: If the robot model is missing or does not match
                 the robot config.
+            ValueError: If the endpoint clearance of the scene config is
+                smaller than the safety margin of the collision checker.
         """
+        if scene.endpoint_clearance < collision.safety_margin:
+            raise ValueError(
+                f"endpoint_clearance of the scene config ({scene.endpoint_clearance} m) must "
+                f"not be smaller than the safety margin of the collision checker "
+                f"({collision.safety_margin} m): a start or a goal would not be collision-free"
+            )
         self._robot_config = robot
         self._scene_config = scene
         self._collision_config = collision
+        # The same checker with the endpoint clearance as its margin, for start and goal.
+        self._endpoint_config = dataclasses.replace(
+            collision, safety_margin=scene.endpoint_clearance
+        )
         self._root = Path(root)
 
         # The scene without an obstacle: for the first test of a pair and for tool positions.
@@ -123,6 +139,9 @@ class SceneGenerator:
         mujoco.mj_kinematics(self._empty_model, self._empty_data)
         self._robot = RobotModel.from_model(self._empty_model, robot)
         self._empty_checker = CollisionChecker(self._empty_model, self._robot, collision)
+        self._empty_endpoint_checker = CollisionChecker(
+            self._empty_model, self._robot, self._endpoint_config
+        )
         self._base_position = tuple(
             float(value) for value in self._empty_data.xpos[self._robot.base_body_id]
         )
@@ -195,7 +214,11 @@ class SceneGenerator:
         for _ in range(self._scene_config.max_pair_attempts):
             q_start = rng.uniform(self._robot.start_goal_lower, self._robot.start_goal_upper)
             q_goal = rng.uniform(self._robot.start_goal_lower, self._robot.start_goal_upper)
-            if not self._empty_checker.is_segment_free(q_start, q_goal):
+            if not (
+                self._empty_checker.is_segment_free(q_start, q_goal)
+                and self._empty_endpoint_checker.is_free(q_start)
+                and self._empty_endpoint_checker.is_free(q_goal)
+            ):
                 rejected.pairs_blocked_without_obstacle += 1
                 continue
             placed = self._place_obstacle(rng, q_start, q_goal, rejected)
@@ -291,7 +314,8 @@ class SceneGenerator:
             model = build_scene_model(self._robot_config, (obstacle,), self._root)
             robot = RobotModel.from_model(model, self._robot_config)
             checker = CollisionChecker(model, robot, self._collision_config)
-            if checker.is_free(q_start) and checker.is_free(q_goal):
+            endpoint_checker = CollisionChecker(model, robot, self._endpoint_config)
+            if endpoint_checker.is_free(q_start) and endpoint_checker.is_free(q_goal):
                 return obstacle, placement, model, robot, checker
             rejected.obstacles_at_start_or_goal += 1
         return None

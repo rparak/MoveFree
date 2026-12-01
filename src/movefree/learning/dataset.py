@@ -164,6 +164,34 @@ class DatasetRecord:
     target_min_clearance: float | None
 
 
+def check_expert_margin(
+    scenes: SceneConfig, collision: CollisionConfig, expert_safety_margin: float | None
+) -> None:
+    """Checks that an expert can plan in every scene of a scene config.
+
+    A planner refuses a query whose start or goal is closer to something than
+    its safety margin, so the scenes must keep at least the margin of the
+    expert there.
+
+    Args:
+        scenes: Distribution of the scenes.
+        collision: Parameters of the shared collision checker.
+        expert_safety_margin: Safety margin with which the expert plans [m];
+            ``None`` for the margin of ``collision``.
+
+    Raises:
+        ValueError: If the margin of the expert is larger than the endpoint
+            clearance of the scenes.
+    """
+    margin = collision.safety_margin if expert_safety_margin is None else expert_safety_margin
+    if margin > scenes.endpoint_clearance:
+        raise ValueError(
+            f"the expert plans with a safety margin of {margin} m, but the scenes keep only "
+            f"{scenes.endpoint_clearance} m at start and goal (endpoint_clearance of the scene "
+            "config): the expert would refuse scenes"
+        )
+
+
 class DatasetWorker:
     """Generates scenes of one distribution and plans the queries of a dataset in them."""
 
@@ -191,7 +219,12 @@ class DatasetWorker:
             expert_safety_margin: Safety margin with which the expert plans
                 [m]; ``None`` for the margin of ``collision``.
             root: Directory that ``robot.mjcf_path`` is relative to.
+
+        Raises:
+            ValueError: If the expert plans with a larger margin than the
+                clearance that the scenes keep at start and goal.
         """
+        check_expert_margin(scenes, collision, expert_safety_margin)
         self._collision = collision
         self._checked_waypoints = checked_waypoints
         self._generator = SceneGenerator(robot, scenes, collision, Path(root))
