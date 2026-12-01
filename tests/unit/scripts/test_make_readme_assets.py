@@ -13,6 +13,8 @@ import yaml
 from matplotlib import image as mpl_image
 from PIL import Image
 
+from movefree.config import MotionGifConfig
+
 TRAIN_COMMIT = "1" * 40
 OOD_COMMIT = "2" * 40
 
@@ -224,8 +226,11 @@ MOTION = {
     "frame_step": 2,
     "final_hold": 0.5,
     "max_megabytes": 1.0,
-    "dither": False,
+    "dither_strength": 0.0,
     "saturated_share": 0.25,
+    "saturated_spread": 40,
+    "palette_frames": 10,
+    "palette_pixel_step": 1,
 }
 
 
@@ -303,6 +308,7 @@ def test_motion_is_an_animation_of_the_frames_that_loops_and_holds_its_end(
         "width": 32,
         "height": 18,
         "frames": 4,
+        "stored_frames": 4,
         "duration_s": 0.9,
         "final_hold_s": 0.5,
         "bytes": (assets_dir / "motion.gif").stat().st_size,
@@ -390,43 +396,59 @@ def test_frame_time_of_a_whole_number_of_hundredths_is_written_exactly(
     assert durations == [120, 120, 120]
 
 
-def test_saturated_colours_of_a_dark_scene_keep_their_hue(
-    script: ModuleType, tmp_path: Path
-) -> None:
-    # A dark gradient with thousands of shades, like the floor of a scene, and three
-    # small patches in the colours of the robot, the path and the box.
+def gradient_frames(tmp_path: Path, last_patch: tuple[int, int, int] | None = None) -> list[Path]:
+    """Frames of a dark gradient with thousands of shades, like the floor of a scene.
+
+    Three small patches have the colours of the robot, the path and the box.
+    A bar moves across the top from frame to frame; below it nothing moves.
+    """
     rows, columns = np.mgrid[0:90, 0:160]
+    base = 20 + 0.8 * rows + 0.3 * columns
     frames = []
-    for shift in range(4):
-        base = 20 + 0.8 * rows + 0.3 * columns + 3 * shift
+    for index in range(4):
         image = np.stack([base, base + columns % 16, base + 10 + rows % 16], axis=2)
+        image[0:6, 30 * index : 30 * index + 20] = (230, 230, 230)
         image[10:13, 20:23] = (99, 127, 149)
         image[30:33, 60:63] = (125, 221, 157)
         image[50:53, 100:103] = (184, 101, 91)
-        file = tmp_path / f"frame_{shift:04d}.png"
+        if last_patch is not None and index == 3:
+            # A patch of many shades of one colour, which only the last frame has.
+            shades = (rows[60:90, 100:160] - 60)[..., None] * 3 + (columns[60:90, 100:160] - 100)[
+                ..., None
+            ]
+            image[60:90, 100:160] = np.clip(np.array(last_patch) - shades, 0, 255)
+        file = tmp_path / f"frame_{index:04d}.png"
         mpl_image.imsave(file, image.astype(np.uint8))
         frames.append(file)
+    return frames
 
-    def written(saturated_share: float, dither: bool) -> tuple[dict, np.ndarray]:
-        target = tmp_path / f"motion_{saturated_share}_{dither}.gif"
-        data = script.write_motion(
-            frames,
-            target,
-            width=160,
-            frame_time=0.05,
-            final_hold=0.0,
-            dither=dither,
-            saturated_share=saturated_share,
-        )
-        with Image.open(target) as animation:
-            assert len(animation.getpalette()) // 3 <= 256
-            return data, np.asarray(animation.convert("RGB")).astype(int)
 
-    with_share, picture = written(0.25, dither=False)
-    without_share, _ = written(0.0, dither=False)
-    dithered, _ = written(0.25, dither=True)
+def settings(**changes: object) -> MotionGifConfig:
+    return MotionGifConfig(**(MOTION | {"width": 160, "final_hold": 0.0} | changes))
+
+
+def frames_of(file: Path) -> list[np.ndarray]:
+    """Every stored frame of an animation as RGB."""
+    pictures = []
+    with Image.open(file) as animation:
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            pictures.append(np.asarray(animation.convert("RGB")).astype(int))
+    return pictures
+
+
+def test_saturated_colours_of_a_dark_scene_keep_their_hue(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path)
+
+    with_share = script.write_motion(frames, tmp_path / "share.gif", settings(), 0.05)
+    without_share = script.write_motion(
+        frames, tmp_path / "plain.gif", settings(saturated_share=0.0), 0.05
+    )
 
     # The three patches are in the animation in their own colours.
+    picture = frames_of(tmp_path / "share.gif")[0]
     for (row, column), color in (
         ((11, 21), (99, 127, 149)),
         ((31, 61), (125, 221, 157)),
@@ -437,28 +459,96 @@ def test_saturated_colours_of_a_dark_scene_keep_their_hue(
     # than a palette that follows the pixel counts alone.
     assert with_share["saturated_color_error"] < without_share["saturated_color_error"]
     assert with_share["saturated_color_error"] < 3.0
-    # Dithering does not move the colours on average.
-    assert dithered["mean_color_error"] < 6.0
     assert (with_share["width"], with_share["height"], with_share["frames"]) == (160, 90, 4)
     assert with_share["duration_s"] == pytest.approx(0.2)
 
 
-def test_animation_that_is_no_longer_asked_for_is_removed_with_its_record(
-    script: ModuleType, arguments: list[str], tmp_path: Path
+def test_all_frames_of_an_animation_share_one_palette(script: ModuleType, tmp_path: Path) -> None:
+    # A magenta patch of many shades that only the last frame has.
+    frames = gradient_frames(tmp_path, last_patch=(230, 40, 200))
+
+    data = script.write_motion(frames, tmp_path / "motion.gif", settings(), 0.05)
+
+    pictures = frames_of(tmp_path / "motion.gif")
+    assert len(pictures) == data["stored_frames"] == 4
+    # All frames together show no more colours than one palette holds, although the
+    # last frame needs colours that the others do not: a palette per frame would give
+    # each frame up to 256 colours of its own.
+    colors = np.unique(np.concatenate([picture.reshape(-1, 3) for picture in pictures]), axis=0)
+    assert len(colors) <= 256
+    magenta = (colors[:, 0] > 150) & (colors[:, 1] < 60) & (colors[:, 2] > 120)
+    assert magenta.sum() >= 4
+    assert np.abs(pictures[3][60, 100] - (230, 40, 200)).max() <= 8
+    # The patches that every frame has keep one colour through the whole animation.
+    for row, column in ((11, 21), (31, 61), (51, 101)):
+        assert len({tuple(picture[row, column]) for picture in pictures}) == 1
+
+
+def test_dither_hides_the_steps_of_a_gradient_and_does_not_flicker(
+    script: ModuleType, tmp_path: Path
 ) -> None:
-    write_frames_run(tmp_path / "runs")
-    config = Path(arguments[arguments.index("--config") + 1])
-    without_motion = config.read_text(encoding="utf-8")
-    assert script.main(with_motion(arguments)) == 0
-    assets_dir = tmp_path / "assets"
-    assert (assets_dir / "motion.gif").exists()
+    frames = gradient_frames(tmp_path)
 
-    config.write_text(without_motion, encoding="utf-8")
-    assert script.main(arguments) == 0
+    script.write_motion(frames, tmp_path / "plain.gif", settings(), 0.05)
+    data = script.write_motion(
+        frames, tmp_path / "dithered.gif", settings(dither_strength=8.0), 0.05
+    )
 
-    assert not (assets_dir / "motion.gif").exists()
-    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
-    assert "motion" not in recorded
+    plain, dithered = frames_of(tmp_path / "plain.gif"), frames_of(tmp_path / "dithered.gif")
+    source = np.asarray(Image.open(frames[0]).convert("RGB")).astype(int)
+    floor = (slice(60, 90), slice(0, 160))
+
+    # The pattern mixes neighbouring colours of the palette: on the gradient the picture
+    # changes from pixel to pixel more often than without it ...
+    def changes(picture: np.ndarray) -> int:
+        return int((np.abs(np.diff(picture[floor], axis=1)).max(axis=2) > 0).sum())
+
+    assert changes(dithered[0]) > 1.2 * changes(plain[0])
+    # ... and the colours stay those of the frames on average.
+    assert np.abs(dithered[0][floor].mean(axis=(0, 1)) - source[floor].mean(axis=(0, 1))).max() < 3
+    assert data["mean_color_error"] < 8.0
+    # Only the bar at the top moves; everything below it is the same in every frame,
+    # with the pattern as without it: what stands still does not flicker.
+    for pictures in (plain, dithered):
+        for picture in pictures[1:]:
+            assert np.array_equal(picture[6:], pictures[0][6:])
+
+
+def test_frame_that_a_gif_cannot_hold_that_long_is_an_error(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path)
+
+    with pytest.raises(ValueError, match="a GIF holds at most 655.35 s"):
+        script.write_motion(frames, tmp_path / "motion.gif", settings(final_hold=700.0), 0.05)
+
+    assert not (tmp_path / "motion.gif").exists()
+
+
+def test_share_of_saturated_pixels_holds_however_many_there_are(script: ModuleType) -> None:
+    # A picture of which a third is saturated: the palette still gives the dark gradient
+    # of the rest most of its colours.
+    rows, columns = np.mgrid[0:60, 0:90]
+    base = 20 + rows + columns
+    image = np.stack([base, base + 5, base + 12], axis=2).astype(np.uint8)
+    image[:, :30] = np.stack(
+        [rows[:, :30] * 4, 255 - columns[:, :30] * 6, 40 + rows[:, :30]], axis=2
+    )
+    frame = Image.fromarray(image)
+
+    def saturated_colors(share: float) -> int:
+        palette = script.motion_palette(
+            [frame], settings(palette_pixel_step=4, saturated_share=share)
+        )
+        colors = np.array(palette.getpalette()).reshape(-1, 3)[:256]
+        return int((colors.max(axis=1) - colors.min(axis=1) > 40).sum())
+
+    # The larger the share, the more colours of the palette go to the saturated third of
+    # the picture: the share is held also where there are more saturated pixels than it
+    # asks for, and they are not simply all added.
+    none, few, quarter, most = (saturated_colors(share) for share in (0.0, 0.05, 0.25, 0.9))
+    assert none < few < quarter < most
+    assert most > 200
 
 
 @pytest.mark.parametrize(

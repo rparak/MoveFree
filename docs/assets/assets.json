@@ -84,11 +84,12 @@
         "width": 800,
         "height": 450,
         "frames": 58,
+        "stored_frames": 38,
         "duration_s": 3.9,
         "final_hold_s": 1.0,
-        "mean_color_error": 1.39172040229885,
-        "saturated_color_error": 3.678012391139007,
-        "bytes": 1295982
+        "mean_color_error": 2.4613770913154536,
+        "saturated_color_error": 4.149199690273689,
+        "bytes": 698624
       }
     }
   }

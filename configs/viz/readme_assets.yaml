@@ -29,10 +29,22 @@ motion:
   # A larger file is not written [MB].
   max_megabytes: 5.0
   # A GIF has 256 colours. All frames share one palette, built from the colours
-  # of the scene: a quarter of the pixels it is built from are the saturated
-  # ones (the blue of the robot, the green of the path, the coral of the box),
-  # which are few in a picture and would otherwise be drawn in the nearest grey.
+  # of the scene: from about palette_frames frames, every palette_pixel_step-th
+  # pixel of them, and so many of their saturated pixels that these make up a
+  # quarter of what is added. Saturated are the pixels whose largest and smallest
+  # colour channel differ by more than saturated_spread of 255 levels: the blue
+  # of the robot (about 50), the green of the path, the coral of the box, but
+  # not the blue-grey of the floor (37 at most). They are few in a picture and
+  # would otherwise be drawn in the nearest grey.
   saturated_share: 0.25
-  # The error of the palette is spread over neighbouring pixels, which hides the
-  # steps in the gradient of the floor.
-  dither: true
+  saturated_spread: 40
+  palette_frames: 10
+  palette_pixel_step: 4
+  # A fixed pattern of offsets, 8 levels of 255 from its lowest to its highest,
+  # is added to every frame before its colours are reduced to the palette. It
+  # hides the steps in the gradient of the floor and depends on the place of a
+  # pixel only, so what stands still does not flicker. Carrying the error of
+  # the palette from pixel to pixel instead changed 5 % of the still pixels from
+  # frame to frame behind the moving arm and put coloured specks on its dark
+  # links (throwaway measurement of a review).
+  dither_strength: 8.0

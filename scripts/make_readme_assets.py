@@ -17,8 +17,10 @@ Assets today:
   --mode frames``. It plays in real time, holds its last frame and starts
   again. A GIF has 256 colours; all frames share one palette, which is built
   from the colours of the scene so that the few saturated ones keep their
-  hue, and the record of the assets says how far its colours are from those
-  of the frames.
+  hue. A fixed pattern of small offsets hides the steps that the palette
+  leaves in the gradient of the floor; it depends on the place of a pixel
+  only, so what stands still does not flicker. The record of the assets says
+  how far the colours are from those of the frames.
 
 Each figure is written as a vector file (PDF) and as a PNG image, in the plot
 style of the project (``movefree.viz.plots``). ``--usetex`` sets the text with
@@ -80,15 +82,14 @@ MOTION_FILE = "motion.gif"
 GIF_TIME_UNIT = 0.01
 MILLISECONDS = 1000
 MILLISECONDS_PER_UNIT = 10
-# A GIF has at most this many colours.
+# A GIF has at most this many colours, and shows a frame for at most 65,535 hundredths
+# of a second.
 GIF_COLORS = 256
-# The palette of an animation is built from about this many of its frames, from every
-# so-many-th of their pixels, and from their saturated pixels: those whose largest and
-# smallest colour channel differ by more than this many of 255 levels. The blue of the
-# robot differs by about 50, the blue-grey of the floor by less than 40.
-PALETTE_FRAMES = 10
-PALETTE_PIXEL_STEP = 4
-SATURATED_SPREAD = 40
+GIF_MAX_FRAME_TIME_MS = 655_350
+# The dither pattern is a cell of 2 x 2 offsets, doubled this often: 8 x 8 pixels.
+_DITHER_DOUBLINGS = 2
+# The largest value of a colour channel.
+_WHITE = 255
 BYTES_PER_MEGABYTE = 1_000_000
 # Red, green and blue of a frame; a fourth channel, its opacity, is left out.
 _COLOR_CHANNELS = 3
@@ -232,31 +233,37 @@ def read_motion(
     return frames, shown, provenance
 
 
-def motion_palette(frames: list[Image.Image], saturated_share: float) -> Image.Image:
+def motion_palette(frames: list[Image.Image], motion: MotionGifConfig) -> Image.Image:
     """Builds the one palette of an animation from the colours of its frames.
 
     A palette that follows the pixel counts alone gives nearly all of its
     colours to the large, dark floor and too few to the small saturated
     things in the scene: the blue of the robot, the green of the path, the
     coral of the box. The palette is therefore built from a sample of all
-    pixels to which the saturated pixels are added so often that they make
-    up a given share of it.
+    pixels, to which saturated pixels are added until they make up a given
+    share of what was added to the sample.
 
     Args:
-        frames: The frames of the animation, in RGB.
-        saturated_share: Share of the pixels that the palette is built from
-            that are saturated ones, within [0, 1).
+        frames: The frames of the animation, in RGB; at least one.
+        motion: Settings of the animation: from how many frames and from
+            every how many-th pixel the palette is built, which pixels count
+            as saturated and their share.
 
     Returns:
-        An image in palette mode whose palette has ``GIF_COLORS`` colours.
+        An image in palette mode with a palette of at most ``GIF_COLORS``
+        colours; fewer if the frames hold fewer.
     """
-    sampled = frames[:: max(1, len(frames) // PALETTE_FRAMES)]
+    sampled = frames[:: max(1, len(frames) // motion.palette_frames)]
     pixels = np.concatenate([np.asarray(frame).reshape(-1, _COLOR_CHANNELS) for frame in sampled])
     spread = pixels.max(axis=1).astype(int) - pixels.min(axis=1)
-    saturated, rest = pixels[spread > SATURATED_SPREAD], pixels[::PALETTE_PIXEL_STEP]
-    if len(saturated) and saturated_share > 0.0:
-        repeats = round(saturated_share / (1.0 - saturated_share) * len(rest) / len(saturated))
-        rest = np.concatenate([rest, np.repeat(saturated, max(1, repeats), axis=0)])
+    saturated, rest = pixels[spread > motion.saturated_spread], pixels[:: motion.palette_pixel_step]
+    share = motion.saturated_share
+    if len(saturated) and share > 0.0:
+        # As many saturated pixels as the share asks for, taken evenly from all of them;
+        # where there are too few, they repeat.
+        wanted = round(share / (1.0 - share) * len(rest))
+        chosen = np.linspace(0, len(saturated) - 1, wanted).round().astype(int)
+        rest = np.concatenate([rest, saturated[chosen]])
     # Median cut takes an image: the pixels as a square, filled up with the last one.
     side = math.ceil(math.sqrt(len(rest)))
     square = np.concatenate([rest, np.repeat(rest[-1:], side * side - len(rest), axis=0)])
@@ -265,78 +272,105 @@ def motion_palette(frames: list[Image.Image], saturated_share: float) -> Image.I
     )
 
 
+def dither_pattern(height: int, width: int) -> np.ndarray:
+    """A fixed pattern of offsets that hides the steps of a colour gradient.
+
+    The pattern depends on the place of a pixel only (an ordered dither): two
+    frames that show the same at a pixel get the same colour there, so the
+    still parts of an animation do not flicker, as they do when the error of
+    the palette is carried from pixel to pixel.
+
+    Args:
+        height: Height of the picture [px].
+        width: Width of the picture [px].
+
+    Returns:
+        Offsets within (-0.5, 0.5), shape ``(height, width, 1)``; the same
+        for every colour channel, so that they change brightness, not hue.
+    """
+    cell = np.array([[0, 2], [3, 1]])
+    for _ in range(_DITHER_DOUBLINGS):
+        cell = np.block([[4 * cell, 4 * cell + 2], [4 * cell + 3, 4 * cell + 1]])
+    offsets = (cell + 0.5) / cell.size - 0.5
+    repeats = (math.ceil(height / len(cell)), math.ceil(width / len(cell)))
+    return np.tile(offsets, repeats)[:height, :width, None]
+
+
 def write_motion(
-    frames: list[Path],
-    target: Path,
-    *,
-    width: int,
-    frame_time: float,
-    final_hold: float,
-    dither: bool,
-    saturated_share: float,
+    frames: list[Path], target: Path, motion: MotionGifConfig, frame_time: float
 ) -> dict[str, Any]:
     """Writes frames as an animation that plays in a loop, with one palette for all frames.
 
     Args:
-        frames: Image files of the frames, all of one shape.
+        frames: Image files of the frames, all of one size; at least one.
+            They are taken as opaque.
         target: File of the animation.
-        width: Width of the animation [px].
+        motion: Settings of the animation: its width, the hold of the last
+            frame, the palette and the dither.
         frame_time: Time for which a frame is shown [s], a whole number of
             hundredths of a second.
-        final_hold: Time for which the last frame is shown longer than the
-            others before the animation starts again [s]; rounded to
-            hundredths of a second.
-        dither: Spread the error of the palette over neighbouring pixels,
-            which hides the steps of a colour gradient.
-        saturated_share: Share of saturated pixels among those that the
-            palette is built from (``motion_palette``).
 
     Returns:
-        What was written: ``width`` and ``height`` [px], the number of
-        ``frames``, the ``duration_s`` of one pass with the hold, the
-        ``final_hold_s`` as it is played, and how far the colours of the
-        animation are from those of the frames, as the mean difference of a
-        colour channel in levels of 255 over all pixels
+        What was written: ``width`` and ``height`` [px]; the number of
+        ``frames`` that are shown and of ``stored_frames`` in the file, which
+        are fewer where frames that follow each other are the same; the
+        ``duration_s`` of one pass with the hold; the ``final_hold_s`` as it
+        is played, rounded to hundredths of a second; and how far the colours
+        of the animation are from those of the frames, as the mean difference
+        of a colour channel in levels of 255 over all pixels
         (``mean_color_error``) and over the saturated ones
-        (``saturated_color_error``).
+        (``saturated_color_error``, ``None`` without any).
 
     Raises:
         OSError: If a frame cannot be read or the animation cannot be written.
-        ValueError: If the frames do not have one shape.
+        ValueError: If the frames do not have one size, or a frame would be
+            shown for longer than a GIF can hold.
     """
+    frame_ms = round(frame_time / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
+    hold_ms = round(motion.final_hold / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
+    durations = [frame_ms] * len(frames)
+    durations[-1] += hold_ms
+    if max(durations) > GIF_MAX_FRAME_TIME_MS:
+        raise ValueError(
+            f"a frame of the animation would be shown for {max(durations) / MILLISECONDS} s; "
+            f"a GIF holds at most {GIF_MAX_FRAME_TIME_MS / MILLISECONDS} s"
+        )
     images, first_size = [], None
     for frame in frames:
         with Image.open(frame) as image:
             if first_size is None:
                 first_size = image.size
-                height = round(width * image.height / image.width)
+                height = round(motion.width * image.height / image.width)
             if image.size != first_size:
                 raise ValueError(
                     f"{frame.name} has the size {image.size}, the first frame {first_size}"
                 )
-            images.append(image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS))
-    palette = motion_palette(images, saturated_share)
-    mode = Image.Dither.FLOYDSTEINBERG if dither else Image.Dither.NONE
-    quantized = [image.quantize(palette=palette, dither=mode) for image in images]
-    errors, saturated_errors = [], []
-    for image, written in zip(images, quantized, strict=True):
+            images.append(
+                image.convert("RGB").resize((motion.width, height), Image.Resampling.LANCZOS)
+            )
+    palette = motion_palette(images, motion)
+    offsets = motion.dither_strength * dither_pattern(height, motion.width)
+    quantized, errors, saturated_errors = [], [], []
+    for image in images:
         source = np.asarray(image).astype(int)
+        dithered = np.clip(np.rint(source + offsets), 0, _WHITE).astype(np.uint8)
+        written = Image.fromarray(dithered).quantize(palette=palette, dither=Image.Dither.NONE)
+        quantized.append(written)
         difference = np.abs(np.asarray(written.convert("RGB")).astype(int) - source)
         errors.append(difference.mean())
-        saturated = source.max(axis=2) - source.min(axis=2) > SATURATED_SPREAD
+        saturated = source.max(axis=2) - source.min(axis=2) > motion.saturated_spread
         if saturated.any():
             saturated_errors.append(difference[saturated].mean())
-    frame_ms = round(frame_time / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
-    hold_ms = round(final_hold / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
-    durations = [frame_ms] * len(quantized)
-    durations[-1] += hold_ms
     quantized[0].save(
         target, save_all=True, append_images=quantized[1:], duration=durations, loop=0
     )
+    with Image.open(target) as stored:
+        stored_frames = stored.n_frames
     return {
-        "width": width,
+        "width": motion.width,
         "height": height,
         "frames": len(quantized),
+        "stored_frames": stored_frames,
         "duration_s": sum(durations) / MILLISECONDS,
         "final_hold_s": hold_ms / MILLISECONDS,
         "mean_color_error": float(np.mean(errors)),
@@ -459,13 +493,7 @@ def main(argv: list[str] | None = None) -> int:
                 # that exists only if it is small enough and everything else was written.
                 frames, motion_data, motion_source = read_motion(args.runs_dir, assets.motion)
                 written = write_motion(
-                    frames,
-                    motion_draft,
-                    width=assets.motion.width,
-                    frame_time=1.0 / motion_data["frames_per_second"],
-                    final_hold=assets.motion.final_hold,
-                    dither=assets.motion.dither,
-                    saturated_share=assets.motion.saturated_share,
+                    frames, motion_draft, assets.motion, 1.0 / motion_data["frames_per_second"]
                 )
                 size = motion_draft.stat().st_size
                 if size > assets.motion.max_megabytes * BYTES_PER_MEGABYTE:

@@ -462,6 +462,12 @@ class SurveyPlotsConfig:
                 )
 
 
+# Above this share the sample of a palette would hold hardly anything but saturated pixels.
+_MAX_SATURATED_SHARE = 0.9
+# A colour channel has this many levels.
+_COLOR_LEVELS = 256
+
+
 @dataclass(frozen=True)
 class MotionGifConfig:
     """The stored run that the animated picture of a motion in the README is made from.
@@ -478,13 +484,22 @@ class MotionGifConfig:
             others, before the animation starts again [s].
         max_megabytes: Largest size of the file [MB, 10^6 bytes]; a larger
             animation is not written.
-        dither: Spread the error of the palette of 256 colours over
-            neighbouring pixels, which hides the steps of the gradient of
-            the floor at the price of a larger file.
-        saturated_share: Share of saturated pixels among the pixels that the
-            palette is built from, within [0, 1). The saturated things of a
-            scene are small; without a share of their own their colours
-            would be drawn in the nearest grey.
+        dither_strength: Size of the fixed pattern of offsets that is added
+            to every frame before its colours are reduced to the palette, in
+            levels of 255 from the lowest to the highest offset; 0 for none.
+            It hides the steps that 256 colours leave in the gradient of the
+            floor, at the price of a little noise.
+        saturated_share: Share of saturated pixels among the pixels that are
+            added to the sample from which the palette is built, within
+            [0, 0.9]. The saturated things of a scene are small; without a
+            share of their own their colours would be drawn in the nearest
+            grey.
+        saturated_spread: A pixel counts as saturated if its largest and its
+            smallest colour channel differ by more than this many of 255
+            levels.
+        palette_frames: The palette is built from about this many frames,
+            spread over the animation.
+        palette_pixel_step: Of those frames every so-many-th pixel is taken.
     """
 
     frames_run: str
@@ -493,8 +508,11 @@ class MotionGifConfig:
     frame_step: int
     final_hold: float
     max_megabytes: float
-    dither: bool
+    dither_strength: float
     saturated_share: float
+    saturated_spread: int
+    palette_frames: int
+    palette_pixel_step: int
 
     def __post_init__(self) -> None:
         if not _RUN_FOLDER.fullmatch(self.frames_run):
@@ -512,8 +530,25 @@ class MotionGifConfig:
             raise ValueError(f"final_hold must be finite and not negative, got {self.final_hold}")
         if not (math.isfinite(self.max_megabytes) and self.max_megabytes > 0.0):
             raise ValueError(f"max_megabytes must be positive and finite, got {self.max_megabytes}")
-        if not 0.0 <= self.saturated_share < 1.0:
-            raise ValueError(f"saturated_share must lie within [0, 1), got {self.saturated_share}")
+        if not 0.0 <= self.saturated_share <= _MAX_SATURATED_SHARE:
+            raise ValueError(
+                f"saturated_share must lie within [0, {_MAX_SATURATED_SHARE}], "
+                f"got {self.saturated_share}"
+            )
+        if not (math.isfinite(self.dither_strength) and self.dither_strength >= 0.0):
+            raise ValueError(
+                f"dither_strength must be finite and not negative, got {self.dither_strength}"
+            )
+        if not 0 <= self.saturated_spread < _COLOR_LEVELS:
+            raise ValueError(
+                f"saturated_spread must lie within [0, {_COLOR_LEVELS}), "
+                f"got {self.saturated_spread}"
+            )
+        if self.palette_frames < 1 or self.palette_pixel_step < 1:
+            raise ValueError(
+                "palette_frames and palette_pixel_step must be at least 1, got "
+                f"{self.palette_frames} and {self.palette_pixel_step}"
+            )
 
 
 @dataclass(frozen=True)
