@@ -329,3 +329,45 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** the owner asked for a proposal with disjoint seed ranges, split by scene. The 1,000 scenes are the scenes of the training survey, so the dataset can be compared with it path by path.
 - **Alternatives considered:** a random assignment of scenes to splits (needs another seed and a stored list).
 - **Consequences:** a proposal that the development dataset was generated with; the owner confirms it. Proposed for the final sets, which are not generated yet: scene seeds from 100,000 on for the final training and validation sets and the final test set of 1,000 scenes, and the OOD set of 1,000 scenes from `configs/scenes/ood.yaml`, so that no final scene is a development scene.
+
+## 2026-12-01 – Targets are made when a dataset is loaded; the dataset stores the waypoints
+- **Decision:** the owner confirmed "A target keeps the waypoints of its path" (2026-11-30) with two conditions. The points that are added to a path are shared out over its segments in proportion to their lengths (largest remainder; on a tie the earlier segment). A dataset stores the waypoints of every path, and `movefree.learning.load_split(..., waypoints=K)` makes the targets when it loads them; K belongs to the training config. The dataset config keeps `checked_waypoints`, the K at which the targets are checked and counted when the dataset is generated.
+- **Rationale:** decided by the owner. K is a setting of training, and a dataset that stored targets of one K would have to be generated again to change it.
+- **Alternatives considered:** targets of one K stored in the dataset next to the waypoints, as in `data/2026-11-30_2246_development`.
+- **Consequences:** replaces the sentence "A path is stored with its own waypoints as well as with its target of K waypoints" of "A dataset stores every solved path" (2026-11-30); the rest of that entry stands. Measured on `data/2026-11-30_2352_development` at K = 16: the inner waypoints of a target are 0.014 of the path length away from even spacing at the median and 0.198 at most. That dataset holds the same paths and labels as `data/2026-11-30_2246_development`, which stays as it is and is read by the code of its commit only.
+
+## 2026-12-01 – The seed of a query is a required keyword argument
+- **Decision:** the shared interface is `plan(q_start, q_goal, scene, time_budget, *, seed)`; the seed has no default.
+- **Rationale:** confirmed by the owner; see "The planner takes the seed as an argument of every query" (2026-11-30). Without a default no query can run on a seed that nobody chose.
+- **Alternatives considered:** a default seed.
+- **Consequences:** settles the open point of that entry. `docs/PROJECT.md` shows the call with a seed.
+
+## 2026-12-01 – Shortcut iterations stay at 50
+- **Decision:** `shortcut.max_iterations` stays 50.
+- **Rationale:** decided by the owner on `runs/2026-11-30_2303_shortcut_iterations` (200 training scenes, one planner seed, one query at a time). Median length ratio to the straight line and median time of the step: 1.125 and 0.080 s without shortcuts, 1.085 and 0.153 s at 25, 1.069 and 0.225 s at 50, 1.065 and 0.332 s at 100, 1.062 and 0.565 s at 200. From 25 to 50 the paths get 1.4 % shorter at the median for 0.07 s; from 50 to 100 they gain 0.4 % for another 0.11 s.
+- **Alternatives considered:** 25 (faster baseline, longer paths); 100 or 200 (hardly shorter, much slower).
+- **Consequences:** confirms the value of "Shortcut and prune: prune, 50 random shortcuts, prune" (2026-11-30). Shortcut and prune takes about three quarters of the planning time of the RRT-Connect baseline (about 0.30 s at the median), so C2 is read against a baseline that spends most of its time on shortening.
+
+## 2026-12-01 – Split confirmed; the final sets start at scene seed 100,000
+- **Decision:** the owner confirmed the split by disjoint ranges of scene seeds and the ranges of the development dataset (training 0–699, validation 700–799, development test 800–999). The final training, validation and test sets use scene seeds from 100,000 on.
+- **Rationale:** no final scene is a scene that was looked at during development.
+- **Alternatives considered:** none new; see "Splits are disjoint ranges of scene seeds" (2026-11-30).
+- **Consequences:** settles the proposal of that entry. The final sets are not generated yet.
+
+## 2026-12-01 – The 12 unsolved OOD scenes stay in the set
+- **Decision:** the 12 of 1,000 OOD scenes that RRT-Connect does not solve stay in the OOD set and count as failures of every method.
+- **Rationale:** decided by the owner. `runs/2026-11-30_2150_long_search_ood_unsolved` searched them with 200,000 samples and 5 planner seeds and solved none; nothing proves that they cannot be solved, and taking them out would fit the set to the expert.
+- **Alternatives considered:** removing them from the set; replacing them by other seeds.
+- **Consequences:** success on the OOD set is at most 98.8 % for a method that solves what RRT-Connect solves; results on the OOD set are read against that cap.
+
+## 2026-12-01 – The safety margin of the expert is set apart from that of the evaluation
+- **Decision:** a dataset config has `expert_safety_margin`, the clearance that the expert keeps when it plans the paths of a dataset. Without a value it is the safety margin of the collision config, which stays the margin of every evaluation (0.01 m). The default is unchanged. `configs/datasets/development_expert_margin.yaml` sets 0.02 m as an experiment.
+- **Rationale:** asked for by the owner as an experiment. Paths of an expert that plans at the evaluation margin pass the box at that margin (the targets of `data/2026-11-30_2352_development` have a median clearance of 10.7 mm), so a copy with a small error can fail the check; a wider expert margin leaves room.
+- **Alternatives considered:** one margin for both, as before.
+- **Consequences:** the targets of a dataset are checked at the evaluation margin, whatever the expert margin is; the manifest stores both. With an expert margin of 0.02 m the start or goal of 82 of the 1,000 development scenes is closer than that to something, and the expert plans nothing there (`data/2026-11-30_2356_development_expert_margin`). Whether the margin becomes the default, and what happens to those scenes, is the owner's decision and is open.
+
+## 2026-12-01 – Agents run one at a time; work without a review is committed as WIP
+- **Decision:** agents are run one after the other, not in parallel. Only reviewed work is committed under its own message; work that has no review yet is committed apart from it as "WIP: pending review", with the open points in `docs/PROGRESS.md`, so that a new session can continue from the repository.
+- **Rationale:** decided by the owner after two agents that ran in parallel failed on the usage limit in the middle of their work and left changes that only the session knew about.
+- **Alternatives considered:** leaving unreviewed work uncommitted in the work tree.
+- **Consequences:** adds to "Reviews in small increments" (2026-11-30). A WIP commit does not pass the commit rule of `CLAUDE.md` (review before a commit); it is reviewed afterwards, and its findings are fixed in later commits on the phase branch.

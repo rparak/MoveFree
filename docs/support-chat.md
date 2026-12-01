@@ -30,11 +30,11 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
-## Status (updated 2026-11-30)
+## Status (updated 2026-12-01)
 
 ### Current phase
 
-Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; the scenes are confirmed, the planner with the shared interface and dataset generation exist, and the development dataset is generated and reported. The owner decides on that report, on the number of shortcut iterations and on the new look of the renders before the final dataset is generated)
+Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`. Two commits on the branch are not reviewed yet, see "Open points". The owner decides on the expert margin, on the wording of the planning time and on the look of the renders before anything else is started; the final dataset is not generated)
 
 ### Phases
 
@@ -42,7 +42,7 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
-| 2. Expert, dataset and benchmark | in progress | done: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with confirmed scenes, the planner with the shared interface, dataset generation with manifest and load-time selection, the development dataset, the measurement of the shortcut iterations, scene rendering and replay in the dark look, the plot style, the README assets script. Open: (1) the owner's decisions on the development dataset report, the number of shortcut iterations and the look of the renders; then the final dataset, the images of about 20 survey scenes and the first README GIF; (2) spline and TOPP-RA, the benchmark script; (3) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
+| 2. Expert, dataset and benchmark | in progress | done: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with confirmed scenes, the planner with the shared interface, dataset generation with manifest and load-time selection, the development dataset with targets made at load time, the expert margin as a setting and the second development dataset with it, the measurement of the shortcut iterations (50 confirmed), scene rendering and replay in the dark look, the plot style, the README assets script. Not reviewed, committed as WIP: the render fixes of round two (`2d484e1`), and spline, TOPP-RA and the benchmark script (`866e9cb`, unfinished). Open: (1) the owner's decisions under "Open points"; then the final dataset, the images of about 20 survey scenes and the first README GIF; (2) review and completion of the two WIP commits; (3) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
@@ -58,24 +58,25 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 
 ### Next step
 
-- Owner: decide on the development dataset report (653 of 1,000 scenes with 2 or more classes after shortcut and prune, "under" at 6.0 %), confirm or change the number of shortcut iterations (proposal: keep 50), the split and the seed ranges of the final sets, K = 16 with targets that keep the waypoints of their path, and the seed argument of the planner interface (`docs/DECISIONS.md`).
-- Owner: confirm or change the new look of the renders (the four example images). To look at a scene in the viewer: `mjpython scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0`.
-- After that: the final dataset; the images of about 20 survey scenes and the first README GIF. Neither is made before the owner's decisions.
-- Then: spline and TOPP-RA with the limit check, the benchmark script. Playback and the drawn line switch to the timed spline when it exists.
+- Owner: the three decisions above.
+- Then, one agent at a time: the review of `2d484e1`; the review of `866e9cb` and what it leaves to finish (among it, whether the unit test of the phase table that fails when a timed trajectory exceeds a limit is there and bites); findings fixed in commits of their own.
+- After the look is confirmed: the images of about 20 survey scenes and the first README GIF. After the margin is decided: the final dataset. Neither before.
 - The experiments skill of `docs/PROJECT_STRUCTURE.md`, section 5, is due in this phase and not written yet.
 
 ### Known issues
 
 - 12 of 1,000 OOD scenes are unsolved by RRT-Connect, also with 200,000 samples, without a proof that they cannot be solved; they stay in the set and count as failures of every method (`docs/DECISIONS.md`, 2026-11-30). All have the box near the base.
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
-- 34 of the 5,000 targets of the development dataset are not accepted by the collision checker, although their paths are: they come up to 0.05 mm closer to the box than the safety margin of 10 mm at points between the samples of the first check. None touches the box.
-- "Under" is rare: 6 % of the paths, and 302 paths in the development dataset.
-- The classic renderer draws hard shadow edges with visible steps, and the floor mirrors the path as well as the robot. The Filament renderer has smooth shadows but needs its own look (`docs/BACKLOG.md`).
+- With the expert at the evaluation margin, 34 of the 5,000 targets of the development dataset are not accepted by the collision checker, although their paths are: they come up to 0.05 mm closer to the box than the safety margin of 10 mm at points between the samples of the first check. None touches the box.
+- "Under" is rare: 6 % of the paths, and 302 paths in the development dataset (251 with an expert margin of 0.02 m).
+- With an expert margin of 0.02 m, 82 of the 1,000 development scenes have a start or goal that the expert refuses; see the section on the experiment.
+- Two commits on the branch carry work that the reviewer has not seen ("Open points").
+- The classic renderer has no soft shadows. Round two (not reviewed) lightens them and averages the picture down from twice its size, and the floor no longer mirrors the path; whether the steps in the shadow edges are gone is for the owner to judge on the images. The Filament renderer has smooth shadows but needs its own look (`docs/BACKLOG.md`).
 - The rendering tests need a graphics context and are skipped on a machine without one; CI on Linux has none as it is set up, so the pictures are tested locally only. The scene composition (ghost, paths, marks, colours, framing) is tested everywhere, without drawing.
 - The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, also in the new look, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
 - The first image that a renderer draws differs from later ones; it is dropped, and images are compared with a small tolerance.
 - A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (22 OOD scenes; the slowest scene took 8.4 s); a reachable goal costs a few hundredths of a second.
-- Shortcut and prune costs about three times the search at 50 iterations, so its iteration count moves C2; the value is measured in a stored run now and waits for the owner's decision.
+- Shortcut and prune costs about three times the search at 50 iterations, so its iteration count moves C2; the owner keeps 50 (`docs/DECISIONS.md`, 2026-12-01).
 - The planning and generation times stored in the survey runs and in the dataset were taken under parallel load and are not benchmark timings; the shortcut measurement ran one query at a time on an otherwise quiet machine, but is one run on one machine.
 - `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The checker refuses any other collision shape. Reporting the issue upstream is in `docs/BACKLOG.md`.
 - Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points; the resulting requirement is in the phase 2 row of the phase table.
@@ -140,3 +141,10 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-30 – A dataset stores every solved path; which paths are used is chosen at load time
 - 2026-11-30 – A target keeps the waypoints of its path
 - 2026-11-30 – Splits are disjoint ranges of scene seeds
+- 2026-12-01 – Targets are made when a dataset is loaded; the dataset stores the waypoints
+- 2026-12-01 – The seed of a query is a required keyword argument
+- 2026-12-01 – Shortcut iterations stay at 50
+- 2026-12-01 – Split confirmed; the final sets start at scene seed 100,000
+- 2026-12-01 – The 12 unsolved OOD scenes stay in the set
+- 2026-12-01 – The safety margin of the expert is set apart from that of the evaluation
+- 2026-12-01 – Agents run one at a time; work without a review is committed as WIP
