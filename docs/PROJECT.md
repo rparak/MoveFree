@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | Item | Choice |
 | --- | --- |
 | Robot | UR5e (6 DOF), model from MuJoCo Menagerie |
-| Simulator | MuJoCo 4.x |
+| Simulator | MuJoCo 4.0.1 |
 | Task | motion from a random configuration A to B; both are sampled from restricted joint ranges, such that the straight joint-space motion between them is collision-free without the obstacle |
 | Obstacles | one random box placed on the direct path: on the tool position of the straight joint-space motion from A to B, so that every scene needs a way around it (size, orientation and place on the path are random); the box may float |
 | Floor | the plane z = 0 under the robot base, a collision object in every scene |
@@ -204,7 +204,7 @@ The main uncertainty is CVAE tuning (posterior collapse, coverage of homotopy cl
 
 ## Tech Stack and Interface
 
-- **Simulation:** `mujoco` (pinned to `>=4.0,<5`), UR5e model from MuJoCo Menagerie
+- **Simulation:** `mujoco` (pinned to `==4.0.1`, the version that every stored result was made with), UR5e model from MuJoCo Menagerie
 - **Time parametrization:** `toppra`
 - **Learning:** PyTorch
 - **Configuration:** YAML (`PyYAML`) loaded into typed dataclasses

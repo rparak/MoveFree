@@ -35,7 +35,7 @@ movefree/
 ├── NOTICE                        # attributions, incl. third-party models
 ├── CHANGELOG.md                  # changes per release (from first release)
 ├── CONTRIBUTING.md               # how to set up, test and contribute (from first release)
-├── pyproject.toml                # dependencies, Ruff, pytest (mujoco>=4.0,<5)
+├── pyproject.toml                # dependencies, Ruff, pytest (mujoco==4.0.1, toppra==0.6.3)
 ├── .gitignore
 │
 ├── .github/workflows/ci.yml      # Ruff + unit tests on every push and pull request; integration tests on pull requests to main and pushes to main

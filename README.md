@@ -20,7 +20,7 @@ The question is how much faster a learned model plans than RRT-Connect, and what
 
 - Python 3.11 or newer
 - macOS on Apple Silicon (native arm64, no Rosetta) or Linux
-- MuJoCo 4.x, installed from PyPI as a dependency
+- MuJoCo 4.0.1, installed from PyPI as a dependency. The version is pinned exactly: every stored result was made with it, and a later release is taken up only on purpose
 - A C compiler: `toppra` is pinned to 0.6.3, which is built from source at install time (on macOS: `xcode-select --install`)
 
 ## Install
