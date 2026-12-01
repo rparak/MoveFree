@@ -123,9 +123,11 @@
         "stored_frames": 38,
         "duration_s": 3.9,
         "final_hold_s": 1.0,
-        "mean_color_error": 2.4613770913154536,
-        "saturated_color_error": 4.149199690273689,
-        "bytes": 698624
+        "palette_colors": 256,
+        "mean_color_error": 1.5607822318007663,
+        "p99_color_error": 9.0,
+        "max_color_error": 19,
+        "bytes": 760820
       }
     }
   }

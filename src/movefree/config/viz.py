@@ -462,8 +462,6 @@ class SurveyPlotsConfig:
                 )
 
 
-# Above this share the sample of a palette would hold hardly anything but saturated pixels.
-_MAX_SATURATED_SHARE = 0.9
 # A colour channel has this many levels.
 _COLOR_LEVELS = 256
 
@@ -488,18 +486,16 @@ class MotionGifConfig:
             to every frame before its colours are reduced to the palette, in
             levels of 255 from the lowest to the highest offset; 0 for none.
             It hides the steps that 256 colours leave in the gradient of the
-            floor, at the price of a little noise.
-        saturated_share: Share of saturated pixels among the pixels that are
-            added to the sample from which the palette is built, within
-            [0, 0.9]. The saturated things of a scene are small; without a
-            share of their own their colours would be drawn in the nearest
-            grey.
-        saturated_spread: A pixel counts as saturated if its largest and its
-            smallest colour channel differ by more than this many of 255
-            levels.
+            floor, at the price of a fine texture.
         palette_frames: The palette is built from about this many frames,
             spread over the animation.
-        palette_pixel_step: Of those frames every so-many-th pixel is taken.
+        palette_count_exponent: Power of the pixel count with which a colour
+            counts when most of the palette is made, within [0, 1]. At 1 the
+            palette follows the pixel counts and the large floor takes nearly
+            all of it; at 0 every colour counts once.
+        palette_outlier_colors: Number of palette entries that are filled
+            with the colours that are furthest from the rest of the palette,
+            which bounds the largest colour error; below 256.
     """
 
     frames_run: str
@@ -509,10 +505,9 @@ class MotionGifConfig:
     final_hold: float
     max_megabytes: float
     dither_strength: float
-    saturated_share: float
-    saturated_spread: int
     palette_frames: int
-    palette_pixel_step: int
+    palette_count_exponent: float
+    palette_outlier_colors: int
 
     def __post_init__(self) -> None:
         if not _RUN_FOLDER.fullmatch(self.frames_run):
@@ -530,24 +525,22 @@ class MotionGifConfig:
             raise ValueError(f"final_hold must be finite and not negative, got {self.final_hold}")
         if not (math.isfinite(self.max_megabytes) and self.max_megabytes > 0.0):
             raise ValueError(f"max_megabytes must be positive and finite, got {self.max_megabytes}")
-        if not 0.0 <= self.saturated_share <= _MAX_SATURATED_SHARE:
+        if not (
+            math.isfinite(self.dither_strength) and 0.0 <= self.dither_strength < _COLOR_LEVELS
+        ):
             raise ValueError(
-                f"saturated_share must lie within [0, {_MAX_SATURATED_SHARE}], "
-                f"got {self.saturated_share}"
+                f"dither_strength must lie within [0, {_COLOR_LEVELS}), got {self.dither_strength}"
             )
-        if not (math.isfinite(self.dither_strength) and self.dither_strength >= 0.0):
+        if self.palette_frames < 1:
+            raise ValueError(f"palette_frames must be at least 1, got {self.palette_frames}")
+        if not 0.0 <= self.palette_count_exponent <= 1.0:
             raise ValueError(
-                f"dither_strength must be finite and not negative, got {self.dither_strength}"
+                f"palette_count_exponent must lie within [0, 1], got {self.palette_count_exponent}"
             )
-        if not 0 <= self.saturated_spread < _COLOR_LEVELS:
+        if not 0 <= self.palette_outlier_colors < _COLOR_LEVELS:
             raise ValueError(
-                f"saturated_spread must lie within [0, {_COLOR_LEVELS}), "
-                f"got {self.saturated_spread}"
-            )
-        if self.palette_frames < 1 or self.palette_pixel_step < 1:
-            raise ValueError(
-                "palette_frames and palette_pixel_step must be at least 1, got "
-                f"{self.palette_frames} and {self.palette_pixel_step}"
+                f"palette_outlier_colors must lie within [0, {_COLOR_LEVELS}), "
+                f"got {self.palette_outlier_colors}"
             )
 
 

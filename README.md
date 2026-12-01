@@ -14,7 +14,7 @@ MoveFree is an open-source Python library that plans collision-free motions of a
 
 The question is how much faster a learned model plans than RRT-Connect, and what success rate it keeps. Scope, methods, success criteria and the evaluation protocol are in [docs/PROJECT.md](docs/PROJECT.md).
 
-> **Status: pre-alpha, phase 2 (expert, dataset and benchmark) in progress.** The configuration loader, the model download, the random scene generator, the scene encoding, the collision checker, the RRT-Connect search, shortcut and prune, the homotopy labels, the scene survey, the RRT-Connect planner with the shared interface, dataset generation, the spline with its collision recheck, the time parametrization with TOPP-RA, the benchmark script for RRT-Connect, and the rendering and replay of scenes work. The learned models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Status: pre-alpha, phase 2 of 5 (expert, dataset and benchmark) done.** The scene generator, the collision checker, the RRT-Connect planner with shortcut and prune, the homotopy labels, the scene survey, dataset generation, the spline with its collision recheck, the time parametrization with TOPP-RA, the benchmark script for RRT-Connect, and the rendering and replay of scenes work. The learned models (phases 3 and 4) are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -141,6 +141,8 @@ The motion that is played is the timed trajectory, in real time; a path without 
 
 A dataset holds expert paths for the scenes of a scene config: every scene is planned with several planner seeds, and every solved path is stored with its homotopy class, its scene seed and its planner seed. The scenes are split by scene seed, so no scene is in two sets.
 
+The expert plans the paths of a dataset with a safety margin of 0.02 m, twice the 0.01 m with which paths are evaluated, so that a model that copies a path with a small error still passes the evaluation; this margin is for dataset generation only.
+
 ```bash
 python scripts/generate_dataset.py --config configs/datasets/development.yaml --name development
 ```
@@ -169,7 +171,7 @@ The run folder under `runs/` holds one line per query in `queries.jsonl` and the
 
 ## Scenes and homotopy classes
 
-Every scene has one box on the direct motion from start to goal, so every query needs a way around it. A survey plans 1,000 scenes with 5 planner seeds each and labels how the tool passes the box. The numbers and the runs are in [docs/PROGRESS.md](docs/PROGRESS.md).
+Every scene has one box on the direct motion from start to goal, so every query needs a way around it. At the start and at the goal the robot keeps 0.02 m from the box, from the floor and between its own links. A survey plans 1,000 scenes with 5 planner seeds each and labels how the tool passes the box. The numbers and the runs are in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ![Shares of the homotopy classes among the raw RRT-Connect paths of the training and the OOD scenes](docs/assets/survey_passage_shares.png)
 
@@ -188,7 +190,7 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | File | Content |
 | --- | --- |
 | `configs/robots/ur5e.yaml` | MJCF path, model source, joint names, position, velocity and acceleration limits, start and goal ranges, collision model, reachability test, end effector |
-| `configs/scenes/train.yaml` | in-distribution scenes: size, yaw and place of the box on the direct path from start to goal; rejection of unreachable goals |
+| `configs/scenes/train.yaml` | in-distribution scenes: size, yaw and place of the box on the direct path from start to goal; clearance at start and goal; rejection of unreachable goals |
 | `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
 | `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
 | `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit, shortcut iterations |

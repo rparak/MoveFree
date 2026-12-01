@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-expert-dataset`; nothing is pushed. The scenes keep 0.02 m at start and goal (option A), the expert of a dataset plans at 0.02 m, the surveys and the development dataset are made again with that, the spline, TOPP-RA and the benchmark are reviewed, and the first evaluation run of RRT-Connect is stored. Open are the owner's confirmations under "Open points" and the final dataset)
+Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** The work is on the branch `phase-2-expert-dataset`, which is not pushed; the owner pushes it, opens the pull request and merges it after CI is green. Phase 3 (IL models) starts after that. The final dataset is not generated.
 
 ### Phases
 
@@ -42,7 +42,7 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
-| 2. Expert, dataset and benchmark | in progress | done and reviewed: RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m (option A), the planner with the shared interface, dataset generation with an expert margin of 0.02 m, targets made at load time, the development dataset, the measurement of the shortcut iterations (50 confirmed), the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay in the confirmed look with the spline and the timed trajectory, the plot style, the README assets script with the animation. Made with that code and stored: the surveys, the development dataset, the first evaluation run of RRT-Connect, the README assets. Open: (1) the owner's confirmations under "Open points"; (2) the final dataset, final test set and OOD set from scene seed 100,000 on; (3) the experiments skill |
+| 2. Expert, dataset and benchmark | done, pending the pull request | RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay with the spline and the timed trajectory, the plot style, the README assets with the animation and the direct-path figure, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments; the tests and Ruff are green locally |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
@@ -59,21 +59,22 @@ Phase 2 – Expert, dataset and benchmark (in progress on the branch `phase-2-ex
 
 ### Next step
 
-- Owner: the confirmations above. The push of the branch and its pull request come at the end of the phase (`CLAUDE.md`).
-- Then: the final dataset and the final test and OOD sets from scene seed 100,000 on; neither is generated yet.
-- The experiments skill of `docs/PROJECT_STRUCTURE.md`, section 5, is due in this phase and not written yet.
+- Owner: push `phase-2-expert-dataset`, open the pull request, merge it after CI is green.
+- Then phase 3: on the owner's word the final dataset and the final test and OOD sets from scene seed 100,000 on (not generated yet), a repeat of the baseline evaluation on a quiet machine, the MSE baseline and the CVAE on the development dataset first. Procedures: `.claude/skills/experiments/SKILL.md`.
 
 ### Known issues
 
-- 8 of 1,000 OOD scenes (seeds 0–999, with option A) are unsolved by RRT-Connect without a proof that they cannot be solved; they stay in the set and count as failures of every method (`docs/DECISIONS.md`). Before option A they were 12, also with 200,000 samples.
+- 8 of 1,000 OOD scenes (seeds 0–999) are unsolved by RRT-Connect, also with 200,000 samples (`runs/2026-12-01_1805_long_search_ood_unsolved`), without a proof that they cannot be solved; they stay in the set and count as failures of every method, which caps the OOD success rate on these seeds at 99.2 % (`docs/DECISIONS.md`, 2026-12-01).
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
 - "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths.
 - The classic renderer has no soft shadows; shadows are lightened and the picture is averaged down from twice its size. In the viewer window an edge of the box shows through a ghost in front of it. The Filament renderer stays out (`docs/BACKLOG.md`).
-- The rendering tests need a graphics context and are skipped on a machine without one; CI on Linux has none as it is set up, so the pictures are tested locally only. The scene composition (ghost, paths, marks, colours, framing) is tested everywhere, without drawing.
+- CI has not run on this branch, which is not pushed. What it meets for the first time: (1) the rendering tests need a graphics context and are skipped on a machine without one, which the Linux runners are as CI is set up, so the pictures, the three-pass composite, the frames of a motion and the images of survey scenes are tested on macOS only, and only locally, since the macOS runner runs the unit tests alone; (2) the unit tests that put scenes together without drawing (`tests/unit/viz`) and those that import `toppra` and Pillow run on the runners for the first time; (3) `toppra` 0.6.3 has no wheel for either runner and is built from source, as on `main` before, but there it was never imported; (4) the integration job runs on the pull request only; locally the integration tests take 4.5 minutes with the rendering tests and the unit tests 1 minute, against limits of 30 and 20 minutes; (5) a few tests compare numbers that depend on the platform to tight tolerances, such as the limit share of a slowed trajectory to 1e-4 and the colours of a palette that Pillow cuts.
 - The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
 - The first image that a renderer draws differs from later ones; it is dropped, and images are compared with a small tolerance.
 - A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (17 OOD scenes in `runs/2026-12-01_1510_survey_ood`; the slowest scene took 9.8 s to generate); a reachable goal costs a few hundredths of a second.
 - Shortcut and prune costs about three times the search at 50 iterations, so its iteration count moves C2; the owner keeps 50 (`docs/DECISIONS.md`, 2026-12-01).
+- The times of the first evaluation run (`runs/2026-12-01_1723_evaluation_development_rrt_connect`) come from one run on a machine that was loaded (a load average of about 2.7 at its start, read once and not stored with the run); they are a first baseline, not the numbers for C2, which need a run on a quiet machine.
+- C2 asks for a median planning time of IL-Hybrid at least 5 times lower than that of RRT-Connect. With the median of that run, 0.289 s, IL-Hybrid has a median budget of about 0.058 s for sampling, check, repair and fallback together; the search of RRT-Connect alone takes 0.072 s at the median.
 - The planning and generation times stored in the survey runs and in the dataset were taken under parallel load and are not benchmark timings; the shortcut measurement ran one query at a time on an otherwise quiet machine, but is one run on one machine.
 - `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The checker refuses any other collision shape. Reporting the issue upstream is in `docs/BACKLOG.md`.
 - TOPP-RA (toppra 0.6.3) holds the limits at its gridpoints only; the post-processing plans for 98 % of the limits, checks every trajectory densely and slows one down that still exceeds a limit. A slowed trajectory is not time-optimal along its path.
@@ -149,3 +150,6 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-01 – Render look confirmed: matte floor, only the box edges that the camera sees
 - 2026-12-01 – The expert plans datasets with a margin of 0.02 m; scenes keep 0.02 m at start and goal
 - 2026-12-01 – The README animation is written with Pillow, with one palette built from the scene
+- 2026-12-01 – The 8 unsolved OOD scenes of the scenes with option A stay in the set
+- 2026-12-01 – Confirmed by the owner: benchmark rules, survey margin, Pillow, viewer window
+- 2026-12-01 – The palette of the README animation covers small things; every pixel gets its nearest entry

@@ -20,11 +20,12 @@ Assets today:
   one planned motion, made from the frames of a run of ``scripts/replay.py
   --mode frames``. It plays in real time, holds its last frame and starts
   again. A GIF has 256 colours; all frames share one palette, which is built
-  from the colours of the scene so that the few saturated ones keep their
-  hue. A fixed pattern of small offsets hides the steps that the palette
-  leaves in the gradient of the floor; it depends on the place of a pixel
-  only, so what stands still does not flicker. The record of the assets says
-  how far the colours are from those of the frames.
+  from the colours of the scene so that small things keep their colour, and
+  every pixel gets the palette entry that is exactly nearest to it. A fixed
+  pattern of small offsets hides the steps that the palette leaves in the
+  gradient of the floor; it depends on the place of a pixel only, so what
+  stands still does not flicker. The record of the assets says how far the
+  colours are from those of the frames.
 
 Each figure is written as a vector file (PDF) and as a PNG image, in the plot
 style of the project (``movefree.viz.plots``). ``--usetex`` sets the text with
@@ -99,6 +100,9 @@ GIF_MAX_FRAME_TIME_MS = 655_350
 _DITHER_DOUBLINGS = 2
 # The largest value of a colour channel.
 _WHITE = 255
+# The nearest palette entries are looked up for this many colours at a time.
+_NEAREST_CHUNK = 4096
+_P99 = 99.0
 BYTES_PER_MEGABYTE = 1_000_000
 # Red, green and blue of a frame; a fourth channel, its opacity, is left out.
 _COLOR_CHANNELS = 3
@@ -288,43 +292,85 @@ def read_direct_path(
     return image, shown, provenance
 
 
-def motion_palette(frames: list[Image.Image], motion: MotionGifConfig) -> Image.Image:
+def motion_palette(frames: list[np.ndarray], motion: MotionGifConfig) -> np.ndarray:
     """Builds the one palette of an animation from the colours of its frames.
 
-    A palette that follows the pixel counts alone gives nearly all of its
-    colours to the large, dark floor and too few to the small saturated
-    things in the scene: the blue of the robot, the green of the path, the
-    coral of the box. The palette is therefore built from a sample of all
-    pixels, to which saturated pixels are added until they make up a given
-    share of what was added to the sample.
+    A palette that follows the pixel counts gives nearly all of its colours
+    to the large, dark floor and none to small things: the blue of the robot,
+    its grey links, the box in a shadow. Two things are done about that. The
+    colours are weighted by their pixel counts to a power below 1, so that a
+    rare colour counts for more; a median cut of that gives most of the
+    palette. The rest of the palette is filled with the colours of the frames
+    that are furthest from every entry so far, one after the other, which
+    bounds how far any colour of the frames is from the palette.
 
     Args:
-        frames: The frames of the animation, in RGB; at least one.
-        motion: Settings of the animation: from how many frames and from
-            every how many-th pixel the palette is built, which pixels count
-            as saturated and their share.
+        frames: The frames of the animation, each of shape ``(rows, columns,
+            3)`` with 8 bits per channel; at least one.
+        motion: Settings of the animation: from how many frames the palette
+            is built, the power of the pixel counts and the number of
+            entries for the furthest colours.
 
     Returns:
-        An image in palette mode with a palette of at most ``GIF_COLORS``
-        colours; fewer if the frames hold fewer.
+        The colours of the palette, shape ``(n, 3)`` with ``n <= GIF_COLORS``;
+        fewer if the frames hold fewer colours.
     """
     sampled = frames[:: max(1, len(frames) // motion.palette_frames)]
-    pixels = np.concatenate([np.asarray(frame).reshape(-1, _COLOR_CHANNELS) for frame in sampled])
-    spread = pixels.max(axis=1).astype(int) - pixels.min(axis=1)
-    saturated, rest = pixels[spread > motion.saturated_spread], pixels[:: motion.palette_pixel_step]
-    share = motion.saturated_share
-    if len(saturated) and share > 0.0:
-        # As many saturated pixels as the share asks for, taken evenly from all of them;
-        # where there are too few, they repeat.
-        wanted = round(share / (1.0 - share) * len(rest))
-        chosen = np.linspace(0, len(saturated) - 1, wanted).round().astype(int)
-        rest = np.concatenate([rest, saturated[chosen]])
-    # Median cut takes an image: the pixels as a square, filled up with the last one.
-    side = math.ceil(math.sqrt(len(rest)))
-    square = np.concatenate([rest, np.repeat(rest[-1:], side * side - len(rest), axis=0)])
-    return Image.fromarray(square.reshape(side, side, _COLOR_CHANNELS)).quantize(
-        colors=GIF_COLORS, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE
+    pixels = np.concatenate([frame.reshape(-1, _COLOR_CHANNELS) for frame in sampled])
+    colors, counts = np.unique(pixels, axis=0, return_counts=True)
+    if len(colors) <= GIF_COLORS:
+        return colors
+    weights = np.maximum(1, np.rint(counts**motion.palette_count_exponent)).astype(int)
+    weighted = np.repeat(colors, weights, axis=0)
+    # Median cut takes an image: the colours as a square, filled up with the last one.
+    side = math.ceil(math.sqrt(len(weighted)))
+    square = np.concatenate(
+        [weighted, np.repeat(weighted[-1:], side * side - len(weighted), axis=0)]
     )
+    cut = Image.fromarray(square.reshape(side, side, _COLOR_CHANNELS)).quantize(
+        colors=GIF_COLORS - motion.palette_outlier_colors,
+        method=Image.Quantize.MEDIANCUT,
+        dither=Image.Dither.NONE,
+    )
+    used = len(cut.getcolors())
+    palette = np.array(cut.getpalette()[: used * _COLOR_CHANNELS]).reshape(-1, _COLOR_CHANNELS)
+    # The colour that is furthest from the palette joins it, until the palette is full.
+    points = colors.astype(np.int64)
+    distance = _squared_distances(points, palette).min(axis=1)
+    while len(palette) < GIF_COLORS and distance.max() > 0:
+        furthest = int(distance.argmax())
+        palette = np.concatenate([palette, points[furthest : furthest + 1]])
+        distance = np.minimum(distance, ((points - points[furthest]) ** 2).sum(axis=1))
+    return palette.astype(np.uint8)
+
+
+def nearest_palette_indices(picture: np.ndarray, palette: np.ndarray) -> np.ndarray:
+    """Gives every pixel of a picture the entry of a palette that is nearest to its colour.
+
+    Nearest by the sum of the squared differences of the three channels,
+    exactly: the lookup of Pillow does not tell entries apart that lie within
+    a few levels of each other, which leaves steps in a gradient.
+
+    Args:
+        picture: Shape ``(rows, columns, 3)``, 8 bits per channel.
+        palette: Colours of shape ``(n, 3)`` with ``n <= 256``.
+
+    Returns:
+        The index of the nearest entry for every pixel, shape ``(rows,
+        columns)``, 8 bits.
+    """
+    colors, inverse = np.unique(picture.reshape(-1, _COLOR_CHANNELS), axis=0, return_inverse=True)
+    nearest = np.empty(len(colors), dtype=np.uint8)
+    for start in range(0, len(colors), _NEAREST_CHUNK):
+        chunk = colors[start : start + _NEAREST_CHUNK]
+        nearest[start : start + _NEAREST_CHUNK] = _squared_distances(chunk, palette).argmin(axis=1)
+    return nearest[inverse.reshape(-1)].reshape(picture.shape[:2])
+
+
+def _squared_distances(colors: np.ndarray, palette: np.ndarray) -> np.ndarray:
+    """Squared distance of every colour to every entry of a palette, shape ``(m, n)``."""
+    difference = colors.astype(np.int64)[:, None, :] - palette.astype(np.int64)[None, :, :]
+    return (difference**2).sum(axis=2)
 
 
 def dither_pattern(height: int, width: int) -> np.ndarray:
@@ -340,8 +386,9 @@ def dither_pattern(height: int, width: int) -> np.ndarray:
         width: Width of the picture [px].
 
     Returns:
-        Offsets within (-0.5, 0.5), shape ``(height, width, 1)``; the same
-        for every colour channel, so that they change brightness, not hue.
+        Offsets within (-0.5, 0.5) with a mean of zero over every cell of 8 x
+        8 pixels, shape ``(height, width, 1)``; the same for every colour
+        channel, so that they change brightness, not hue.
     """
     cell = np.array([[0, 2], [3, 1]])
     for _ in range(_DITHER_DOUBLINGS):
@@ -370,17 +417,21 @@ def write_motion(
         ``frames`` that are shown and of ``stored_frames`` in the file, which
         are fewer where frames that follow each other are the same; the
         ``duration_s`` of one pass with the hold; the ``final_hold_s`` as it
-        is played, rounded to hundredths of a second; and how far the colours
-        of the animation are from those of the frames, as the mean difference
-        of a colour channel in levels of 255 over all pixels
-        (``mean_color_error``) and over the saturated ones
-        (``saturated_color_error``, ``None`` without any).
+        is played, rounded to hundredths of a second; the number of
+        ``palette_colors``; and how far the colours of the animation are from
+        those of the frames, as the largest difference of a colour channel of
+        a pixel in levels of 255: its mean (``mean_color_error``), its 99th
+        percentile (``p99_color_error``) and its maximum
+        (``max_color_error``) over all pixels of all frames.
 
     Raises:
         OSError: If a frame cannot be read or the animation cannot be written.
-        ValueError: If the frames do not have one size, or a frame would be
-            shown for longer than a GIF can hold.
+        ValueError: If there is no frame, the frames do not have one size,
+            the animation would have no height, or a frame would be shown for
+            longer than a GIF can hold.
     """
+    if not frames:
+        raise ValueError("an animation needs at least one frame")
     frame_ms = round(frame_time / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
     hold_ms = round(motion.final_hold / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
     durations = [frame_ms] * len(frames)
@@ -390,46 +441,48 @@ def write_motion(
             f"a frame of the animation would be shown for {max(durations) / MILLISECONDS} s; "
             f"a GIF holds at most {GIF_MAX_FRAME_TIME_MS / MILLISECONDS} s"
         )
-    images, first_size = [], None
+    pictures, first_size = [], None
     for frame in frames:
         with Image.open(frame) as image:
             if first_size is None:
                 first_size = image.size
                 height = round(motion.width * image.height / image.width)
+                if height < 1:
+                    raise ValueError(
+                        f"at a width of {motion.width} px the animation would have no height"
+                    )
             if image.size != first_size:
                 raise ValueError(
                     f"{frame.name} has the size {image.size}, the first frame {first_size}"
                 )
-            images.append(
-                image.convert("RGB").resize((motion.width, height), Image.Resampling.LANCZOS)
-            )
-    palette = motion_palette(images, motion)
+            resized = image.convert("RGB").resize((motion.width, height), Image.Resampling.LANCZOS)
+            pictures.append(np.asarray(resized))
+    palette = motion_palette(pictures, motion)
     offsets = motion.dither_strength * dither_pattern(height, motion.width)
-    quantized, errors, saturated_errors = [], [], []
-    for image in images:
-        source = np.asarray(image).astype(int)
-        dithered = np.clip(np.rint(source + offsets), 0, _WHITE).astype(np.uint8)
-        written = Image.fromarray(dithered).quantize(palette=palette, dither=Image.Dither.NONE)
-        quantized.append(written)
-        difference = np.abs(np.asarray(written.convert("RGB")).astype(int) - source)
-        errors.append(difference.mean())
-        saturated = source.max(axis=2) - source.min(axis=2) > motion.saturated_spread
-        if saturated.any():
-            saturated_errors.append(difference[saturated].mean())
-    quantized[0].save(
-        target, save_all=True, append_images=quantized[1:], duration=durations, loop=0
-    )
+    written, errors = [], []
+    for picture in pictures:
+        dithered = np.clip(np.rint(picture + offsets), 0, _WHITE).astype(np.uint8)
+        indices = nearest_palette_indices(dithered, palette)
+        image = Image.frombytes("P", (motion.width, height), indices.tobytes())
+        image.putpalette(palette.tobytes())
+        written.append(image)
+        # Against the frame itself, not against the frame with the pattern on it.
+        errors.append(np.abs(palette[indices].astype(int) - picture).max(axis=2).ravel())
+    written[0].save(target, save_all=True, append_images=written[1:], duration=durations, loop=0)
     with Image.open(target) as stored:
         stored_frames = stored.n_frames
+    errors = np.concatenate(errors)
     return {
         "width": motion.width,
         "height": height,
-        "frames": len(quantized),
+        "frames": len(written),
         "stored_frames": stored_frames,
         "duration_s": sum(durations) / MILLISECONDS,
         "final_hold_s": hold_ms / MILLISECONDS,
-        "mean_color_error": float(np.mean(errors)),
-        "saturated_color_error": float(np.mean(saturated_errors)) if saturated_errors else None,
+        "palette_colors": len(palette),
+        "mean_color_error": float(errors.mean()),
+        "p99_color_error": float(np.percentile(errors, _P99)),
+        "max_color_error": int(errors.max()),
     }
 
 

@@ -228,10 +228,9 @@ MOTION = {
     "final_hold": 0.5,
     "max_megabytes": 1.0,
     "dither_strength": 0.0,
-    "saturated_share": 0.25,
-    "saturated_spread": 40,
     "palette_frames": 10,
-    "palette_pixel_step": 1,
+    "palette_count_exponent": 0.5,
+    "palette_outlier_colors": 64,
 }
 
 
@@ -299,7 +298,7 @@ def test_motion_is_an_animation_of_the_frames_that_loops_and_holds_its_end(
     data = recorded["motion"]["data"]
     # Every second of the seven frames at 20 frames per second: frames 0, 2, 4 and 6 at
     # 10 frames per second, and the last one for half a second longer.
-    color_errors = (data.pop("mean_color_error"), data.pop("saturated_color_error"))
+    color_errors = [data.pop(f"{name}_color_error") for name in ("mean", "p99", "max")]
     assert data == {
         "scene_seed": 8,
         "planner_seed": 0,
@@ -312,11 +311,14 @@ def test_motion_is_an_animation_of_the_frames_that_loops_and_holds_its_end(
         "stored_frames": 4,
         "duration_s": 0.9,
         "final_hold_s": 0.5,
+        "palette_colors": data["palette_colors"],
         "bytes": (assets_dir / "motion.gif").stat().st_size,
     }
-    # Two colours in the frames, a dark grey and a green: the palette holds both, so the
-    # animation shows them as they are, up to the blur of the smaller picture.
-    assert all(0.0 <= error < 6.0 for error in color_errors)
+    # Two colours in the frames, a dark grey and a green, and the few between them where
+    # the smaller picture blurs the rim of the bar: the palette holds them all, so the
+    # animation shows the frames as they are.
+    assert color_errors == [0.0, 0.0, 0]
+    assert 2 <= data["palette_colors"] <= 256
     with Image.open(assets_dir / "motion.gif") as animation:
         assert animation.size == (32, 18)
         assert animation.info["loop"] == 0
@@ -397,7 +399,9 @@ def test_frame_time_of_a_whole_number_of_hundredths_is_written_exactly(
     assert durations == [120, 120, 120]
 
 
-def gradient_frames(tmp_path: Path, last_patch: tuple[int, int, int] | None = None) -> list[Path]:
+def gradient_frames(
+    tmp_path: Path, last_patch: tuple[int, int, int] | None = None, count: int = 4
+) -> list[Path]:
     """Frames of a dark gradient with thousands of shades, like the floor of a scene.
 
     Three small patches have the colours of the robot, the path and the box.
@@ -406,18 +410,16 @@ def gradient_frames(tmp_path: Path, last_patch: tuple[int, int, int] | None = No
     rows, columns = np.mgrid[0:90, 0:160]
     base = 20 + 0.8 * rows + 0.3 * columns
     frames = []
-    for index in range(4):
+    for index in range(count):
         image = np.stack([base, base + columns % 16, base + 10 + rows % 16], axis=2)
         image[0:6, 30 * index : 30 * index + 20] = (230, 230, 230)
         image[10:13, 20:23] = (99, 127, 149)
         image[30:33, 60:63] = (125, 221, 157)
         image[50:53, 100:103] = (184, 101, 91)
-        if last_patch is not None and index == 3:
+        if last_patch is not None and index == count - 1:
             # A patch of many shades of one colour, which only the last frame has.
-            shades = (rows[60:90, 100:160] - 60)[..., None] * 3 + (columns[60:90, 100:160] - 100)[
-                ..., None
-            ]
-            image[60:90, 100:160] = np.clip(np.array(last_patch) - shades, 0, 255)
+            shades = 3 * (rows[60:90, 100:160] - 60) + (columns[60:90, 100:160] - 100)
+            image[60:90, 100:160] = np.clip(np.array(last_patch) - shades[..., None], 0, 255)
         file = tmp_path / f"frame_{index:04d}.png"
         mpl_image.imsave(file, image.astype(np.uint8))
         frames.append(file)
@@ -438,30 +440,65 @@ def frames_of(file: Path) -> list[np.ndarray]:
     return pictures
 
 
-def test_saturated_colours_of_a_dark_scene_keep_their_hue(
+def sources_of(frames: list[Path]) -> list[np.ndarray]:
+    return [np.asarray(Image.open(frame).convert("RGB")).astype(int) for frame in frames]
+
+
+def test_small_things_of_a_dark_scene_keep_their_colours(
     script: ModuleType, tmp_path: Path
 ) -> None:
     frames = gradient_frames(tmp_path)
 
-    with_share = script.write_motion(frames, tmp_path / "share.gif", settings(), 0.05)
-    without_share = script.write_motion(
-        frames, tmp_path / "plain.gif", settings(saturated_share=0.0), 0.05
+    data = script.write_motion(frames, tmp_path / "motion.gif", settings(), 0.05)
+    by_counts = script.write_motion(
+        frames,
+        tmp_path / "counts.gif",
+        settings(palette_count_exponent=1.0, palette_outlier_colors=0),
+        0.05,
     )
 
-    # The three patches are in the animation in their own colours.
-    picture = frames_of(tmp_path / "share.gif")[0]
+    # The three patches of nine pixels each are in the animation in their own colours,
+    # although the gradient around them has thousands of shades.
+    picture = frames_of(tmp_path / "motion.gif")[0]
     for (row, column), color in (
         ((11, 21), (99, 127, 149)),
         ((31, 61), (125, 221, 157)),
         ((51, 101), (184, 101, 91)),
     ):
-        assert np.abs(picture[row, column] - color).max() <= 4
-    # A share of the palette for the saturated pixels brings them closer to the frames
-    # than a palette that follows the pixel counts alone.
-    assert with_share["saturated_color_error"] < without_share["saturated_color_error"]
-    assert with_share["saturated_color_error"] < 3.0
-    assert (with_share["width"], with_share["height"], with_share["frames"]) == (160, 90, 4)
-    assert with_share["duration_s"] == pytest.approx(0.2)
+        assert np.abs(picture[row, column] - color).max() <= 2
+    # No colour of the frames is far from the palette; a palette that follows the pixel
+    # counts alone leaves the rare colours far away.
+    assert data["max_color_error"] <= 8
+    assert by_counts["max_color_error"] > 2 * data["max_color_error"]
+    assert data["palette_colors"] == 256
+    assert (data["width"], data["height"], data["frames"]) == (160, 90, 4)
+    assert data["duration_s"] == pytest.approx(0.2)
+
+
+def test_colour_errors_are_those_of_the_animation_against_its_frames(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path)
+
+    # With a pattern on it, so that the picture that is mapped is not the frame itself.
+    data = script.write_motion(
+        frames, tmp_path / "motion.gif", settings(dither_strength=12.0), 0.05
+    )
+
+    errors = np.concatenate(
+        [
+            np.abs(shown - source).max(axis=2).ravel()
+            for shown, source in zip(
+                frames_of(tmp_path / "motion.gif"), sources_of(frames), strict=True
+            )
+        ]
+    )
+    assert data["mean_color_error"] == pytest.approx(errors.mean())
+    assert data["p99_color_error"] == pytest.approx(np.percentile(errors, 99))
+    assert data["max_color_error"] == errors.max()
+    # The pattern is in these numbers: without it they are smaller.
+    plain = script.write_motion(frames, tmp_path / "plain.gif", settings(), 0.05)
+    assert plain["mean_color_error"] < data["mean_color_error"]
 
 
 def test_all_frames_of_an_animation_share_one_palette(script: ModuleType, tmp_path: Path) -> None:
@@ -485,29 +522,105 @@ def test_all_frames_of_an_animation_share_one_palette(script: ModuleType, tmp_pa
         assert len({tuple(picture[row, column]) for picture in pictures}) == 1
 
 
+def test_palette_is_built_from_frames_spread_over_the_animation(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path, last_patch=(230, 40, 200), count=6)
+    pictures = [picture.astype(np.uint8) for picture in sources_of(frames)]
+
+    every_frame = script.motion_palette(pictures, settings(palette_frames=6))
+    one_frame = script.motion_palette(pictures, settings(palette_frames=1))
+
+    def magenta(palette: np.ndarray) -> int:
+        return int(((palette[:, 0] > 150) & (palette[:, 1] < 60) & (palette[:, 2] > 120)).sum())
+
+    # From every frame the palette knows the patch of the last one; from one frame, the
+    # first, it does not.
+    assert magenta(every_frame) >= 4 and magenta(one_frame) == 0
+    assert every_frame.shape == (256, 3) and every_frame.dtype == np.uint8
+
+    # Entries for the furthest colours bring the worst-covered colour closer.
+    def worst(palette: np.ndarray) -> int:
+        colors = np.unique(np.concatenate([p.reshape(-1, 3) for p in pictures]), axis=0)
+        return int(script._squared_distances(colors, palette).min(axis=1).max())
+
+    without = script.motion_palette(pictures, settings(palette_frames=6, palette_outlier_colors=0))
+    assert worst(every_frame) < worst(without)
+
+
+def test_every_pixel_gets_the_palette_entry_that_is_nearest(script: ModuleType) -> None:
+    rng = np.random.default_rng(0)
+    # Entries that lie a level or two apart, which a coarse lookup would mix up.
+    base = rng.integers(0, 250, size=(64, 3))
+    palette = np.concatenate([base, base + [1, 0, 2], base + [3, 2, 0], base + [0, 4, 1]]).astype(
+        np.uint8
+    )
+    picture = rng.integers(0, 256, size=(40, 50, 3)).astype(np.uint8)
+    picture[0, :20] = palette[:20]
+
+    indices = script.nearest_palette_indices(picture, palette)
+
+    assert indices.shape == (40, 50) and indices.dtype == np.uint8
+    distances = ((picture[:, :, None, :].astype(int) - palette[None, None].astype(int)) ** 2).sum(
+        axis=3
+    )
+    chosen = np.take_along_axis(distances, indices[..., None].astype(int), axis=2)[..., 0]
+    assert np.array_equal(chosen, distances.min(axis=2))
+    # A colour that is in the palette is shown as itself.
+    assert np.array_equal(palette[indices[0, :20]], palette[:20])
+
+
+def test_dither_pattern_is_fixed_zero_mean_and_the_same_for_every_channel(
+    script: ModuleType,
+) -> None:
+    pattern = script.dither_pattern(20, 37)
+
+    assert pattern.shape == (20, 37, 1)
+    cell = pattern[:8, :8, 0]
+    # A cell of 8 x 8 with 64 different offsets within (-0.5, 0.5) and a mean of zero,
+    # repeated over the picture, also where the picture is not a whole number of cells.
+    assert len(np.unique(cell)) == 64
+    assert cell.min() > -0.5 and cell.max() < 0.5
+    assert cell.mean() == pytest.approx(0.0, abs=1e-12)
+    assert np.array_equal(pattern[8:16, 8:16, 0], cell)
+    assert np.array_equal(pattern[16:20, 32:37, 0], cell[:4, :5])
+    # Neighbours differ: it is a pattern across the picture, not a slope.
+    assert np.abs(np.diff(cell, axis=1)).min() > 0.0
+    assert np.array_equal(script.dither_pattern(20, 37), pattern)
+
+
 def test_dither_hides_the_steps_of_a_gradient_and_does_not_flicker(
     script: ModuleType, tmp_path: Path
 ) -> None:
     frames = gradient_frames(tmp_path)
+    # Few colours, so that the gradient has steps to hide.
+    few = {"palette_outlier_colors": 0, "palette_count_exponent": 1.0}
+    rows, columns = np.mgrid[0:90, 0:160]
+    for index, frame in enumerate(frames):
+        shade = 60 + columns // 2
+        image = np.stack([shade, shade, shade], axis=2)
+        image[:, :16] = 0
+        image[:, 144:] = 255
+        image[0:6, 30 * index : 30 * index + 20] = (230, 40, 40)
+        mpl_image.imsave(frame, image.astype(np.uint8))
+    source = sources_of(frames)[0]
 
-    script.write_motion(frames, tmp_path / "plain.gif", settings(), 0.05)
-    data = script.write_motion(
-        frames, tmp_path / "dithered.gif", settings(dither_strength=8.0), 0.05
+    script.write_motion(frames, tmp_path / "plain.gif", settings(**few), 0.05)
+    script.write_motion(
+        frames, tmp_path / "dithered.gif", settings(dither_strength=16.0, **few), 0.05
     )
 
     plain, dithered = frames_of(tmp_path / "plain.gif"), frames_of(tmp_path / "dithered.gif")
-    source = np.asarray(Image.open(frames[0]).convert("RGB")).astype(int)
-    floor = (slice(60, 90), slice(0, 160))
-
-    # The pattern mixes neighbouring colours of the palette: on the gradient the picture
-    # changes from pixel to pixel more often than without it ...
-    def changes(picture: np.ndarray) -> int:
-        return int((np.abs(np.diff(picture[floor], axis=1)).max(axis=2) > 0).sum())
-
-    assert changes(dithered[0]) > 1.2 * changes(plain[0])
-    # ... and the colours stay those of the frames on average.
-    assert np.abs(dithered[0][floor].mean(axis=(0, 1)) - source[floor].mean(axis=(0, 1))).max() < 3
-    assert data["mean_color_error"] < 8.0
+    grey = (slice(20, 90), slice(16, 144))
+    # The pattern is a pattern of brightness: grey stays grey.
+    assert np.array_equal(dithered[0][grey][..., 0], dithered[0][grey][..., 1])
+    assert np.array_equal(dithered[0][grey][..., 0], dithered[0][grey][..., 2])
+    # It changes the picture, and leaves its brightness as it is on average.
+    assert not np.array_equal(dithered[0], plain[0])
+    assert abs(dithered[0][grey].mean() - source[grey].mean()) < 1.0
+    # Black stays black and white stays white up to the size of the pattern: nothing
+    # wraps around at the ends of the range.
+    assert dithered[0][20:, :16].max() <= 8 and dithered[0][20:, 144:].min() >= 247
     # Only the bar at the top moves; everything below it is the same in every frame,
     # with the pattern as without it: what stands still does not flicker.
     for pictures in (plain, dithered):
@@ -515,41 +628,64 @@ def test_dither_hides_the_steps_of_a_gradient_and_does_not_flicker(
             assert np.array_equal(picture[6:], pictures[0][6:])
 
 
-def test_frame_that_a_gif_cannot_hold_that_long_is_an_error(
+def test_frames_that_repeat_are_stored_once_and_shown_for_their_whole_time(
     script: ModuleType, tmp_path: Path
 ) -> None:
+    frames = gradient_frames(tmp_path)
+    # The robot rests at the start: the first frame three times.
+    resting = [frames[0], frames[0], frames[0], *frames[1:]]
+
+    data = script.write_motion(resting, tmp_path / "motion.gif", settings(final_hold=0.2), 0.05)
+
+    assert (data["frames"], data["stored_frames"]) == (6, 4)
+    assert (data["duration_s"], data["final_hold_s"]) == (pytest.approx(0.5), 0.2)
+    with Image.open(tmp_path / "motion.gif") as animation:
+        durations = []
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            durations.append(animation.info["duration"])
+    assert durations == [150, 50, 50, 250]
+
+
+def test_animation_that_cannot_be_written_is_an_error(script: ModuleType, tmp_path: Path) -> None:
     frames = gradient_frames(tmp_path)
 
     with pytest.raises(ValueError, match="a GIF holds at most 655.35 s"):
         script.write_motion(frames, tmp_path / "motion.gif", settings(final_hold=700.0), 0.05)
+    with pytest.raises(ValueError, match="at least one frame"):
+        script.write_motion([], tmp_path / "motion.gif", settings(), 0.05)
+    wide = tmp_path / "wide.png"
+    mpl_image.imsave(wide, np.zeros((2, 400, 3)))
+    with pytest.raises(ValueError, match="would have no height"):
+        script.write_motion([wide], tmp_path / "motion.gif", settings(width=3), 0.05)
+    mpl_image.imsave(frames[2], np.zeros((40, 50, 3)))
+    with pytest.raises(ValueError, match="frame_0002.png has the size"):
+        script.write_motion(frames, tmp_path / "motion.gif", settings(), 0.05)
 
     assert not (tmp_path / "motion.gif").exists()
 
 
-def test_share_of_saturated_pixels_holds_however_many_there_are(script: ModuleType) -> None:
-    # A picture of which a third is saturated: the palette still gives the dark gradient
-    # of the rest most of its colours.
-    rows, columns = np.mgrid[0:60, 0:90]
-    base = 20 + rows + columns
-    image = np.stack([base, base + 5, base + 12], axis=2).astype(np.uint8)
-    image[:, :30] = np.stack(
-        [rows[:, :30] * 4, 255 - columns[:, :30] * 6, 40 + rows[:, :30]], axis=2
+def test_failed_animation_leaves_no_new_figure_of_the_direct_motion(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    # Assets with an animation and a figure exist. Then the figure comes from a run with
+    # another image, and the animation from a run that lacks a frame.
+    write_frames_run(tmp_path / "runs")
+    write_direct_run(tmp_path / "runs")
+    figure = {"run": DIRECT_RUN, "scene_seed": 8}
+    assert script.main(with_direct_path(with_motion(arguments), figure)) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    mpl_image.imsave(
+        tmp_path / "runs" / DIRECT_RUN / "figures" / "scene_0008.png", np.ones((9, 16, 3))
     )
-    frame = Image.fromarray(image)
+    (tmp_path / "runs" / FRAMES_RUN / "frames" / "scene_0008" / "frame_0004.png").unlink()
 
-    def saturated_colors(share: float) -> int:
-        palette = script.motion_palette(
-            [frame], settings(palette_pixel_step=4, saturated_share=share)
-        )
-        colors = np.array(palette.getpalette()).reshape(-1, 3)[:256]
-        return int((colors.max(axis=1) - colors.min(axis=1) > 40).sum())
+    assert script.main(arguments) == 1
 
-    # The larger the share, the more colours of the palette go to the saturated third of
-    # the picture: the share is held also where there are more saturated pixels than it
-    # asks for, and they are not simply all added.
-    none, few, quarter, most = (saturated_colors(share) for share in (0.0, 0.05, 0.25, 0.9))
-    assert none < few < quarter < most
-    assert most > 200
+    # Nothing was replaced, although the new figure had been read already, and no draft
+    # of it is left.
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
 
 
 @pytest.mark.parametrize(

@@ -165,11 +165,10 @@ def motion_gif(**changes: object) -> dict:
         "frame_step": 1,
         "final_hold": 1.0,
         "max_megabytes": 5.0,
-        "dither_strength": 8.0,
-        "saturated_share": 0.25,
-        "saturated_spread": 40,
+        "dither_strength": 3.0,
         "palette_frames": 10,
-        "palette_pixel_step": 4,
+        "palette_count_exponent": 0.5,
+        "palette_outlier_colors": 64,
     }
     return {"survey_plots": surveys, "motion": motion | changes, "direct_path": None}
 
@@ -200,8 +199,9 @@ def test_motion_of_the_readme_names_a_run_a_scene_and_the_size_of_the_animation(
     assert config.motion.frames_run == "2026-12-01_1500_readme_motion"
     assert (config.motion.scene_seed, config.motion.width, config.motion.frame_step) == (8, 800, 1)
     assert (config.motion.final_hold, config.motion.max_megabytes) == (1.0, 5.0)
-    assert (config.motion.dither_strength, config.motion.saturated_share) == (8.0, 0.25)
-    assert (config.motion.saturated_spread, config.motion.palette_frames) == (40, 10)
+    assert (config.motion.dither_strength, config.motion.palette_frames) == (3.0, 10)
+    assert config.motion.palette_count_exponent == 0.5
+    assert config.motion.palette_outlier_colors == 64
 
 
 @pytest.mark.parametrize(
@@ -213,11 +213,11 @@ def test_motion_of_the_readme_names_a_run_a_scene_and_the_size_of_the_animation(
         ({"frame_step": 0}, "width and frame_step must be at least 1"),
         ({"final_hold": -0.5}, "final_hold must be finite and not negative"),
         ({"max_megabytes": 0.0}, "max_megabytes must be positive and finite"),
-        ({"saturated_share": 0.95}, "saturated_share must lie within"),
-        ({"dither_strength": -1.0}, "dither_strength must be finite and not negative"),
-        ({"saturated_spread": 256}, "saturated_spread must lie within"),
-        ({"palette_frames": 0}, "palette_frames and palette_pixel_step must be at least 1"),
-        ({"palette_pixel_step": 0}, "palette_frames and palette_pixel_step must be at least 1"),
+        ({"dither_strength": -1.0}, "dither_strength must lie within"),
+        ({"dither_strength": 300.0}, "dither_strength must lie within"),
+        ({"palette_frames": 0}, "palette_frames must be at least 1"),
+        ({"palette_count_exponent": 1.5}, "palette_count_exponent must lie within"),
+        ({"palette_outlier_colors": 256}, "palette_outlier_colors must lie within"),
     ],
 )
 def test_invalid_motion_of_the_readme_is_rejected(changes: dict, message: str) -> None:

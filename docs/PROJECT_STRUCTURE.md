@@ -61,15 +61,17 @@ movefree/
 │
 ├── configs/
 │   ├── robots/ur5e.yaml          # MJCF path, joint names, limits, start/goal ranges, collision model, reachability test, end effector
-│   ├── collision/checker.yaml    # joint step of segment checks, safety margin
-│   ├── scenes/train.yaml         # in-distribution ranges of the box on the direct path
+│   ├── collision/checker.yaml    # joint step of segment checks, safety margin of the evaluation (0.01 m), clearance cutoff
+│   ├── scenes/train.yaml         # in-distribution ranges of the box on the direct path; clearance at start and goal (0.02 m)
 │   ├── scenes/ood.yaml           # out-of-distribution ranges
-│   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, spline, TOPP-RA, 5 s limit
+│   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, 5 s limit
+│   ├── planners/postprocessing.yaml # the post-processing of every method: spline refits, TOPP-RA gridpoints and margin, limit check
 │   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
 │   ├── training/cvae.yaml        # model hyperparameters, device (cpu / mps / cuda)
-│   ├── datasets/development.yaml # development dataset: scene config, planner seeds, waypoints per target, splits by scene seed
+│   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
+│   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
-│   └── viz/readme_assets.yaml    # the stored runs that the README figures are made from
+│   └── viz/readme_assets.yaml    # the stored runs that the README figures, the animation and the direct-path figure are made from
 │
 ├── src/movefree/
 │   ├── config/                   # YAML loading into typed dataclasses, validation
@@ -77,10 +79,10 @@ movefree/
 │   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask)
 │   ├── collision/                # shared collision checker on a separate MjData, reachability proof
 │   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, path resampling, local repair
-│   ├── optim/                    # spline with recheck, TOPP-RA
+│   ├── optim/                    # spline with recheck, TOPP-RA with the dense limit check, the post-processing that all methods share
 │   ├── learning/                 # dataset (generation, manifest, loading with a path selection), MSE baseline, CVAE, training
 │   ├── hybrid/                   # IL-Hybrid planner
-│   ├── bench/                    # benchmark, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
+│   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
 │   └── viz/                      # scene rendering (goal ghost, paths, direction marks, camera framing), planning for display, playback, plots; movefree.mplstyle is the one plot style
 │
 ├── scripts/
@@ -90,9 +92,9 @@ movefree/
 │   ├── generate_dataset.py       # parallel and resumable, writes every solved path and a manifest
 │   ├── measure_shortcut.py       # path length against time for several numbers of shortcut iterations, writes a run
 │   ├── train.py
-│   ├── evaluate.py               # benchmark for all methods, pass/fail against C1–C5
-│   ├── replay.py                 # renders scenes with a planned path: images or frames into a run, or a viewer window (mjpython on macOS)
-│   ├── make_readme_assets.py     # regenerates every README figure from stored runs into docs/assets/
+│   ├── evaluate.py               # benchmark of one method on one scene set, judged by the evaluation; the verdict on C1–C5 joins with the learned methods
+│   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
+│   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/
 │   ├── make_support_chat.py      # builds docs/support-chat.md from PROJECT, PROGRESS, DECISIONS
 │   └── repro_mujoco_box_capsule.py # plain-MuJoCo reproduction of a distance issue, for an upstream report
 │
@@ -105,12 +107,12 @@ movefree/
 ├── data/<YYYY-MM-DD_HHMM>_<name>/ # not in git; config, commit, environment, queries.jsonl, <split>.npz, manifest.json (written last)
 └── runs/<YYYY-MM-DD_HHMM>_<name>/ # not in git
     ├── config.yaml               # resolved configuration
-    ├── git_commit.txt
-    ├── dataset_version.txt
+    ├── git_commit.txt            # the commit, and whether the work tree differed from it
     ├── environment.json          # CPU/GPU, RAM, OS, library versions
-    ├── metrics.json
-    ├── logs/
-    └── figures/
+    ├── queries.jsonl             # surveys and benchmarks: one line per finished query
+    ├── figures/ or frames/       # rendered images
+    ├── dataset_version.txt       # from phase 3: runs that use a dataset
+    └── metrics.json              # written last; a run without it is unfinished
 ```
 
 ---
@@ -262,12 +264,14 @@ Replaced by code instead of skills: collision testing → fixtures + CI; benchma
 - Robotics checks: joint limits, units, seeds, vectorization, no parameters outside `configs/`.
 - Collision or planner changes: run the integration tests on fixtures.
 
-**experiments**
-- Develop on the small dataset and the 200-scene test set; use the full sets only for final results.
-- Every dataset gets a `manifest.json`; every run gets its own folder with config, commit, dataset version and environment.
+**experiments** (`.claude/skills/experiments/SKILL.md`)
+- A number is reported only from a stored run or a dataset manifest; a cited run comes from a clean work tree, made from a clean checkout while the main tree is edited.
+- Develop on the development dataset (scene seeds 0–999, split by scene) and the 200-scene test set; the final sets start at scene seed 100,000 and are used only for final results.
+- Scenes keep 0.02 m at start and goal; the expert of a dataset plans at 0.02 m; evaluation, baseline, IL-Hybrid repair and surveys use 0.01 m.
+- Every dataset gets a `manifest.json`; every run gets its own folder with config, commit and environment, and records the dataset version it used.
+- Evaluation only through `scripts/evaluate.py`, following the protocol in `PROJECT.md`; timing runs on a quiet machine, with nothing else running.
+- Agents run one at a time; long jobs that are not timing runs may run in the background.
 - CVAE: watch posterior collapse (sample variance, homotopy coverage); select models by validation success rate.
-- Evaluation only through `scripts/evaluate.py`, following the protocol in `PROJECT.md`.
-- Long runs are started in the evening and use all CPU cores.
 
 ---
 
@@ -308,7 +312,7 @@ A list of findings sorted by severity: file, line, problem, suggested fix.
 
 1. **One writes, the others read.** Fixes are always made by the main agent.
 2. **The experiment-runner writes only to `data/` and `runs/`.**
-3. **Only independent tasks run in parallel:** seeds, ablations, dataset sizes.
+3. **Agents run one at a time** (`docs/DECISIONS.md`, 2026-12-01). Independent work such as seeds, ablations or dataset sizes is spread over the worker processes of a script, not over agents.
 4. **Every agent receives a complete brief** (what, where, expected output).
 5. **Only the main agent maintains project status**, via project-manager.
 

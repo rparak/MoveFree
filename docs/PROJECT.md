@@ -174,6 +174,8 @@ Reported for information, not a criterion: the IL-Hybrid planning time against t
 - RRT-Connect and the collision checks run single-threaded.
 - IL inference is reported separately on CPU and on GPU; IL-Hybrid is reported on CPU, so it is directly comparable to RRT-Connect.
 - The first queries (warm-up) are excluded from timing; times are wall-clock per query.
+- A valid path that arrives after the time limit is a failure and is counted apart. A planner that raises an exception fails that query only; the exception is logged with its traceback, counted apart and stated prominently in the report.
+- A run whose times are reported is made on a machine that does nothing else; the load of the machine is noted with the result.
 
 **Ablations:**
 
@@ -198,7 +200,7 @@ The project has six phases, roughly 10–15 working days in total at full time w
 
 The main uncertainty is CVAE tuning (posterior collapse, coverage of homotopy classes), which can add 2–4 days. A buffer of about 20 % is recommended.
 
-**Status as of this document:** the environment is set up (MuJoCo 4.0.1; the UR5e model from MuJoCo Menagerie loads). The next step is phase 0.
+**Status:** see `docs/PROGRESS.md`.
 
 ## Tech Stack and Interface
 
@@ -206,15 +208,15 @@ The main uncertainty is CVAE tuning (posterior collapse, coverage of homotopy cl
 - **Time parametrization:** `toppra`
 - **Learning:** PyTorch
 - **Configuration:** YAML (`PyYAML`) loaded into typed dataclasses
-- **Numerics and visualization:** NumPy, SciPy, matplotlib, MuJoCo viewer
+- **Numerics and visualization:** NumPy, SciPy, matplotlib, Pillow (the animation of the README), MuJoCo viewer
 - **Quality:** Ruff, pytest, GitHub Actions CI
 
 All three methods share the same interface:
 
 ```python
 result = planner.plan(q_start, q_goal, scene, time_budget=5.0, seed=0)
-# result.trajectory, result.status, result.planning_time,
-# result.duration, result.min_clearance
+# result.path, result.trajectory, result.status, result.planning_time,
+# result.step_times, result.duration, result.min_clearance
 ```
 
 The seed is an argument of every query, because every method draws random numbers (`docs/DECISIONS.md`, 2026-11-30).
