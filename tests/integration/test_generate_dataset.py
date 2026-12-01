@@ -154,13 +154,8 @@ def test_expert_margin_changes_the_paths_but_not_the_scenes(
             for query in map(json.loads, lines)
         }
     assert inputs["careful"] == inputs["plain"]
-    # A start or a goal that is closer than 2 cm to the box, the floor or the robot itself
-    # cannot be planned by the careful expert; nothing else fails.
-    assert set(careful["statistics"]["queries"]["by_status"]) <= {
-        "success",
-        "invalid_start",
-        "invalid_goal",
-    }
+    # The scenes keep 2 cm at start and goal, so the careful expert refuses no query.
+    assert set(careful["statistics"]["queries"]["by_status"]) == {"success"}
 
 
 def test_interrupted_generation_is_resumed_and_gives_the_same_dataset(

@@ -74,6 +74,7 @@ def test_valid_scene_config_is_loaded() -> None:
         (("max_pair_attempts",), 0, "max_pair_attempts must be at least 1"),
         (("max_size_attempts",), 0, "max_size_attempts must be at least 1"),
         (("endpoint_clearance",), -0.01, "endpoint_clearance must be finite and not negative"),
+        (("endpoint_clearance",), float("inf"), "expected a finite number"),
         (("max_size_attempts",), 2.5, "expected int, got float"),
         (("obstacle_count",), {"min": 1, "max": 3}, "unknown key"),
     ],

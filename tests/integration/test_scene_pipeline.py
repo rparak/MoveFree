@@ -78,7 +78,7 @@ def test_scene_has_one_box_from_the_configured_ranges(generated: Generated) -> N
 def test_scenes_are_valid_for_an_independent_checker(
     generated: Generated, ur5e: RobotConfig, collision_config: CollisionConfig, repo_root: Path
 ) -> None:
-    _, _, scenes = generated
+    config, _, scenes = generated
     empty_model = build_scene_model(ur5e, (), repo_root)
     empty = CollisionChecker(
         empty_model, RobotModel.from_model(empty_model, ur5e), collision_config
@@ -91,7 +91,12 @@ def test_scenes_are_valid_for_an_independent_checker(
 
         for q in (q_start, q_goal):
             assert np.all(q >= robot.start_goal_lower) and np.all(q <= robot.start_goal_upper)
-            assert checker.check_config(q).free
+            measured = checker.check_config(q)
+            assert measured.free
+            # At start and goal the robot keeps 2 cm from the box, the floor and itself:
+            # the margin with which the expert of a dataset plans.
+            assert measured.min_distance >= config.endpoint_clearance - 1e-9
+            assert config.endpoint_clearance == 0.02
         # Without the box the direct motion is free; the box blocks it, and not by a hair.
         assert empty.is_segment_free(q_start, q_goal)
         direct = checker.check_segment(q_start, q_goal)
@@ -107,11 +112,11 @@ def test_start_and_goal_clear_the_obstacle_by_independent_geometry(
     capsule_obstacle_clearance: Callable[[mujoco.MjModel, np.ndarray], float],
 ) -> None:
     # Not through CollisionChecker: no capsule link may pass through or come near the box.
-    _, _, scenes = generated
+    config, _, scenes = generated
     for scene, _ in scenes:
         model = build_scene_model(ur5e, scene.obstacles, repo_root)
         for q in (np.array(scene.q_start), np.array(scene.q_goal)):
-            assert capsule_obstacle_clearance(model, q) >= collision_config.safety_margin - 1e-9
+            assert capsule_obstacle_clearance(model, q) >= config.endpoint_clearance - 1e-9
 
 
 def test_box_holds_the_tool_position_of_the_direct_motion(

@@ -79,7 +79,6 @@ from matplotlib import image as mpl_image
 from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
 from movefree.config import (
     CollisionConfig,
-    ConfigError,
     PostProcessingConfig,
     RenderConfig,
     RobotConfig,
@@ -88,7 +87,6 @@ from movefree.config import (
     load_config,
     to_data,
 )
-from movefree.robots.model import RobotModelError
 from movefree.scenes import SceneGenerationError, SceneGenerator
 from movefree.viz import (
     DirectMotion,
@@ -571,7 +569,9 @@ def main(argv: list[str] | None = None) -> int:
             run_dir = create_run(
                 args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT
             )
-    except (ConfigError, ReplayError, RobotModelError, RunError) as err:
+    # Config and robot model errors are ValueErrors, and so is a scene config that the
+    # generator refuses.
+    except (ReplayError, RunError, ValueError) as err:
         logger.error("error: %s", err)
         return 1
 

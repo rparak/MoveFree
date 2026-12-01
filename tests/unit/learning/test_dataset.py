@@ -270,8 +270,14 @@ def test_expert_with_a_larger_margin_keeps_its_paths_further_from_the_box(
     scenes = from_dict(SceneConfig, arm3_scenes() | {"endpoint_clearance": 0.04})
     careful = DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, 0.04, fixtures_root)
 
+    plain = DatasetWorker(arm3, scenes, COLLISION, PLANNER, WAYPOINTS, None, fixtures_root)
+
     records = [item for seed in range(6) for item in careful.generate(seed, (0, 1, 2))]
 
+    # The margin of the expert changes how it plans, not the scenes it plans in: they are
+    # those of an expert with the evaluation margin on the same scene config.
+    same_scenes = [item for seed in range(6) for item in plain.generate(seed, (0,))]
+    assert [item.scene_input for item in records[::3]] == [item.scene_input for item in same_scenes]
     solved = [item for item in records if item.status == "success"]
     assert len(solved) >= 6
     for item in solved:

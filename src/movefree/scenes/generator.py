@@ -116,13 +116,20 @@ class SceneGenerator:
             RobotModelError: If the robot model is missing or does not match
                 the robot config.
             ValueError: If the endpoint clearance of the scene config is
-                smaller than the safety margin of the collision checker.
+                smaller than the safety margin of the collision checker, or
+                not smaller than its clearance cutoff.
         """
         if scene.endpoint_clearance < collision.safety_margin:
             raise ValueError(
                 f"endpoint_clearance of the scene config ({scene.endpoint_clearance} m) must "
                 f"not be smaller than the safety margin of the collision checker "
                 f"({collision.safety_margin} m): a start or a goal would not be collision-free"
+            )
+        if scene.endpoint_clearance >= collision.clearance_cutoff:
+            raise ValueError(
+                f"endpoint_clearance of the scene config ({scene.endpoint_clearance} m) must "
+                f"be smaller than the clearance cutoff of the collision checker "
+                f"({collision.clearance_cutoff} m), up to which distances are measured"
             )
         self._robot_config = robot
         self._scene_config = scene

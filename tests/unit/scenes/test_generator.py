@@ -234,6 +234,7 @@ def test_direct_motion_is_free_without_the_obstacle_and_blocked_by_it(
 
 def test_start_and_goal_keep_the_endpoint_clearance_by_independent_geometry(
     generated: Generated,
+    arm3_scenes: Callable[[], dict],
     arm3: RobotConfig,
     fixtures_root: Path,
     oracle: Callable[..., object],
@@ -247,8 +248,12 @@ def test_start_and_goal_keep_the_endpoint_clearance_by_independent_geometry(
             # Not through the checker: obstacle, floor and the arm itself. The scenes
             # keep 2 cm there, twice the safety margin of the checker.
             closest.append(oracle(model, q, arm3.mount_bodies).smallest)
+    # The clearance of the scene config of the test arm, as the generator of the scenes
+    # was given it.
     assert min(closest) >= ENDPOINT_CLEARANCE - 1e-9
-    assert 2.0 * COLLISION.safety_margin == ENDPOINT_CLEARANCE
+    assert (
+        2.0 * COLLISION.safety_margin == ENDPOINT_CLEARANCE == arm3_scenes()["endpoint_clearance"]
+    )
 
 
 def test_endpoint_clearance_decides_which_scenes_are_kept(
@@ -290,11 +295,48 @@ def test_endpoint_clearance_decides_which_scenes_are_kept(
     )
 
 
-def test_endpoint_clearance_below_the_safety_margin_is_refused(
+def test_endpoint_clearance_must_lie_between_the_margin_and_the_cutoff_of_the_checker(
     make_generator: MakeGenerator,
 ) -> None:
     with pytest.raises(ValueError, match="must not be smaller than the safety margin"):
         make_generator(endpoint_clearance=COLLISION.safety_margin / 2.0)
+    with pytest.raises(ValueError, match="must be smaller than the clearance cutoff"):
+        make_generator(endpoint_clearance=COLLISION.clearance_cutoff)
+    # The margin itself is allowed: start and goal are then just collision-free.
+    make_generator(endpoint_clearance=COLLISION.safety_margin)
+
+
+def test_pair_too_close_without_the_box_is_dropped_before_a_box_is_drawn(
+    make_generator: MakeGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    generator = make_generator()
+    usual, usual_rejections = generator.generate_with_rejections(3)
+    asked, boxes = [], []
+    endpoint_checker = generator._empty_endpoint_checker
+    is_free = endpoint_checker.is_free
+    build = generator_module.build_scene_model
+
+    def refuse_the_first_pair(q: np.ndarray) -> bool:
+        asked.append(q)
+        # The start of the first pair that gets this far counts as too close to the floor.
+        return len(asked) > 1 and is_free(q)
+
+    monkeypatch.setattr(endpoint_checker, "is_free", refuse_the_first_pair)
+    monkeypatch.setattr(
+        generator_module, "build_scene_model", lambda *args: boxes.append(1) or build(*args)
+    )
+
+    scene, rejections = generator.generate_with_rejections(3)
+
+    # The pair is counted with the pairs that are blocked without the obstacle, no box
+    # was built for it, and the scene of the seed is that of a later pair.
+    assert asked
+    assert (scene.q_start, scene.q_goal) != (usual.q_start, usual.q_goal)
+    assert rejections.pairs_blocked_without_obstacle >= 1
+    assert rejections.pairs_blocked_without_obstacle + rejections.pairs_without_obstacle > (
+        usual_rejections.pairs_blocked_without_obstacle + usual_rejections.pairs_without_obstacle
+    )
+    assert len(boxes) == 1 + rejections.obstacles_at_start_or_goal
 
 
 def test_obstacle_holds_the_tool_position_at_the_middle_of_the_direct_motion(
