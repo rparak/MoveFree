@@ -124,10 +124,11 @@
         "duration_s": 3.9,
         "final_hold_s": 1.0,
         "palette_colors": 256,
-        "mean_color_error": 1.5607822318007663,
-        "p99_color_error": 9.0,
-        "max_color_error": 19,
-        "bytes": 760820
+        "mean_color_error": 1.4949332375478928,
+        "p99_color_error": 6.0,
+        "max_color_error": 27,
+        "max_patch_color_error": 6.432098765432099,
+        "bytes": 789836
       }
     }
   }

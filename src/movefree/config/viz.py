@@ -495,7 +495,10 @@ class MotionGifConfig:
             all of it; at 0 every colour counts once.
         palette_outlier_colors: Number of palette entries that are filled
             with the colours that are furthest from the rest of the palette,
-            which bounds the largest colour error; below 256.
+            so that small things get entries too; below 256.
+        palette_refinements: How often every palette entry is moved to the
+            weighted mean of the colours that are nearest to it; 0 leaves
+            the palette as the median cut and the furthest colours made it.
     """
 
     frames_run: str
@@ -508,6 +511,7 @@ class MotionGifConfig:
     palette_frames: int
     palette_count_exponent: float
     palette_outlier_colors: int
+    palette_refinements: int
 
     def __post_init__(self) -> None:
         if not _RUN_FOLDER.fullmatch(self.frames_run):
@@ -536,6 +540,10 @@ class MotionGifConfig:
         if not 0.0 <= self.palette_count_exponent <= 1.0:
             raise ValueError(
                 f"palette_count_exponent must lie within [0, 1], got {self.palette_count_exponent}"
+            )
+        if self.palette_refinements < 0:
+            raise ValueError(
+                f"palette_refinements must not be negative, got {self.palette_refinements}"
             )
         if not 0 <= self.palette_outlier_colors < _COLOR_LEVELS:
             raise ValueError(

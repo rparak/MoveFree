@@ -153,3 +153,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-01 – The 8 unsolved OOD scenes of the scenes with option A stay in the set
 - 2026-12-01 – Confirmed by the owner: benchmark rules, survey margin, Pillow, viewer window
 - 2026-12-01 – The palette of the README animation covers small things; every pixel gets its nearest entry
+- 2026-12-01 – The palette of the README animation is refined; a patch measure is recorded

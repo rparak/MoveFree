@@ -103,6 +103,8 @@ _WHITE = 255
 # The nearest palette entries are looked up for this many colours at a time.
 _NEAREST_CHUNK = 4096
 _P99 = 99.0
+# A tint shows on a patch of about this many pixels a side.
+_PATCH = 9
 BYTES_PER_MEGABYTE = 1_000_000
 # Red, green and blue of a frame; a fourth channel, its opacity, is left out.
 _COLOR_CHANNELS = 3
@@ -297,19 +299,22 @@ def motion_palette(frames: list[np.ndarray], motion: MotionGifConfig) -> np.ndar
 
     A palette that follows the pixel counts gives nearly all of its colours
     to the large, dark floor and none to small things: the blue of the robot,
-    its grey links, the box in a shadow. Two things are done about that. The
-    colours are weighted by their pixel counts to a power below 1, so that a
-    rare colour counts for more; a median cut of that gives most of the
-    palette. The rest of the palette is filled with the colours of the frames
-    that are furthest from every entry so far, one after the other, which
-    bounds how far any colour of the frames is from the palette.
+    its grey links, the box in a shadow. Three things are done about that.
+    The colours are weighted by their pixel counts to a power below 1, so
+    that a rare colour counts for more; a median cut of that gives most of
+    the palette. The rest of the palette is filled with the colours of the
+    sampled frames that are furthest from every entry so far, one after the
+    other. Then every entry is moved to the weighted mean of the colours that
+    are nearest to it, several times (the iteration of Lloyd): a median cut
+    leaves entries between two groups of colours, a teal between the blues of
+    a joint cap, where no colour is.
 
     Args:
         frames: The frames of the animation, each of shape ``(rows, columns,
             3)`` with 8 bits per channel; at least one.
         motion: Settings of the animation: from how many frames the palette
-            is built, the power of the pixel counts and the number of
-            entries for the furthest colours.
+            is built, the power of the pixel counts, the number of entries
+            for the furthest colours and the number of refinements.
 
     Returns:
         The colours of the palette, shape ``(n, 3)`` with ``n <= GIF_COLORS``;
@@ -341,7 +346,26 @@ def motion_palette(frames: list[np.ndarray], motion: MotionGifConfig) -> np.ndar
         furthest = int(distance.argmax())
         palette = np.concatenate([palette, points[furthest : furthest + 1]])
         distance = np.minimum(distance, ((points - points[furthest]) ** 2).sum(axis=1))
-    return palette.astype(np.uint8)
+    palette = palette.astype(float)
+    for _ in range(motion.palette_refinements):
+        nearest = np.concatenate(
+            [
+                _squared_distances(points[start : start + _NEAREST_CHUNK], np.rint(palette)).argmin(
+                    axis=1
+                )
+                for start in range(0, len(points), _NEAREST_CHUNK)
+            ]
+        )
+        weight = np.bincount(nearest, weights=weights, minlength=len(palette))
+        for channel in range(_COLOR_CHANNELS):
+            total = np.bincount(
+                nearest, weights=weights * points[:, channel], minlength=len(palette)
+            )
+            # An entry that is nearest to no colour stays where it is.
+            palette[:, channel] = np.where(
+                weight > 0, total / np.maximum(weight, 1), palette[:, channel]
+            )
+    return np.rint(palette).astype(np.uint8)
 
 
 def nearest_palette_indices(picture: np.ndarray, palette: np.ndarray) -> np.ndarray:
@@ -419,10 +443,14 @@ def write_motion(
         ``duration_s`` of one pass with the hold; the ``final_hold_s`` as it
         is played, rounded to hundredths of a second; the number of
         ``palette_colors``; and how far the colours of the animation are from
-        those of the frames, as the largest difference of a colour channel of
-        a pixel in levels of 255: its mean (``mean_color_error``), its 99th
-        percentile (``p99_color_error``) and its maximum
-        (``max_color_error``) over all pixels of all frames.
+        those of the frames, in levels of 255. For single pixels, as the
+        largest difference of a colour channel: its mean
+        (``mean_color_error``), its 99th percentile (``p99_color_error``) and
+        its maximum (``max_color_error``) over all pixels of all frames. For
+        patches, which is what the eye sees as a tint:
+        ``max_patch_color_error`` is the largest shift of the mean colour of
+        any patch of 9 x 9 pixels in any frame, in the channel that shifts
+        most.
 
     Raises:
         OSError: If a frame cannot be read or the animation cannot be written.
@@ -459,7 +487,7 @@ def write_motion(
             pictures.append(np.asarray(resized))
     palette = motion_palette(pictures, motion)
     offsets = motion.dither_strength * dither_pattern(height, motion.width)
-    written, errors = [], []
+    written, errors, patch_error = [], [], 0.0
     for picture in pictures:
         dithered = np.clip(np.rint(picture + offsets), 0, _WHITE).astype(np.uint8)
         indices = nearest_palette_indices(dithered, palette)
@@ -467,7 +495,9 @@ def write_motion(
         image.putpalette(palette.tobytes())
         written.append(image)
         # Against the frame itself, not against the frame with the pattern on it.
-        errors.append(np.abs(palette[indices].astype(int) - picture).max(axis=2).ravel())
+        difference = palette[indices].astype(int) - picture
+        errors.append(np.abs(difference).max(axis=2).ravel())
+        patch_error = max(patch_error, _largest_patch_shift(difference))
     written[0].save(target, save_all=True, append_images=written[1:], duration=durations, loop=0)
     with Image.open(target) as stored:
         stored_frames = stored.n_frames
@@ -483,7 +513,33 @@ def write_motion(
         "mean_color_error": float(errors.mean()),
         "p99_color_error": float(np.percentile(errors, _P99)),
         "max_color_error": int(errors.max()),
+        "max_patch_color_error": patch_error,
     }
+
+
+def _largest_patch_shift(difference: np.ndarray) -> float:
+    """Largest shift of the mean of a colour channel over any patch of a picture.
+
+    Args:
+        difference: Signed difference of two pictures, shape ``(rows, columns, 3)``.
+
+    Returns:
+        The largest absolute mean of a channel of the difference over a
+        square of ``_PATCH`` pixels a side; over the whole picture if it is
+        smaller than that.
+    """
+    rows, columns = difference.shape[:2]
+    high, wide = min(_PATCH, rows), min(_PATCH, columns)
+    # Sums over every patch, from the sums over every rectangle that starts at a corner.
+    corner = np.zeros((rows + 1, columns + 1, difference.shape[2]))
+    corner[1:, 1:] = difference.cumsum(axis=0).cumsum(axis=1)
+    sums = (
+        corner[high:, wide:]
+        - corner[:-high, wide:]
+        - corner[high:, :-wide]
+        + corner[:-high, :-wide]
+    )
+    return float(np.abs(sums).max() / (high * wide))
 
 
 def survey_data(run: str, metrics: dict[str, Any]) -> tuple[dict[Passage, float], dict[int, int]]:

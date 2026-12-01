@@ -231,6 +231,7 @@ MOTION = {
     "palette_frames": 10,
     "palette_count_exponent": 0.5,
     "palette_outlier_colors": 64,
+    "palette_refinements": 10,
 }
 
 
@@ -299,6 +300,7 @@ def test_motion_is_an_animation_of_the_frames_that_loops_and_holds_its_end(
     # Every second of the seven frames at 20 frames per second: frames 0, 2, 4 and 6 at
     # 10 frames per second, and the last one for half a second longer.
     color_errors = [data.pop(f"{name}_color_error") for name in ("mean", "p99", "max")]
+    assert data.pop("max_patch_color_error") == 0.0
     assert data == {
         "scene_seed": 8,
         "planner_seed": 0,
@@ -453,7 +455,7 @@ def test_small_things_of_a_dark_scene_keep_their_colours(
     by_counts = script.write_motion(
         frames,
         tmp_path / "counts.gif",
-        settings(palette_count_exponent=1.0, palette_outlier_colors=0),
+        settings(palette_count_exponent=1.0, palette_outlier_colors=0, palette_refinements=0),
         0.05,
     )
 
@@ -501,6 +503,129 @@ def test_colour_errors_are_those_of_the_animation_against_its_frames(
     assert plain["mean_color_error"] < data["mean_color_error"]
 
 
+def test_refined_palette_leaves_no_tint_on_a_patch(script: ModuleType, tmp_path: Path) -> None:
+    # Two groups of blues, lighter and darker, as on a joint cap of the robot, next to a
+    # floor of many shades: a median cut puts an entry between the two groups, and a
+    # patch of one group is then drawn in a colour that it does not have.
+    rows, columns = np.mgrid[0:90, 0:160]
+    base = 20 + 0.8 * rows + 0.3 * columns
+    image = np.stack([base, base + columns % 16, base + 10 + rows % 16], axis=2)
+    image[10:25, 20:40] = np.array([84, 118, 139]) + (columns[10:25, 20:40] % 5)[..., None]
+    image[40:55, 20:40] = np.array([104, 138, 163]) + (rows[40:55, 20:40] % 5)[..., None]
+    image[60:75, 60:80] = 150 + (columns[60:75, 60:80] % 4)[..., None]
+    frame = tmp_path / "frame.png"
+    mpl_image.imsave(frame, image.astype(np.uint8))
+    few = {"palette_outlier_colors": 0, "palette_count_exponent": 0.5}
+
+    cut = script.write_motion(
+        [frame], tmp_path / "cut.gif", settings(palette_refinements=0, **few), 0.05
+    )
+    refined = script.write_motion([frame], tmp_path / "refined.gif", settings(**few), 0.05)
+
+    # Refining moves the entries onto the colours: every patch of 9 x 9 pixels keeps its
+    # mean colour, and the errors of single pixels get smaller on the whole.
+    assert refined["max_patch_color_error"] < cut["max_patch_color_error"]
+    assert refined["max_patch_color_error"] < 3.0
+    assert refined["mean_color_error"] < cut["mean_color_error"]
+    picture = frames_of(tmp_path / "refined.gif")[0]
+    source = sources_of([frame])[0]
+    # The grey patch stays grey: no channel leads another by more than its own steps.
+    grey = picture[62:73, 62:78]
+    assert np.abs(grey[..., 0] - grey[..., 2]).max() <= 3
+    for block in ((slice(12, 23), slice(22, 38)), (slice(42, 53), slice(22, 38))):
+        assert (
+            np.abs(picture[block].mean(axis=(0, 1)) - source[block].mean(axis=(0, 1))).max() < 1.5
+        )
+
+
+def test_patch_error_is_the_largest_shift_of_the_mean_colour_of_a_patch(script: ModuleType) -> None:
+    difference = np.zeros((30, 40, 3))
+    # Noise that cancels out over a patch, and one patch of 9 x 9 with a tint of -6 in blue.
+    difference[::2, :, 0], difference[1::2, :, 0] = 4.0, -4.0
+    difference[10:19, 20:29, 2] = -6.0
+
+    assert script._largest_patch_shift(difference) == pytest.approx(6.0)
+    assert script._largest_patch_shift(np.zeros((30, 40, 3))) == 0.0
+    # A picture smaller than a patch is one patch.
+    assert script._largest_patch_shift(np.full((4, 5, 3), 2.0)) == pytest.approx(2.0)
+
+
+def test_pattern_is_added_to_all_channels_alike_before_the_colours_are_reduced(
+    script: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames = gradient_frames(tmp_path)
+    handed_over = []
+    nearest = script.nearest_palette_indices
+
+    def recording(picture: np.ndarray, palette: np.ndarray) -> np.ndarray:
+        handed_over.append(picture.astype(int))
+        return nearest(picture, palette)
+
+    monkeypatch.setattr(script, "nearest_palette_indices", recording)
+
+    script.write_motion(frames, tmp_path / "motion.gif", settings(dither_strength=6.0), 0.05)
+
+    source = sources_of(frames)[0]
+    added = handed_over[0] - source
+    # The same offset in red, green and blue, so that the pattern changes brightness and
+    # not hue; six levels from its lowest to its highest; the same in every frame.
+    assert np.array_equal(added[..., 0], added[..., 1])
+    assert np.array_equal(added[..., 0], added[..., 2])
+    assert (added.min(), added.max()) == (-3, 3)
+    assert np.array_equal(handed_over[1][6:] - sources_of(frames)[1][6:], added[6:])
+    # Without a pattern the frame itself is handed over.
+    handed_over.clear()
+    script.write_motion(frames, tmp_path / "plain.gif", settings(), 0.05)
+    assert np.array_equal(handed_over[0], source)
+
+
+def test_frames_are_scaled_down_smoothly(script: ModuleType, tmp_path: Path) -> None:
+    # A frame of twice the size of the animation: white with a black line one pixel wide.
+    image = np.ones((180, 320, 3))
+    image[:, 101] = 0.0
+    frame = tmp_path / "large.png"
+    mpl_image.imsave(frame, image)
+
+    script.write_motion([frame], tmp_path / "motion.gif", settings(), 0.05)
+
+    picture = frames_of(tmp_path / "motion.gif")[0]
+    assert picture.shape == (90, 160, 3)
+    # The line is neither lost nor kept at full strength: it is a grey between the two.
+    line = picture[45].min(axis=1)
+    assert 60 < line.min() < 200
+    assert (line < 250).sum() <= 4
+
+
+def test_weight_of_the_pixel_counts_changes_the_palette(script: ModuleType) -> None:
+    # A dark gradient that fills nearly the whole picture, and a field of many colours
+    # that takes a twentieth of it.
+    rows, columns = np.mgrid[0:120, 0:160]
+    # Few hundred shades, each on many pixels; every colour of the field is on one pixel.
+    base = 20 + 2 * ((0.8 * rows + 0.3 * columns) // 2)
+    picture = np.stack([base, base + 2 * (columns % 8), base + 10 + 2 * (rows % 8)], axis=2)
+    field = (slice(40, 70), slice(60, 92))
+    picture[field] = np.stack(
+        [60 + 6 * (rows[field] - 40), 250 - 5 * (columns[field] - 60), 90 + 3 * (rows[field] - 40)],
+        axis=2,
+    )
+    picture = picture.astype(np.uint8)
+
+    def error_of_the_field(exponent: float) -> float:
+        palette = script.motion_palette(
+            [picture],
+            settings(
+                palette_count_exponent=exponent, palette_outlier_colors=0, palette_refinements=0
+            ),
+        )
+        shown = palette[script.nearest_palette_indices(picture, palette)].astype(int)
+        return float(np.abs(shown[field] - picture[field]).mean())
+
+    # By pixel counts the gradient takes nearly the whole palette; with the counts damped
+    # the field gets more entries and is drawn closer to its colours.
+    by_counts, damped, once = (error_of_the_field(exponent) for exponent in (1.0, 0.5, 0.0))
+    assert once < damped < by_counts
+
+
 def test_all_frames_of_an_animation_share_one_palette(script: ModuleType, tmp_path: Path) -> None:
     # A magenta patch of many shades that only the last frame has.
     frames = gradient_frames(tmp_path, last_patch=(230, 40, 200))
@@ -530,6 +655,12 @@ def test_palette_is_built_from_frames_spread_over_the_animation(
 
     every_frame = script.motion_palette(pictures, settings(palette_frames=6))
     one_frame = script.motion_palette(pictures, settings(palette_frames=1))
+    # Two frames are the first and the fourth of the six, not the first two: a patch
+    # that only the fourth frame has is known to the palette.
+    with_fourth = [picture.copy() for picture in pictures[:6]]
+    with_fourth[3][60:90, 0:60] = (40, 200, 230)
+    spread = script.motion_palette(with_fourth, settings(palette_frames=2))
+    assert int(((spread[:, 0] < 80) & (spread[:, 1] > 170) & (spread[:, 2] > 200)).sum()) >= 1
 
     def magenta(palette: np.ndarray) -> int:
         return int(((palette[:, 0] > 150) & (palette[:, 1] < 60) & (palette[:, 2] > 120)).sum())

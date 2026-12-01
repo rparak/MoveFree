@@ -169,6 +169,7 @@ def motion_gif(**changes: object) -> dict:
         "palette_frames": 10,
         "palette_count_exponent": 0.5,
         "palette_outlier_colors": 64,
+        "palette_refinements": 10,
     }
     return {"survey_plots": surveys, "motion": motion | changes, "direct_path": None}
 
@@ -202,6 +203,7 @@ def test_motion_of_the_readme_names_a_run_a_scene_and_the_size_of_the_animation(
     assert (config.motion.dither_strength, config.motion.palette_frames) == (3.0, 10)
     assert config.motion.palette_count_exponent == 0.5
     assert config.motion.palette_outlier_colors == 64
+    assert config.motion.palette_refinements == 10
 
 
 @pytest.mark.parametrize(
@@ -218,6 +220,7 @@ def test_motion_of_the_readme_names_a_run_a_scene_and_the_size_of_the_animation(
         ({"palette_frames": 0}, "palette_frames must be at least 1"),
         ({"palette_count_exponent": 1.5}, "palette_count_exponent must lie within"),
         ({"palette_outlier_colors": 256}, "palette_outlier_colors must lie within"),
+        ({"palette_refinements": -1}, "palette_refinements must not be negative"),
     ],
 )
 def test_invalid_motion_of_the_readme_is_rejected(changes: dict, message: str) -> None:

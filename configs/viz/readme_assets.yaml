@@ -37,6 +37,10 @@ motion:
   palette_frames: 10
   palette_count_exponent: 0.5
   palette_outlier_colors: 64
+  # Then every entry is moved to the weighted mean of the colours nearest to it,
+  # this often: without it some entries lie between two groups of colours, and a
+  # blue joint cap of the robot gets a teal patch.
+  palette_refinements: 10
   # A fixed pattern of offsets, 3 levels of 255 from its lowest to its highest,
   # is added to every frame before its colours are reduced to the palette. It
   # hides the steps in the gradient of the floor and depends on the place of a
