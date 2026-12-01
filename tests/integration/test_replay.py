@@ -51,6 +51,46 @@ def replay(repo_root: Path, tmp_path: Path, render_config_data: Callable[[], dic
 
 
 @pytest.mark.usefixtures("offscreen_rendering")
+def test_direct_motion_of_a_scene_is_drawn_and_reported(
+    ur5e: RobotConfig, replay: RunScript, tmp_path: Path
+) -> None:
+    arguments = ("--mode", "image", "--scene-seeds", "0", "1", "--planner-seed", "0")
+    plain = replay(*arguments, "--name", "plain")
+    done = replay(*arguments, "--name", "direct", "--direct-path")
+
+    assert plain.returncode == 0, plain.stderr
+    assert done.returncode == 0, done.stderr
+    plain_dir, run_dir = (
+        next(path for path in (tmp_path / "runs").iterdir() if path.name.endswith(name))
+        for name in ("_plain", "_direct")
+    )
+    config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert config["direct_path"] is True
+    # The box is see-through in this mode, and the run says so.
+    assert config["render"]["palette"]["obstacle_opacity"] == 0.45
+    plain_metrics = json.loads((plain_dir / "metrics.json").read_text(encoding="utf-8"))
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    for scene, plain_scene in zip(metrics["scenes"], plain_metrics["scenes"], strict=True):
+        assert "direct_path" not in plain_scene
+        direct = scene["direct_path"]
+        # What the generator promises (configs/scenes/train.yaml): the box is placed on
+        # the tool position half way along the direct motion, which lies inside it, at
+        # most half of a half extent from its center, and the robot there collides.
+        assert direct["s"] == 0.5
+        assert direct["tool_position_inside_box"] is True
+        assert np.abs(direct["tool_position_in_box"]).max() <= 0.5 + 1e-9
+        assert direct["robot_collides_with_box"] is True
+        assert direct["robot_to_box_distance"] <= 0.0
+        assert f"scene {scene['scene_seed']}: direct path: s = 0.500" in done.stderr
+        # The planned path is the same; the picture is not.
+        assert scene["shortened_path"] == plain_scene["shortened_path"]
+        images = [
+            mpl_image.imread(directory / scene["image"]) for directory in (plain_dir, run_dir)
+        ]
+        assert (difference(*images) > VISIBLE).mean() > 0.002
+
+
+@pytest.mark.usefixtures("offscreen_rendering")
 def test_images_of_scenes_are_written_to_a_run(
     ur5e: RobotConfig, replay: RunScript, tmp_path: Path
 ) -> None:

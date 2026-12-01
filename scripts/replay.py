@@ -13,6 +13,16 @@ The box has lines along the edges that the camera sees.
 of the one path colour. The camera frames each scene on what it shows, unless
 the render config sets a fixed camera.
 
+``--direct-path`` is a diagnostic of the scene generator, which places the box
+on the tool position of the configuration q(s) at a fraction s of the straight
+joint-space motion from the start to the goal. It draws the tool path of that
+motion as a thin dashed line, marks the tool position at q(s) on it and draws
+a faint robot at q(s), and it reports for the scene: s, where the center of
+the box lies from that tool position, whether the tool position is inside the
+box, and the smallest distance between the robot at q(s) and the box (zero or
+negative means that they collide). The box is drawn see-through in this mode,
+since the mark lies inside it.
+
 The line is the path after shortcut and prune, which has corners at its
 waypoints; the smooth spline is drawn in its place once the spline and the
 time parametrization exist.
@@ -74,9 +84,14 @@ from movefree.config import (
 from movefree.robots.model import RobotModelError
 from movefree.scenes import SceneGenerationError, SceneGenerator
 from movefree.viz import (
+    DirectMotion,
+    GhostOverlay,
     PathOverlay,
     PlannedScene,
     SceneRenderer,
+    direct_ghost,
+    direct_motion,
+    direct_path_overlay,
     plan_for_display,
     planned_path_overlay,
     playback_frames,
@@ -141,23 +156,74 @@ def overlays_of(
     return overlays
 
 
-def shown_configurations(planned: PlannedScene, render: RenderConfig) -> list[np.ndarray]:
+def shown_configurations(
+    planned: PlannedScene, render: RenderConfig, direct: DirectMotion | None = None
+) -> list[np.ndarray]:
     """The configurations of the robot that the camera should keep in the picture.
 
     Args:
         planned: The planned scene.
         render: Render config; its playback decides the frames of a motion.
+        direct: The direct motion of the scene, if it is drawn.
 
     Returns:
         The start, the goal and every frame of the playback, so that the
-        robot stays in the picture also between two waypoints [rad].
+        robot stays in the picture also between two waypoints, and the
+        configuration of the robot that is drawn on the direct motion [rad].
     """
-    ends = [np.array(planned.scene.q_start), np.array(planned.scene.q_goal)]
-    return [*ends, *frames_of(planned, render)]
+    shown = [np.array(planned.scene.q_start), np.array(planned.scene.q_goal)]
+    if direct is not None:
+        shown.append(direct.configuration)
+    return [*shown, *frames_of(planned, render)]
+
+
+def direct_overlays(direct: DirectMotion, render: RenderConfig) -> tuple[PathOverlay, GhostOverlay]:
+    """What is drawn for the direct motion of a scene.
+
+    Args:
+        direct: The direct motion.
+        render: Render config.
+
+    Returns:
+        The dashed line of the motion with the mark at q(s), and the faint
+        robot at q(s).
+    """
+    return (
+        direct_path_overlay(render, direct.tool_positions, direct.tool_position),
+        direct_ghost(render, direct.configuration),
+    )
+
+
+def direct_report(direct: DirectMotion) -> dict[str, Any]:
+    """What ``metrics.json`` and the log say about the direct motion of a scene.
+
+    Args:
+        direct: The direct motion.
+
+    Returns:
+        JSON-serializable facts: ``s``, the tool position at q(s) [m], the
+        offset from it to the center of the box in the world frame [m], where
+        it lies in the box as fractions of the half extents along thickness,
+        width and height, whether that is inside the box, the smallest
+        distance between the robot at q(s) and the box [m] and whether they
+        collide.
+    """
+    return {
+        "s": direct.path_fraction,
+        "tool_position": direct.tool_position.tolist(),
+        "box_center_from_tool_position": direct.box_offset.tolist(),
+        "tool_position_in_box": direct.offset_in_box.tolist(),
+        "tool_position_inside_box": direct.tool_inside_box,
+        "robot_to_box_distance": direct.box_distance,
+        "robot_collides_with_box": direct.collides,
+    }
 
 
 def still_image(
-    renderer: SceneRenderer, planned: PlannedScene, overlays: Sequence[PathOverlay]
+    renderer: SceneRenderer,
+    planned: PlannedScene,
+    overlays: Sequence[PathOverlay],
+    more_ghosts: Sequence[GhostOverlay] = (),
 ) -> np.ndarray:
     """Draws a planned scene at rest: the robot at the start, the ghost at the goal.
 
@@ -165,12 +231,13 @@ def still_image(
         renderer: Renderer of the scene.
         planned: The planned scene.
         overlays: Paths to draw.
+        more_ghosts: Further see-through robots to draw.
 
     Returns:
         The image.
     """
     q_start, q_goal = np.array(planned.scene.q_start), np.array(planned.scene.q_goal)
-    return renderer.render(q_start, ghost=q_goal, overlays=overlays)
+    return renderer.render(q_start, ghost=q_goal, overlays=overlays, more_ghosts=more_ghosts)
 
 
 def motion_images(
@@ -178,6 +245,7 @@ def motion_images(
     planned: PlannedScene,
     render: RenderConfig,
     overlays: Sequence[PathOverlay],
+    more_ghosts: Sequence[GhostOverlay] = (),
 ) -> Iterator[np.ndarray]:
     """Draws the frames of the motion of a planned scene, the ghost at the goal in each.
 
@@ -186,13 +254,14 @@ def motion_images(
         planned: The planned scene.
         render: Render config; its playback decides the frames.
         overlays: Paths to draw.
+        more_ghosts: Further see-through robots to draw.
 
     Yields:
         The image of every frame, from the robot at the start to the robot at the goal.
     """
     q_goal = np.array(planned.scene.q_goal)
     for q in frames_of(planned, render):
-        yield renderer.render(q, ghost=q_goal, overlays=overlays)
+        yield renderer.render(q, ghost=q_goal, overlays=overlays, more_ghosts=more_ghosts)
 
 
 def frames_of(planned: PlannedScene, render: RenderConfig) -> np.ndarray:
@@ -262,6 +331,13 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         help="draw the path in the colour of its homotopy class instead of the one path colour",
     )
     parser.add_argument(
+        "--direct-path",
+        action="store_true",
+        help="diagnostic of the scene generator: also draw the straight joint-space motion "
+        "from start to goal, mark the tool position at q(s) and draw a faint robot there, "
+        "and report where the box lies from it",
+    )
+    parser.add_argument(
         "--loops",
         type=int,
         help="window mode: close the window after this many playbacks "
@@ -302,13 +378,17 @@ def _save(path: Path, image: np.ndarray) -> None:
 
 
 def _play_in_window(
-    renderer: SceneRenderer, planned: PlannedScene, args: argparse.Namespace, render: RenderConfig
+    renderer: SceneRenderer,
+    planned: PlannedScene,
+    render: RenderConfig,
+    overlays: Sequence[PathOverlay],
+    more_ghosts: Sequence[GhostOverlay],
+    loops: int | None,
 ) -> None:
     """Plays the motion of a planned scene in a viewer window until it is closed."""
     import mujoco.viewer  # Needs a display; imported only where a window is opened.
 
     q_goal = np.array(planned.scene.q_goal)
-    overlays = overlays_of(planned, render, args.raw_path)
     frames = frames_of(planned, render)
     frame_time = 1.0 / render.playback.frames_per_second
     try:
@@ -327,7 +407,7 @@ def _play_in_window(
             viewer.cam.elevation = camera.elevation
             viewer.opt.sitegroup[:] = renderer.option.sitegroup
         played = 0
-        while viewer.is_running() and (args.loops is None or played < args.loops):
+        while viewer.is_running() and (loops is None or played < loops):
             for q in frames:
                 if not viewer.is_running():
                     break
@@ -337,7 +417,13 @@ def _play_in_window(
                     # Again for every frame: which edges of the box are seen depends on
                     # the camera, which can be moved in the window.
                     viewer.user_scn.ngeom = 0
-                    renderer.decorate(viewer.user_scn, q_goal, overlays, camera=viewer.cam)
+                    renderer.decorate(
+                        viewer.user_scn,
+                        q_goal,
+                        overlays,
+                        camera=viewer.cam,
+                        more_ghosts=more_ghosts,
+                    )
                 viewer.sync()
                 time.sleep(max(0.0, frame_time - (time.perf_counter() - shown)))
             played += 1
@@ -363,6 +449,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.class_colors:
             overlay = dataclasses.replace(configs["render"].overlay, color_path_by_class=True)
             configs["render"] = dataclasses.replace(configs["render"], overlay=overlay)
+        if args.direct_path:
+            palette = configs["render"].palette
+            palette = dataclasses.replace(palette, obstacle_opacity=palette.direct_obstacle_opacity)
+            configs["render"] = dataclasses.replace(configs["render"], palette=palette)
         robot, render = configs["robot"], configs["render"]
         generator = SceneGenerator(robot, configs["scenes"], configs["collision"], REPO_ROOT)
         run_dir = None
@@ -373,6 +463,7 @@ def main(argv: list[str] | None = None) -> int:
                 "scene_seeds": args.scene_seeds,
                 "planner_seed": args.planner_seed,
                 "raw_path": args.raw_path,
+                "direct_path": args.direct_path,
                 # The searches end at the iteration limit; planner.time_limit is not applied.
                 "time_limit_applied": False,
                 **{option: to_data(loaded) for option, loaded in configs.items()},
@@ -387,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
     outcomes = []
     for scene_seed in args.scene_seeds:
         try:
-            scene = generator.generate(scene_seed)
+            scene, _, placement = generator.generate_with_placement(scene_seed)
         except SceneGenerationError as err:
             logger.error("error: %s", err)
             return 1
@@ -416,24 +507,46 @@ def main(argv: list[str] | None = None) -> int:
                 [passage.value for passage in planned.shortened.passages],
             )
         overlays = overlays_of(planned, render, args.raw_path)
+        direct, more_ghosts = None, []
+        if args.direct_path:
+            direct = direct_motion(
+                robot, scene, placement.path_fraction, configs["collision"], REPO_ROOT
+            )
+            line, ghost = direct_overlays(direct, render)
+            # The line first, so that the planned path is drawn over it.
+            overlays, more_ghosts = [line, *overlays], [ghost]
+            outcome["direct_path"] = direct_report(direct)
+            logger.info(
+                "scene %d: direct path: s = %.3f; box centre from the tool position at "
+                "q(s): [%+.4f, %+.4f, %+.4f] m; tool position in the box, as fractions of "
+                "the half extents along thickness, width, height: [%+.3f, %+.3f, %+.3f] "
+                "(%s the box); robot at q(s) to the box: %+.4f m (%s)",
+                scene_seed,
+                direct.path_fraction,
+                *direct.box_offset,
+                *direct.offset_in_box,
+                "inside" if direct.tool_inside_box else "OUTSIDE",
+                direct.box_distance,
+                "collision" if direct.collides else "NO COLLISION",
+            )
         with SceneRenderer(robot, scene, render, REPO_ROOT) as renderer:
-            renderer.frame(shown_configurations(planned, render), overlays)
+            renderer.frame(shown_configurations(planned, render, direct), overlays)
             if run_dir is None:
                 try:
-                    _play_in_window(renderer, planned, args, render)
+                    _play_in_window(renderer, planned, render, overlays, more_ghosts, args.loops)
                 except ReplayError as err:
                     logger.error("error: %s", err)
                     return 1
             elif args.mode == "image":
                 target = Path(FIGURES_DIR) / f"scene_{scene_seed:04d}.png"
                 (run_dir / FIGURES_DIR).mkdir(exist_ok=True)
-                _save(run_dir / target, still_image(renderer, planned, overlays))
+                _save(run_dir / target, still_image(renderer, planned, overlays, more_ghosts))
                 outcome["image"] = target.as_posix()
             else:
                 target = Path(FRAMES_DIR) / f"scene_{scene_seed:04d}"
                 (run_dir / target).mkdir(parents=True)
                 count = 0
-                for image in motion_images(renderer, planned, render, overlays):
+                for image in motion_images(renderer, planned, render, overlays, more_ghosts):
                     _save(run_dir / target / f"frame_{count:04d}.png", image)
                     count += 1
                 outcome["frames"] = {"directory": target.as_posix(), "count": count}

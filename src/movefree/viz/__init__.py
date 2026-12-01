@@ -1,6 +1,7 @@
 """MuJoCo replay, plots and video."""
 
 from movefree.viz.camera import CameraPose, camera_axes, fit_camera
+from movefree.viz.direct import DirectMotion, direct_motion
 from movefree.viz.planned import DisplayPath, PlannedScene, plan_for_display
 from movefree.viz.playback import constant_speed_frames, playback_frames
 from movefree.viz.plots import (
@@ -12,9 +13,12 @@ from movefree.viz.plots import (
 )
 from movefree.viz.scene import (
     DirectionMarks,
+    GhostOverlay,
     PathOverlay,
     SceneRenderer,
     build_visual_model,
+    direct_ghost,
+    direct_path_overlay,
     path_color,
     planned_path_overlay,
     raw_path_overlay,
@@ -22,8 +26,10 @@ from movefree.viz.scene import (
 
 __all__ = [
     "CameraPose",
+    "DirectMotion",
     "DirectionMarks",
     "DisplayPath",
+    "GhostOverlay",
     "PathOverlay",
     "PlannedScene",
     "PlotStyleError",
@@ -31,6 +37,9 @@ __all__ = [
     "build_visual_model",
     "camera_axes",
     "constant_speed_frames",
+    "direct_ghost",
+    "direct_motion",
+    "direct_path_overlay",
     "fit_camera",
     "path_color",
     "plan_for_display",

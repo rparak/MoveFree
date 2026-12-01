@@ -14,7 +14,7 @@ from movefree.bench.homotopy import Passage
 from movefree.config import RenderConfig, from_dict
 from movefree.planning import PlanStatus
 from movefree.scenes import Obstacle, Scene
-from movefree.viz import DisplayPath, PlannedScene
+from movefree.viz import DirectMotion, DisplayPath, PlannedScene
 
 SCENE = Scene(
     q_start=(0.0, 0.0),
@@ -37,6 +37,16 @@ SHORTENED = DisplayPath(
     passages=(Passage.OVER,),
 )
 SOLVED = PlannedScene(SCENE, 3, PlanStatus.SUCCESS, 40, RAW, SHORTENED)
+DIRECT = DirectMotion(
+    path_fraction=0.5,
+    configuration=np.array([0.5, 1.0]),
+    tool_positions=np.array([[0.0, 0.0, 1.0], [0.5, 0.0, 0.6], [1.0, 0.0, 1.0]]),
+    tool_position=np.array([0.5, 0.0, 0.6]),
+    box_offset=np.array([0.0, 0.0, -0.1]),
+    offset_in_box=np.array([0.0, 0.0, 2.0 / 3.0]),
+    tool_inside_box=True,
+    box_distance=-0.04,
+)
 UNSOLVED = PlannedScene(SCENE, 3, PlanStatus.ITERATION_LIMIT, 500, None, None)
 
 
@@ -99,9 +109,13 @@ class RecordingRenderer:
 
     def __init__(self) -> None:
         self.drawn: list[tuple[list[float], list[float], list]] = []
+        self.more_ghosts: list[list] = []
 
-    def render(self, q: np.ndarray, ghost: np.ndarray, overlays: list) -> str:
+    def render(
+        self, q: np.ndarray, ghost: np.ndarray, overlays: list, more_ghosts: list = ()
+    ) -> str:
         self.drawn.append((q.tolist(), ghost.tolist(), list(overlays)))
+        self.more_ghosts.append(list(more_ghosts))
         return f"image {len(self.drawn)}"
 
 
@@ -130,6 +144,59 @@ def test_motion_runs_from_the_start_to_the_goal_with_the_ghost_at_the_goal(
     assert (robots[0], robots[-1]) == ([0.0, 0.0], [1.0, 2.0])
     assert all(ghost == [1.0, 2.0] for _, ghost, _ in renderer.drawn)
     assert all(overlays == ["path"] for _, _, overlays in renderer.drawn)
+
+
+def test_direct_motion_is_drawn_as_a_dashed_line_with_a_mark_and_a_faint_robot(
+    script: ModuleType, render: RenderConfig
+) -> None:
+    line, ghost = script.direct_overlays(DIRECT, render)
+
+    assert np.array_equal(line.tool_positions, DIRECT.tool_positions)
+    # One mark: the tool position at q(s).
+    assert line.waypoints.tolist() == [[0.5, 0.0, 0.6]]
+    assert line.dash_length == 0.03 and line.color == "#e6c86e"
+    # The robot at q(s), fainter than the ghost at the goal.
+    assert ghost.configuration.tolist() == [0.5, 1.0]
+    assert (ghost.color, ghost.opacity) == ("#e6c86e", 0.22)
+    assert ghost.opacity < render.palette.ghost_opacity
+
+
+def test_robot_on_the_direct_motion_is_drawn_in_every_image_and_kept_in_the_picture(
+    script: ModuleType, render: RenderConfig
+) -> None:
+    renderer = RecordingRenderer()
+
+    script.still_image(renderer, SOLVED, ["path"], ["robot at q(s)"])
+    list(script.motion_images(renderer, SOLVED, render, ["path"], ["robot at q(s)"]))
+
+    assert all(ghosts == ["robot at q(s)"] for ghosts in renderer.more_ghosts)
+    # Without the option nothing more is drawn.
+    plain = RecordingRenderer()
+    script.still_image(plain, SOLVED, ["path"])
+    assert plain.more_ghosts == [[]]
+    shown = script.shown_configurations(SOLVED, render, DIRECT)
+    assert [0.5, 1.0] in [q.tolist() for q in shown]
+    assert len(shown) == len(script.shown_configurations(SOLVED, render)) + 1
+
+
+def test_report_of_the_direct_motion_says_where_the_box_lies_and_whether_it_is_hit(
+    script: ModuleType,
+) -> None:
+    report = script.direct_report(DIRECT)
+
+    assert report == {
+        "s": 0.5,
+        "tool_position": [0.5, 0.0, 0.6],
+        "box_center_from_tool_position": [0.0, 0.0, -0.1],
+        "tool_position_in_box": [0.0, 0.0, 2.0 / 3.0],
+        "tool_position_inside_box": True,
+        "robot_to_box_distance": -0.04,
+        "robot_collides_with_box": True,
+    }
+    assert json.loads(json.dumps(report)) == report
+    # Touching counts as a collision, a gap does not.
+    assert dataclasses.replace(DIRECT, box_distance=0.0).collides
+    assert not dataclasses.replace(DIRECT, box_distance=0.001).collides
 
 
 def test_raw_path_is_drawn_first_and_only_when_asked(

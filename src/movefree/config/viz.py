@@ -233,6 +233,13 @@ class PaletteConfig:
         waypoint: Colour of the waypoint markers and of the marks at the
             start and at the goal of a path.
         raw_path: Colour of the raw search path, drawn for comparison.
+        direct_path: Colour of the straight joint-space motion from the start
+            to the goal, of the mark on it and of the robot that is drawn on
+            it; a diagnostic of the scene generator.
+        direct_ghost_opacity: Opacity of that robot.
+        direct_obstacle_opacity: Opacity of the box while the direct motion is
+            drawn: the mark on the motion lies inside the box and is seen
+            only through it.
         passages: Colour of a planned path by its homotopy label, used only
             when the overlay colours paths by class.
     """
@@ -248,6 +255,9 @@ class PaletteConfig:
     path: str
     waypoint: str
     raw_path: str
+    direct_path: str
+    direct_ghost_opacity: float
+    direct_obstacle_opacity: float
     passages: PassageColors
 
     def __post_init__(self) -> None:
@@ -263,9 +273,18 @@ class PaletteConfig:
                 "path",
                 "waypoint",
                 "raw_path",
+                "direct_path",
             ),
         )
-        _require_unit_interval(self, ("obstacle_opacity", "ghost_opacity"))
+        _require_unit_interval(
+            self,
+            (
+                "obstacle_opacity",
+                "ghost_opacity",
+                "direct_ghost_opacity",
+                "direct_obstacle_opacity",
+            ),
+        )
 
 
 @dataclass(frozen=True)
@@ -312,6 +331,10 @@ class OverlayConfig:
             in the middle of a path [m].
         arrow_radius: Radius of the shaft of that arrow [m].
         obstacle_edge_radius: Radius of the lines along the edges of the box [m].
+        direct_path_radius: Radius of the dashed line of the straight
+            joint-space motion from the start to the goal [m].
+        direct_path_dash: Length of a dash of that line, and of the gap
+            between two dashes [m].
     """
 
     color_path_by_class: bool
@@ -324,6 +347,8 @@ class OverlayConfig:
     arrow_length: float
     arrow_radius: float
     obstacle_edge_radius: float
+    direct_path_radius: float
+    direct_path_dash: float
 
     def __post_init__(self) -> None:
         _require_unit_interval(self, ("emission",))
@@ -338,6 +363,8 @@ class OverlayConfig:
                 "arrow_length",
                 "arrow_radius",
                 "obstacle_edge_radius",
+                "direct_path_radius",
+                "direct_path_dash",
             ),
         )
 

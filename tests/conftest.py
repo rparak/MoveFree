@@ -131,6 +131,9 @@ def render_data() -> dict:
             "path": "#8fe3a0",
             "waypoint": "#55cc85",
             "raw_path": "#8a96a8",
+            "direct_path": "#e6c86e",
+            "direct_ghost_opacity": 0.22,
+            "direct_obstacle_opacity": 0.45,
             "passages": {
                 "left": "#338ced",
                 "right": "#e76624",
@@ -150,6 +153,8 @@ def render_data() -> dict:
             "arrow_length": 0.16,
             "arrow_radius": 0.016,
             "obstacle_edge_radius": 0.0035,
+            "direct_path_radius": 0.003,
+            "direct_path_dash": 0.03,
         },
         "playback": {"joint_speed": 2.0, "frames_per_second": 10, "hold_time": 0.2},
         "plots": {
