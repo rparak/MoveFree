@@ -7,8 +7,11 @@ from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
+import numpy as np
 import pytest
 import yaml
+from matplotlib import image as mpl_image
+from PIL import Image
 
 TRAIN_COMMIT = "1" * 40
 OOD_COMMIT = "2" * 40
@@ -62,7 +65,8 @@ def arguments(tmp_path: Path, render_config_data: Callable[[], dict]) -> list[st
                 "survey_plots": {
                     "train_run": "2026-01-01_0000_survey_train",
                     "ood_run": "2026-01-01_0001_survey_ood",
-                }
+                },
+                "motion": None,
             }
         ),
         encoding="utf-8",
@@ -209,3 +213,141 @@ def test_number_that_cannot_be_recorded_leaves_the_existing_assets_alone(
     assert "error:" in caplog.text
     # Neither a figure nor the record was replaced.
     assert {path.name: path.read_bytes() for path in (tmp_path / "assets").iterdir()} == before
+
+
+FRAMES_RUN = "2026-01-01_0002_readme_motion"
+FRAMES_COMMIT = "3" * 40
+MOTION = {
+    "frames_run": FRAMES_RUN,
+    "scene_seed": 8,
+    "width": 32,
+    "frame_step": 2,
+    "final_hold": 0.5,
+    "max_megabytes": 1.0,
+}
+
+
+def write_frames_run(
+    runs_dir: Path, *, frames: int = 7, rate: int = 20, mode: str = "frames", seed: int = 8
+) -> None:
+    """A hand-made frames run of replay: a bright bar that moves across a dark picture."""
+    run_dir = runs_dir / FRAMES_RUN
+    directory = run_dir / "frames" / f"scene_{seed:04d}"
+    directory.mkdir(parents=True)
+    for index in range(frames):
+        image = np.full((36, 64, 3), 0.1)
+        image[:, 8 * index : 8 * index + 8] = (0.2, 0.9, 0.4)
+        mpl_image.imsave(directory / f"frame_{index:04d}.png", image)
+    config = {
+        "script": "replay.py",
+        "mode": mode,
+        "render": {"playback": {"frames_per_second": rate}},
+    }
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    (run_dir / "git_commit.txt").write_text(f"{FRAMES_COMMIT}\nwork tree clean\n", encoding="utf-8")
+    scene = {
+        "scene_seed": seed,
+        "planner_seed": 0,
+        "motion": "timed trajectory along the spline, played in real time",
+        "trajectory_duration": 0.3,
+        "frames": {"directory": f"frames/scene_{seed:04d}", "count": frames},
+    }
+    (run_dir / "metrics.json").write_text(json.dumps({"scenes": [scene]}), encoding="utf-8")
+
+
+def with_motion(arguments: list[str], **changes: object) -> list[str]:
+    """The arguments with a config that also asks for the animation."""
+    config = Path(arguments[arguments.index("--config") + 1])
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["motion"] = MOTION | changes
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return arguments
+
+
+def test_motion_is_an_animation_of_the_frames_that_loops_and_holds_its_end(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs")
+
+    assert script.main(with_motion(arguments)) == 0
+
+    assets_dir = tmp_path / "assets"
+    assert "motion.gif" in {path.name for path in assets_dir.iterdir()}
+    assert not any("draft" in path.name for path in assets_dir.iterdir())
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert recorded["motion"]["files"] == ["motion.gif"]
+    assert recorded["motion"]["runs"] == [
+        {"run": FRAMES_RUN, "git_commit": FRAMES_COMMIT, "work_tree_modified": False}
+    ]
+    data = recorded["motion"]["data"]
+    # Every second of the seven frames at 20 frames per second: frames 0, 2, 4 and 6 at
+    # 10 frames per second, and the last one five times more for the half second it is held.
+    assert data == {
+        "scene_seed": 8,
+        "planner_seed": 0,
+        "frames_per_second": 10.0,
+        "motion": "timed trajectory along the spline, played in real time",
+        "trajectory_duration_s": 0.3,
+        "width": 32,
+        "height": 18,
+        "frames": 4 + 5,
+        "final_hold_s": 0.5,
+        "bytes": (assets_dir / "motion.gif").stat().st_size,
+    }
+    with Image.open(assets_dir / "motion.gif") as animation:
+        assert animation.size == (32, 18)
+        assert animation.info["loop"] == 0
+        durations, bars = [], []
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            durations.append(animation.info["duration"])
+            green = np.asarray(animation.convert("RGB"))[..., 1]
+            bars.append(int(np.argmax(green.mean(axis=0))))
+    # A tenth of a second per frame; frames that repeat may be merged into one that
+    # lasts as long, and the last one lasts 0.6 s in all.
+    assert sum(durations) == 100 * (4 + 5)
+    assert durations[-1] >= 100 and sum(durations[3:]) == 600
+    # The bar moves to the right from frame to frame and ends where the last frame has it.
+    assert bars[:4] == sorted(bars[:4]) and bars[0] < bars[3]
+    assert bars[3] >= 24
+
+
+def test_last_frame_of_the_run_is_shown_also_when_the_step_skips_it(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs", frames=6)
+
+    assert script.main(with_motion(arguments, final_hold=0.0)) == 0
+
+    data = json.loads((tmp_path / "assets" / "assets.json").read_text(encoding="utf-8"))
+    # Frames 0, 2 and 4, and frame 5, which shows the goal.
+    assert data["assets"]["motion"]["data"]["frames"] == 4
+
+
+@pytest.mark.parametrize(
+    ("run", "motion", "message"),
+    [
+        ({"mode": "image"}, {}, "is not a run of the frames mode"),
+        ({"seed": 9}, {}, "does not hold scene 8"),
+        ({"rate": 30}, {}, "not a whole number of hundredths of a second"),
+        ({}, {"max_megabytes": 1e-5}, "more than the 1e-05 MB that the config allows"),
+    ],
+)
+def test_motion_that_cannot_be_made_leaves_the_assets_as_they_are(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    run: dict,
+    motion: dict,
+    message: str,
+) -> None:
+    assert script.main(arguments) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    write_frames_run(tmp_path / "runs", **run)
+
+    assert script.main(with_motion(arguments, **motion)) == 1
+
+    assert message in caplog.text
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before

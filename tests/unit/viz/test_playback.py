@@ -150,3 +150,28 @@ def test_playback_plays_a_trajectory_instead_of_the_path_at_constant_speed() -> 
     # The same path at a constant 1 rad/s: equal steps.
     assert np.diff(untimed[2:-2, 0]) == pytest.approx(np.full(8, 0.25))
     assert not np.allclose(timed[2:11, 0], untimed[2:11, 0])
+
+
+def test_trajectory_shorter_than_a_frame_is_its_start_and_its_goal() -> None:
+    # The same motion a hundred times as fast: 0.02 s, less than a frame at 30 per second.
+    spline = PathSpline(parameters=np.array([0.0, 2.0]), knots=np.array([[0.0], [2.0]]))
+    quick = Trajectory(spline, np.array([0.0, 1.0, 2.0]), np.array([0.0, 200.0, 0.0]))
+    assert quick.duration == pytest.approx(0.02)
+
+    frames = trajectory_frames(quick, 30)
+
+    assert frames.tolist() == [[0.0], [2.0]]
+
+
+def test_ends_of_a_trajectory_are_its_start_and_its_goal_exactly() -> None:
+    # Knots whose values a time parametrization does not hit exactly at its ends.
+    spline = PathSpline(
+        parameters=np.array([0.0, 0.7, 1.9]),
+        knots=np.array([[0.1, -0.3], [0.45, 0.2], [1.3, 0.77]]),
+    )
+    trajectory = Trajectory(spline, np.array([0.0, 0.7, 1.9]), np.array([0.0, 1.1, 0.0]))
+
+    frames = trajectory_frames(trajectory, 7)
+
+    assert frames[0].tolist() == [0.1, -0.3]
+    assert frames[-1].tolist() == [1.3, 0.77]

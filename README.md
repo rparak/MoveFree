@@ -10,7 +10,7 @@ MoveFree is an open-source Python library that plans collision-free motions of a
 
 The question is how much faster a learned model plans than RRT-Connect, and what success rate it keeps. Scope, methods, success criteria and the evaluation protocol are in [docs/PROJECT.md](docs/PROJECT.md).
 
-> **Status: pre-alpha, phase 2 (expert, dataset and benchmark) in progress.** The configuration loader, the model download, the random scene generator, the scene encoding, the collision checker, the RRT-Connect search, shortcut and prune, the homotopy labels, the scene survey, the RRT-Connect planner with the shared interface, dataset generation, and the rendering and replay of scenes work. The spline and time parametrization, the benchmark and the models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Status: pre-alpha, phase 2 (expert, dataset and benchmark) in progress.** The configuration loader, the model download, the random scene generator, the scene encoding, the collision checker, the RRT-Connect search, shortcut and prune, the homotopy labels, the scene survey, the RRT-Connect planner with the shared interface, dataset generation, the spline with its collision recheck, the time parametrization with TOPP-RA, the benchmark script for RRT-Connect, and the rendering and replay of scenes work. The learned models are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -104,7 +104,7 @@ print(encode_scene(scene, generator.base_position).shape)  # (39,)
 
 `scripts/replay.py` generates a scene from a scene config and a seed, plans a path with RRT-Connect and shortcut and prune, and draws it in a dark scene: the solid robot at the start, a see-through ghost of the robot at the goal, the box, the floor, and the tool path in green with its waypoints. A ring marks the start of the path, a filled marker its goal, and an arrow on the path points toward the goal. The camera frames each scene on what it shows. `--raw-path` adds the raw search path as a thin grey line; `--class-colors` draws the path in the colour of its homotopy class (left, right, over, under) instead of green.
 
-The line is the path after shortcut and prune, with a corner at every waypoint; the smooth spline takes its place once the spline and the time parametrization exist.
+The path gets the post-processing of every method: a smooth spline through its waypoints and a timed trajectory along it. The line is the tool path of that spline. A path that gets no timed trajectory is drawn as it is after shortcut and prune, with a corner at every waypoint, and a warning says so.
 
 Still images, written to a new run folder under `runs/`:
 
@@ -127,7 +127,7 @@ python scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0     # Li
 
 **macOS needs `mjpython` for the window.** The MuJoCo viewer must run on the main thread there, which the `mjpython` launcher arranges; it is installed together with `mujoco` into the same environment as `python` and takes the same arguments. With plain `python` the window mode stops with an error that says so. The offscreen modes (`image`, `frames`) and everything else run with plain `python` on both systems.
 
-Until the spline and the time parametrization exist, the motion is played at a constant joint-space speed along the straight segments of the path; it is not a timed trajectory. Camera, lights, colours and playback speed are set in `configs/viz/render.yaml`.
+The motion that is played is the timed trajectory, in real time; a path without one is played at a constant joint-space speed along its straight segments, which is not a timed trajectory. Camera, lights, colours and the frame rate are set in `configs/viz/render.yaml`.
 
 ## Generate a dataset
 

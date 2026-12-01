@@ -52,7 +52,14 @@ TIMED = dataclasses.replace(
     spline_positions=SPLINE_POSITIONS,
     trajectory=TRAJECTORY,
 )
-NOT_TIMED = dataclasses.replace(SOLVED, postprocessing=PostProcessStatus.NO_SPLINE)
+NO_SPLINE = dataclasses.replace(SOLVED, postprocessing=PostProcessStatus.NO_SPLINE)
+# A spline that could not be timed: there is a curve, but no motion along it.
+NOT_TIMED = dataclasses.replace(
+    SOLVED,
+    postprocessing=PostProcessStatus.NOT_TIMED,
+    spline_positions=SPLINE_POSITIONS,
+    spline_passages=(Passage.OVER,),
+)
 DIRECT = DirectMotion(
     path_fraction=0.5,
     configuration=np.array([0.5, 1.0]),
@@ -307,14 +314,19 @@ def test_line_follows_the_spline_and_the_motion_is_the_timed_trajectory(
     script: ModuleType, render: RenderConfig
 ) -> None:
     (overlay,) = script.overlays_of(TIMED, render, with_raw_path=False)
-    (corners,) = script.overlays_of(NOT_TIMED, render, with_raw_path=False)
 
     # The line is the tool path of the spline; the markers stay the waypoints of the
     # path after shortcut and prune.
     assert np.array_equal(overlay.tool_positions, SPLINE_POSITIONS)
     assert np.array_equal(overlay.waypoints, SHORTENED.waypoint_positions)
-    # Without a spline the line is that path itself, with its corners.
-    assert np.array_equal(corners.tool_positions, SHORTENED.tool_positions)
+    # Without a timed trajectory the line is that path itself, with its corners: also
+    # when there is a spline that could not be timed, since the motion that is played
+    # then follows the path and not the spline.
+    for untimed in (NO_SPLINE, NOT_TIMED):
+        (corners,) = script.overlays_of(untimed, render, with_raw_path=False)
+        assert np.array_equal(corners.tool_positions, SHORTENED.tool_positions)
+        steps = np.linalg.norm(np.diff(script.frames_of(untimed, render)[2:-2], axis=0), axis=1)
+        assert steps.max() - steps.min() < 1e-9
     # The frames are the trajectory in real time, 10 frames per second for 2 s, with
     # 0.2 s at rest at each end: slow at the ends, not the constant speed of a path.
     frames = script.frames_of(TIMED, render)
@@ -336,18 +348,27 @@ def test_outcome_lists_both_paths_of_a_solved_scene(script: ModuleType) -> None:
         "iterations": 40,
         "raw_path": {"waypoints": 4, "length": 3.0, "passages": ["left"]},
         "shortened_path": {"waypoints": 3, "length": 3.0, "passages": ["over"]},
+        "spline_passages": None,
         "postprocessing": None,
         "trajectory_duration": None,
+        "line": "path after shortcut and prune",
         "motion": script.UNTIMED_MOTION,
     }
     # With a timed trajectory the outcome says so, and how long it takes.
     timed = script.outcome_of(TIMED)
     assert (timed["postprocessing"], timed["trajectory_duration"]) == ("success", 2.0)
-    assert timed["motion"] == script.TIMED_MOTION
+    assert (timed["line"], timed["motion"]) == ("spline", script.TIMED_MOTION)
     assert "timed trajectory" in script.TIMED_MOTION
     assert "not a timed trajectory" in script.UNTIMED_MOTION
-    failed = script.outcome_of(NOT_TIMED)
-    assert (failed["postprocessing"], failed["motion"]) == ("no_spline", script.UNTIMED_MOTION)
+    # Whatever went wrong after the path was found, line and motion are those of the path.
+    for failed, status in ((NO_SPLINE, "no_spline"), (NOT_TIMED, "not_timed")):
+        outcome = script.outcome_of(failed)
+        assert outcome["postprocessing"] == status
+        assert (outcome["line"], outcome["motion"]) == (
+            "path after shortcut and prune",
+            script.UNTIMED_MOTION,
+        )
+    assert script.outcome_of(NOT_TIMED)["spline_passages"] == ["over"]
     json.dumps(outcome, allow_nan=False)
 
 
@@ -359,4 +380,10 @@ def test_outcome_of_an_unsolved_scene_has_no_paths(script: ModuleType) -> None:
         "iterations": 500,
         "raw_path": None,
         "shortened_path": None,
+        "spline_passages": None,
+        "postprocessing": None,
+        "trajectory_duration": None,
+        # Every scene says what its frames show: here the robot at rest at the start.
+        "line": None,
+        "motion": "none: the start at rest",
     }

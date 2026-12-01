@@ -372,7 +372,7 @@ class OverlayConfig:
 
 @dataclass(frozen=True)
 class PlaybackConfig:
-    """How a path is played back as long as it has no time parametrization.
+    """How a motion is played back: a timed trajectory, or a path without one.
 
     Attributes:
         joint_speed: Constant speed along the path in joint space, as the
@@ -463,11 +463,57 @@ class SurveyPlotsConfig:
 
 
 @dataclass(frozen=True)
+class MotionGifConfig:
+    """The stored run that the animated picture of a motion in the README is made from.
+
+    Attributes:
+        frames_run: Name of the run folder of ``scripts/replay.py --mode
+            frames`` that holds the frames.
+        scene_seed: Seed of the scene of that run that is shown.
+        width: Width of the animation [px]; its height follows from the
+            shape of the frames.
+        frame_step: Every how many-th frame of the run is shown. The time of
+            a frame of the animation is this many frames of the run.
+        final_hold: Time for which the last frame is shown longer than the
+            others, before the animation starts again [s].
+        max_megabytes: Largest size of the file [MB, 10^6 bytes]; a larger
+            animation is not written.
+    """
+
+    frames_run: str
+    scene_seed: int
+    width: int
+    frame_step: int
+    final_hold: float
+    max_megabytes: float
+
+    def __post_init__(self) -> None:
+        if not _RUN_FOLDER.fullmatch(self.frames_run):
+            raise ValueError(
+                "frames_run must be the name of a run folder, <YYYY-MM-DD_HHMM>_<name>, "
+                f"got {self.frames_run!r}"
+            )
+        if self.scene_seed < 0:
+            raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
+        if self.width < 1 or self.frame_step < 1:
+            raise ValueError(
+                f"width and frame_step must be at least 1, got {self.width} and {self.frame_step}"
+            )
+        if not (math.isfinite(self.final_hold) and self.final_hold >= 0.0):
+            raise ValueError(f"final_hold must be finite and not negative, got {self.final_hold}")
+        if not (math.isfinite(self.max_megabytes) and self.max_megabytes > 0.0):
+            raise ValueError(f"max_megabytes must be positive and finite, got {self.max_megabytes}")
+
+
+@dataclass(frozen=True)
 class ReadmeAssetsConfig:
     """The stored runs that the assets of the README are made from.
 
     Attributes:
         survey_plots: Runs of the survey plots.
+        motion: Run of the animated picture of a motion; ``None`` as long as
+            the README has none.
     """
 
     survey_plots: SurveyPlotsConfig
+    motion: MotionGifConfig | None

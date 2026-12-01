@@ -11,3 +11,7 @@
 survey_plots:
   train_run: 2026-11-30_2030_survey_train
   ood_run: 2026-11-30_2031_survey_ood
+
+# The animated picture of one planned motion: the frames of a run of
+# scripts/replay.py --mode frames; null as long as there is none.
+motion: null

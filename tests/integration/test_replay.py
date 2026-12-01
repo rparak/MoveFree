@@ -215,10 +215,99 @@ def test_frames_show_the_timed_trajectory_in_real_time(
     whole = math.floor(duration * 10)
     assert scene["frames"]["count"] == len(frames)
     assert len(frames) in (whole + 1 + 4, whole + 2 + 4)
-    # At rest at the start, then moving.
-    first, second, middle = (mpl_image.imread(frames[index]) for index in (0, 1, len(frames) // 2))
+    assert (scene["line"], scene["spline_passages"]) == (
+        "spline",
+        scene["shortened_path"]["passages"],
+    )
+    # At rest at the start, then moving, and at rest at the goal: the robot stands
+    # where its ghost is, and no longer where it started.
+    first, second, middle, before_last, last = (
+        mpl_image.imread(frames[index]) for index in (0, 1, len(frames) // 2, -2, -1)
+    )
     assert difference(first, second).max() <= ROUNDING
     assert (difference(first, middle) > VISIBLE).any()
+    assert difference(before_last, last).max() <= ROUNDING
+    assert (difference(first, last) > VISIBLE).any()
+    assert (difference(middle, last) > VISIBLE).any()
+
+
+@pytest.mark.usefixtures("offscreen_rendering")
+def test_frame_rate_of_a_run_can_be_set_for_that_run(
+    ur5e: RobotConfig, replay: RunScript, tmp_path: Path
+) -> None:
+    arguments = ("--mode", "frames", "--scene-seeds", "0", "--planner-seed", "0")
+    done = replay(*arguments, "--name", "slow", "--frames-per-second", "5")
+
+    assert done.returncode == 0, done.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    # The run records the rate it was made with, not the 10 of the render config.
+    assert config["render"]["playback"]["frames_per_second"] == 5
+    (scene,) = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["scenes"]
+    # Five frames per second, and 0.2 s at rest at each end, which is one frame.
+    whole = math.floor(scene["trajectory_duration"] * 5)
+    assert scene["frames"]["count"] in (whole + 1 + 2, whole + 2 + 2)
+
+
+@pytest.mark.usefixtures("offscreen_rendering")
+def test_images_of_survey_scenes_are_written_into_the_survey(
+    ur5e: RobotConfig, replay: RunScript, repo_root: Path, tmp_path: Path
+) -> None:
+    # A finished survey, as far as replay looks at it: its configs and its metrics.
+    survey = tmp_path / "runs" / "2026-01-01_0000_survey_ood"
+    survey.mkdir(parents=True)
+    stored = {"script": "survey_scenes.py"}
+    for option, file in (
+        ("robot", "robots/ur5e.yaml"),
+        ("scenes", "scenes/ood.yaml"),
+        ("collision", "collision/checker.yaml"),
+    ):
+        stored[option] = yaml.safe_load((repo_root / "configs" / file).read_text(encoding="utf-8"))
+    (survey / "config.yaml").write_text(yaml.safe_dump(stored), encoding="utf-8")
+    (survey / "metrics.json").write_text("{}", encoding="utf-8")
+    (survey / "queries.jsonl").write_text("", encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in survey.iterdir()}
+    arguments = ("--mode", "image", "--scene-seeds", "0", "1", "--planner-seed", "0")
+
+    done = replay(*arguments, "--survey-run", str(survey))
+
+    assert done.returncode == 0, done.stderr
+    # Nothing of the survey changed, and it gained its figures; no other run was made.
+    assert [path.name for path in (tmp_path / "runs").iterdir()] == [survey.name]
+    assert {path.name: path.read_bytes() for path in survey.iterdir() if path.is_file()} == before
+    assert sorted(path.name for path in (survey / "figures").iterdir()) == [
+        "replay.json",
+        "scene_0000.png",
+        "scene_0001.png",
+    ]
+    record = json.loads((survey / "figures" / "replay.json").read_text(encoding="utf-8"))
+    assert len(record["git_commit"]) == 40 and isinstance(record["work_tree_modified"], bool)
+    # The scenes are those of the survey: its OOD scene config, not the default one.
+    assert record["config"]["scenes"] == stored["scenes"]
+    assert record["config"]["scenes"]["obstacle"]["path_fraction"] != [{"min": 0.5, "max": 0.5}]
+    assert [scene["scene_seed"] for scene in record["scenes"]] == [0, 1]
+    assert [scene["image"] for scene in record["scenes"]] == [
+        "figures/scene_0000.png",
+        "figures/scene_0001.png",
+    ]
+    # A second time the survey is left as it is.
+    figures = {path.name: path.read_bytes() for path in (survey / "figures").iterdir()}
+    again = replay(*arguments, "--survey-run", str(survey))
+    assert again.returncode == 1
+    assert "already has figures/" in again.stderr
+    assert {path.name: path.read_bytes() for path in (survey / "figures").iterdir()} == figures
+    # A folder that is not a finished survey is refused, and so are options that do not fit.
+    unfinished = tmp_path / "runs" / "2026-01-01_0001_survey_train"
+    unfinished.mkdir()
+    (unfinished / "config.yaml").write_text(yaml.safe_dump(stored), encoding="utf-8")
+    for extra, message in (
+        (("--survey-run", str(unfinished)), "is not finished"),
+        (("--survey-run", str(tmp_path)), "cannot read the survey run"),
+        (("--survey-run", str(survey), "--name", "x"), "cannot be combined with --name"),
+    ):
+        refused = replay(*arguments, *extra)
+        assert refused.returncode == 1 and message in refused.stderr
+    assert not (unfinished / "figures").exists()
 
 
 @pytest.mark.usefixtures("offscreen_rendering")

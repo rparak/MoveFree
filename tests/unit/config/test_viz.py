@@ -144,10 +144,50 @@ def test_readme_assets_config_names_run_folders(repo_root: Path) -> None:
     "run", ["survey_train", "runs/2026-11-30_2030_survey_train", "2026-11-30_survey", ""]
 )
 def test_run_that_is_not_a_run_folder_name_is_rejected(run: str) -> None:
-    data = {"survey_plots": {"train_run": run, "ood_run": "2026-11-30_2031_survey_ood"}}
+    data = {
+        "survey_plots": {"train_run": run, "ood_run": "2026-11-30_2031_survey_ood"},
+        "motion": None,
+    }
 
     with pytest.raises(ConfigError, match="train_run must be the name of a run folder"):
         from_dict(ReadmeAssetsConfig, data)
+
+
+def motion_gif(**changes: object) -> dict:
+    surveys = {"train_run": "2026-11-30_2030_survey_train", "ood_run": "2026-11-30_2031_survey_ood"}
+    motion = {
+        "frames_run": "2026-12-01_1500_readme_motion",
+        "scene_seed": 8,
+        "width": 800,
+        "frame_step": 1,
+        "final_hold": 1.0,
+        "max_megabytes": 5.0,
+    }
+    return {"survey_plots": surveys, "motion": motion | changes}
+
+
+def test_motion_of_the_readme_names_a_run_a_scene_and_the_size_of_the_animation() -> None:
+    config = from_dict(ReadmeAssetsConfig, motion_gif())
+
+    assert config.motion.frames_run == "2026-12-01_1500_readme_motion"
+    assert (config.motion.scene_seed, config.motion.width, config.motion.frame_step) == (8, 800, 1)
+    assert (config.motion.final_hold, config.motion.max_megabytes) == (1.0, 5.0)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"frames_run": "readme_motion"}, "frames_run must be the name of a run folder"),
+        ({"scene_seed": -1}, "scene_seed must not be negative"),
+        ({"width": 0}, "width and frame_step must be at least 1"),
+        ({"frame_step": 0}, "width and frame_step must be at least 1"),
+        ({"final_hold": -0.5}, "final_hold must be finite and not negative"),
+        ({"max_megabytes": 0.0}, "max_megabytes must be positive and finite"),
+    ],
+)
+def test_invalid_motion_of_the_readme_is_rejected(changes: dict, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(ReadmeAssetsConfig, motion_gif(**changes))
 
 
 def test_shipped_render_config_is_valid(repo_root: Path) -> None:

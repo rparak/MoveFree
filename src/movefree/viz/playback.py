@@ -93,7 +93,8 @@ def trajectory_frames(trajectory: Trajectory, frames_per_second: int) -> np.ndar
         The configuration of every frame, shape ``(frames, dof)`` [rad]: the
         trajectory at the times ``0, 1 / fps, 2 / fps, ...`` up to its
         duration, and, unless the duration is a whole number of frames, at
-        its end, so that the last frame is the goal.
+        its end. The first frame is the start and the last frame the goal of
+        its spline, exactly.
 
     Raises:
         ValueError: If the frame rate is not positive.
@@ -104,7 +105,10 @@ def trajectory_frames(trajectory: Trajectory, frames_per_second: int) -> np.ndar
     times = np.arange(math.floor(duration * frames_per_second) + 1) / frames_per_second
     if times[-1] < duration:
         times = np.append(times, duration)
-    return trajectory.position(np.minimum(times, duration))
+    frames = trajectory.position(np.minimum(times, duration))
+    # The ends exactly, free of rounding.
+    frames[0], frames[-1] = trajectory.spline.knots[0], trajectory.spline.knots[-1]
+    return frames
 
 
 def playback_frames(

@@ -28,9 +28,9 @@ generator itself asks for less than a collision at q(s): the direct motion
 has to come closer to the box than the safety margin somewhere along it. The
 box is drawn see-through in this mode, since the mark lies inside it.
 
-If the post-processing of a path fails, the scene is drawn with the path
-after shortcut and prune, which has corners at its waypoints, and a warning
-says so.
+If a path gets no timed trajectory, the scene is drawn with the path after
+shortcut and prune, which has corners at its waypoints, and a warning says so:
+the line that is drawn is always the curve of the motion that is played.
 
 Modes:
 
@@ -52,12 +52,23 @@ trajectory; ``metrics.json`` says for every scene which of the two it shows.
 The offscreen modes write a new run folder under ``runs/``: the resolved
 configuration, the git commit, the environment, the images under ``figures/``
 or ``frames/`` and, last, ``metrics.json`` with the outcome of every scene.
+``--frames-per-second`` sets the frame rate of a motion for one run instead of
+that of the render config.
+
+``--survey-run`` writes the still images of scenes of a finished scene survey
+into the folder of that survey instead of a new run: ``figures/`` with the
+images and ``figures/replay.json`` with the configuration, the git commit and
+the outcome of every scene. The robot, scene and collision configs are those
+that the survey stored, so the scenes are its scenes. A survey that already
+has ``figures/`` is left as it is.
 
 Usage:
     python scripts/replay.py --mode image --name render_train --scene-seeds 0 1 2
         --planner-seed 0
     python scripts/replay.py --mode frames --name frames_ood
         --scenes configs/scenes/ood.yaml --scene-seeds 3 --planner-seed 0 --raw-path
+    python scripts/replay.py --mode image --survey-run runs/<date>_survey_train
+        --scene-seeds 4 17 --planner-seed 0
     mjpython scripts/replay.py --mode window --scene-seeds 0 --planner-seed 0
 """
 
@@ -74,9 +85,17 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import yaml
 from matplotlib import image as mpl_image
 
-from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
+from movefree.bench.runs import (
+    CONFIG_FILE,
+    METRICS_FILE,
+    RunError,
+    create_run,
+    git_state,
+    write_json,
+)
 from movefree.config import (
     CollisionConfig,
     PostProcessingConfig,
@@ -84,6 +103,7 @@ from movefree.config import (
     RobotConfig,
     RRTConnectPlannerConfig,
     SceneConfig,
+    from_dict,
     load_config,
     to_data,
 )
@@ -123,6 +143,13 @@ UNTIMED_MOTION = (
     "constant joint-space speed along the straight segments of the path after shortcut and "
     "prune; not a timed trajectory"
 )
+NO_MOTION = "none: the start at rest"
+SPLINE_LINE = "spline"
+PATH_LINE = "path after shortcut and prune"
+SURVEY_SCRIPT = "survey_scenes.py"
+REPLAY_RECORD = "replay.json"
+# The configs that a survey stored and that decide its scenes.
+SURVEY_CONFIGS = ("robot", "scenes", "collision")
 
 logger = logging.getLogger("replay")
 
@@ -134,7 +161,7 @@ class ReplayError(RuntimeError):
 def overlays_of(
     planned: PlannedScene, render: RenderConfig, with_raw_path: bool
 ) -> list[PathOverlay]:
-    """The paths to draw for a planned scene: the shortened path and, if asked, the raw one.
+    """The paths to draw for a planned scene: the planned path and, if asked, the raw one.
 
     Args:
         planned: The planned scene.
@@ -144,9 +171,12 @@ def overlays_of(
     Returns:
         The overlays, the raw path first so that the planned one is drawn
         over it; empty if the search found no path. The line of the planned
-        path follows the spline if the path has one, and the path after
-        shortcut and prune otherwise; its markers are the waypoints of that
-        path either way.
+        path is the curve of the motion that is played: the spline if the
+        path has a timed trajectory, and the path after shortcut and prune
+        otherwise, also if it has a spline that could not be timed. Its
+        markers are the waypoints of that path either way, and with class
+        colours it has the colour of the label of that path, which is the
+        label that a dataset stores.
     """
     if planned.raw is None or planned.shortened is None:
         return []
@@ -155,9 +185,9 @@ def overlays_of(
         overlays.append(raw_path_overlay(render, planned.raw.tool_positions))
     # A scene has one box; the label against it colours the path.
     passage = planned.shortened.passages[0] if planned.shortened.passages else None
-    line = planned.spline_positions
-    if line is None:
-        line = planned.shortened.tool_positions
+    line = planned.shortened.tool_positions
+    if planned.trajectory is not None and planned.spline_positions is not None:
+        line = planned.spline_positions
     overlays.append(
         planned_path_overlay(render, line, planned.shortened.waypoint_positions, passage)
     )
@@ -380,9 +410,10 @@ def outcome_of(planned: PlannedScene) -> dict[str, Any]:
     Returns:
         JSON-serializable facts: seeds, status and, for a solved scene, the
         waypoint counts, joint-space lengths [rad] and homotopy labels of the
-        raw and of the shortened path, the outcome of the post-processing,
-        the duration of the timed trajectory [s] and what kind of motion a
-        playback of the scene shows.
+        raw and of the shortened path, and the labels of the spline. For
+        every scene: the outcome of the post-processing, the duration of the
+        timed trajectory [s], which curve the line of the planned path
+        follows and what kind of motion a playback of the scene shows.
     """
     outcome: dict[str, Any] = {
         "scene_seed": planned.scene.seed,
@@ -398,14 +429,56 @@ def outcome_of(planned: PlannedScene) -> dict[str, Any]:
                 "length": path.length,
                 "passages": [passage.value for passage in path.passages],
             }
-    if planned.shortened is not None:
-        trajectory = planned.trajectory
-        outcome["postprocessing"] = (
-            None if planned.postprocessing is None else planned.postprocessing.value
-        )
-        outcome["trajectory_duration"] = None if trajectory is None else trajectory.duration
-        outcome["motion"] = UNTIMED_MOTION if trajectory is None else TIMED_MOTION
+    trajectory = planned.trajectory
+    outcome["spline_passages"] = (
+        None
+        if planned.spline_passages is None
+        else [passage.value for passage in planned.spline_passages]
+    )
+    outcome["postprocessing"] = (
+        None if planned.postprocessing is None else planned.postprocessing.value
+    )
+    outcome["trajectory_duration"] = None if trajectory is None else trajectory.duration
+    if planned.shortened is None:
+        outcome["line"], outcome["motion"] = None, NO_MOTION
+    elif trajectory is None:
+        outcome["line"], outcome["motion"] = PATH_LINE, UNTIMED_MOTION
+    else:
+        outcome["line"], outcome["motion"] = SPLINE_LINE, TIMED_MOTION
     return outcome
+
+
+def survey_configs(survey_run: Path) -> dict[str, Any]:
+    """Reads the configs that decide the scenes of a finished scene survey.
+
+    Args:
+        survey_run: Folder of the survey run.
+
+    Returns:
+        The robot, scene and collision configs that the survey stored, as
+        typed configs by their option names.
+
+    Raises:
+        ReplayError: If the folder is not a finished scene survey, or already
+            has figures.
+        ConfigError: If the stored configs do not match the schemas of today.
+    """
+    try:
+        stored = yaml.safe_load((survey_run / CONFIG_FILE).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as err:
+        raise ReplayError(f"cannot read the survey run {survey_run}: {err}") from err
+    if not isinstance(stored, dict) or stored.get("script") != SURVEY_SCRIPT:
+        raise ReplayError(f"{survey_run} is not a run of {SURVEY_SCRIPT}")
+    if not (survey_run / METRICS_FILE).is_file():
+        raise ReplayError(f"{survey_run} is not finished: it has no {METRICS_FILE}")
+    if (survey_run / FIGURES_DIR).exists():
+        raise ReplayError(
+            f"{survey_run} already has {FIGURES_DIR}/; what a run holds is never overwritten"
+        )
+    return {
+        option: from_dict(DEFAULT_CONFIGS[option][1], stored[option], source=str(survey_run))
+        for option in SURVEY_CONFIGS
+    }
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -436,6 +509,20 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         "and report where the box lies from it",
     )
     parser.add_argument(
+        "--frames-per-second",
+        type=int,
+        metavar="N",
+        help="frames and window mode: frame rate of the motion instead of that of the "
+        "render config",
+    )
+    parser.add_argument(
+        "--survey-run",
+        type=Path,
+        metavar="RUN_DIR",
+        help="image mode: write the images into figures/ of this finished scene survey, "
+        "with its robot, scene and collision configs, instead of a new run",
+    )
+    parser.add_argument(
         "--loops",
         type=int,
         help="window mode: close the window after this many playbacks "
@@ -463,10 +550,38 @@ def _check_arguments(args: argparse.Namespace) -> None:
         if args.loops is not None and args.loops < 1:
             raise ReplayError("--loops must be at least 1")
     else:
-        if args.name is None:
-            raise ReplayError(f"the {args.mode} mode writes a run and needs --name")
         if args.loops is not None:
             raise ReplayError("--loops belongs to the window mode")
+        if args.survey_run is None and args.name is None:
+            raise ReplayError(f"the {args.mode} mode writes a run and needs --name")
+    if args.frames_per_second is not None:
+        if args.mode == "image":
+            raise ReplayError("--frames-per-second belongs to a motion: the frames or window mode")
+        if args.frames_per_second < 1:
+            raise ReplayError("--frames-per-second must be at least 1")
+    if args.survey_run is not None:
+        if args.mode != "image":
+            raise ReplayError("--survey-run takes still images: use it with the image mode")
+        given = [f"--{option}" for option in SURVEY_CONFIGS if getattr(args, option) is not None]
+        if args.name is not None or given:
+            raise ReplayError(
+                "--survey-run writes into a survey with the configs of that survey: it cannot "
+                f"be combined with --name{''.join(', ' + option for option in given)}"
+            )
+
+
+def _warn_if_labels_differ(scene_seed: int, planned: PlannedScene) -> None:
+    """Warns if the spline that is drawn passes the box otherwise than the path does."""
+    if planned.spline_passages is not None and planned.spline_passages != (
+        planned.shortened.passages
+    ):
+        logger.warning(
+            "warning: scene %d: the spline passes the obstacle %s, the path after shortcut "
+            "and prune %s; labels and class colours are those of the path",
+            scene_seed,
+            [passage.value for passage in planned.spline_passages],
+            [passage.value for passage in planned.shortened.passages],
+        )
 
 
 def _save(path: Path, image: np.ndarray) -> None:
@@ -544,6 +659,13 @@ def main(argv: list[str] | None = None) -> int:
             option: load_config(getattr(args, option) or CONFIGS_DIR / default, schema)
             for option, (default, schema) in DEFAULT_CONFIGS.items()
         }
+        if args.survey_run is not None:
+            configs |= survey_configs(args.survey_run)
+        if args.frames_per_second is not None:
+            playback = dataclasses.replace(
+                configs["render"].playback, frames_per_second=args.frames_per_second
+            )
+            configs["render"] = dataclasses.replace(configs["render"], playback=playback)
         if args.class_colors:
             overlay = dataclasses.replace(configs["render"].overlay, color_path_by_class=True)
             configs["render"] = dataclasses.replace(configs["render"], overlay=overlay)
@@ -566,9 +688,15 @@ def main(argv: list[str] | None = None) -> int:
                 "time_limit_applied": False,
                 **{option: to_data(loaded) for option, loaded in configs.items()},
             }
-            run_dir = create_run(
-                args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT
-            )
+            if args.survey_run is None:
+                run_dir = create_run(
+                    args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT
+                )
+            else:
+                code = git_state(REPO_ROOT)
+                run_dir = args.survey_run
+                # Fails if the survey got figures since they were looked for.
+                (run_dir / FIGURES_DIR).mkdir()
     # Config and robot model errors are ValueErrors, and so is a scene config that the
     # generator refuses.
     except (ReplayError, RunError, ValueError) as err:
@@ -614,6 +742,8 @@ def main(argv: list[str] | None = None) -> int:
                     scene_seed,
                     outcome["postprocessing"],
                 )
+            else:
+                _warn_if_labels_differ(scene_seed, planned)
         direct = None
         if args.direct_path:
             direct = direct_motion(
@@ -647,7 +777,16 @@ def main(argv: list[str] | None = None) -> int:
                 outcome["frames"] = {"directory": target.as_posix(), "count": count}
         outcomes.append(outcome)
 
-    if run_dir is not None:
+    if args.survey_run is not None:
+        record = {
+            "config": config,
+            "git_commit": code.commit,
+            "work_tree_modified": code.modified,
+            "scenes": outcomes,
+        }
+        write_json(run_dir / FIGURES_DIR / REPLAY_RECORD, record)
+        logger.info("wrote %s", run_dir / FIGURES_DIR)
+    elif run_dir is not None:
         write_json(run_dir / METRICS_FILE, {"scenes": outcomes})
         logger.info("wrote %s", run_dir)
     return 0

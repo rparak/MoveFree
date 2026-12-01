@@ -68,6 +68,9 @@ class PlannedScene:
         spline_positions: Tool positions along the spline through the
             shortened path, sampled as densely as the collision checker
             samples a path, shape ``(m, 3)`` [m]; ``None`` without a spline.
+        spline_passages: Homotopy label of the spline against every obstacle;
+            ``None`` without a spline. It can differ from that of the
+            shortened path, which is the label that a dataset stores.
         trajectory: The timed trajectory along the spline; ``None`` without one.
     """
 
@@ -79,6 +82,7 @@ class PlannedScene:
     shortened: DisplayPath | None
     postprocessing: PostProcessStatus | None = None
     spline_positions: np.ndarray | None = None
+    spline_passages: tuple[Passage, ...] | None = None
     trajectory: Trajectory | None = None
 
 
@@ -144,5 +148,8 @@ def plan_for_display(
         shortened=display(result.path),
         postprocessing=None if processed is None else processed.status,
         spline_positions=spline_positions,
+        spline_passages=None
+        if spline_positions is None
+        else homotopy_class(spline_positions, scene.obstacles),
         trajectory=result.trajectory,
     )
