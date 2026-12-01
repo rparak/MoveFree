@@ -20,7 +20,7 @@ from movefree.config import (
     TimeParametrizationConfig,
 )
 from movefree.optim import PostProcessStatus, limit_usage
-from movefree.planning import PlanStatus, RRTConnectPlanner, StepTimes
+from movefree.planning import SEARCH_STEP, SHORTCUT_STEP, PlanStatus, RRTConnectPlanner
 from movefree.planning import planner as planner_module
 from movefree.scenes import Obstacle, Scene
 
@@ -96,17 +96,48 @@ def test_planning_time_is_the_time_to_the_geometric_path(
     plain = dataset_mode.plan(START, GOAL, SCENE, math.inf, seed=1)
 
     times = result.step_times
-    # The search and shortcut and prune; the post-processing is reported apart from it.
-    assert result.planning_time == pytest.approx(times.search + times.shortcut_and_prune)
-    assert times.planning == pytest.approx(result.planning_time)
-    assert min(times.search, times.shortcut_and_prune, times.spline) > 0.0
-    assert times.time_parametrization > 0.0
-    assert times.postprocessing == pytest.approx(times.spline + times.time_parametrization)
-    assert times.spline == result.postprocessing.spline_time
-    # In dataset mode the two steps of the post-processing do not run.
-    assert (plain.step_times.spline, plain.step_times.time_parametrization) == (0.0, 0.0)
-    assert plain.step_times.postprocessing == 0.0
-    assert plain.planning_time == pytest.approx(plain.step_times.planning)
+    # The steps on the way to the geometric path, by name: the search and shortcut and
+    # prune. The post-processing is reported apart from them.
+    assert list(times) == [SEARCH_STEP, SHORTCUT_STEP] == ["search", "shortcut_and_prune"]
+    assert result.planning_time == pytest.approx(sum(times.values()))
+    assert min(times.values()) > 0.0
+    assert result.postprocessing.spline_time > 0.0
+    assert result.postprocessing.time_parametrization_time > 0.0
+    # In dataset mode the post-processing does not run; the steps are the same.
+    assert plain.postprocessing is None
+    assert list(plain.step_times) == [SEARCH_STEP, SHORTCUT_STEP]
+    assert plain.planning_time == pytest.approx(sum(plain.step_times.values()))
+
+
+def test_time_to_build_the_scene_model_is_reported_apart_from_the_planning_time(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    planner = RRTConnectPlanner(arm3, COLLISION, CONFIG, fixtures_root)
+    other = Scene(q_start=tuple(START), q_goal=tuple(GOAL), obstacles=())
+    started = time.perf_counter()
+
+    first = planner.plan(START, GOAL, SCENE, math.inf, seed=0)
+
+    elapsed = time.perf_counter() - started
+    again = planner.plan(START, GOAL, SCENE, math.inf, seed=1)
+    moved = planner.plan(START, GOAL, other, math.inf, seed=0)
+    # Building the model takes time that is not in the planning time ...
+    assert first.scene_model_time > 1e-4
+    assert first.planning_time + first.scene_model_time <= elapsed
+    # ... a second query in the same scene finds it built, and a new scene builds anew.
+    assert again.scene_model_time < first.scene_model_time / 5.0
+    assert moved.scene_model_time > 1e-4
+
+
+def test_query_whose_start_is_its_goal_has_a_path_and_nothing_to_time(
+    full: RRTConnectPlanner,
+) -> None:
+    result = full.plan(START, START, SCENE, math.inf, seed=0)
+
+    assert result.status is PlanStatus.SUCCESS
+    assert result.path.tolist() == [START.tolist(), START.tolist()]
+    assert result.postprocessing.status is PostProcessStatus.NO_MOTION
+    assert result.trajectory is None and result.duration is None
 
 
 def test_time_of_the_post_processing_does_not_count_as_planning_time(
@@ -128,7 +159,13 @@ def test_time_of_the_post_processing_does_not_count_as_planning_time(
     # The whole query took the planning and at least the pause; the pause is not in the
     # planning time, nor in the times of the two steps of the post-processing.
     assert result.planning_time <= elapsed - pause
-    assert result.step_times.planning + result.step_times.postprocessing <= elapsed - pause
+    processed = result.postprocessing
+    assert (
+        sum(result.step_times.values())
+        + processed.spline_time
+        + processed.time_parametrization_time
+        <= elapsed - pause
+    )
 
 
 def test_query_without_a_path_has_no_post_processing(
@@ -147,8 +184,7 @@ def test_query_without_a_path_has_no_post_processing(
     assert result.status is PlanStatus.ITERATION_LIMIT
     assert result.path is None and result.trajectory is None and result.duration is None
     assert result.postprocessing is None
-    assert result.step_times.search == pytest.approx(result.planning_time)
-    assert result.step_times == StepTimes(search=result.step_times.search, shortcut_and_prune=0.0)
+    assert result.step_times == {SEARCH_STEP: result.planning_time, SHORTCUT_STEP: 0.0}
 
 
 def test_failed_post_processing_keeps_the_path_and_the_status(
@@ -168,5 +204,5 @@ def test_failed_post_processing_keeps_the_path_and_the_status(
     assert result.path is not None
     assert result.postprocessing.status is PostProcessStatus.NO_SPLINE
     assert result.trajectory is None and result.duration is None
-    assert result.step_times.spline > 0.0
-    assert result.step_times.time_parametrization == 0.0
+    assert result.postprocessing.spline_time > 0.0
+    assert result.postprocessing.time_parametrization_time == 0.0

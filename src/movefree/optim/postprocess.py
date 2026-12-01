@@ -23,7 +23,7 @@ import numpy as np
 
 from movefree.collision import CollisionChecker
 from movefree.config.postprocessing import PostProcessingConfig
-from movefree.optim.spline import PathSpline, fit_spline
+from movefree.optim.spline import PathSpline, PathWithoutLengthError, fit_spline
 from movefree.optim.timing import LimitUsage, Trajectory, time_parametrize
 from movefree.robots import RobotModel
 
@@ -39,6 +39,9 @@ class PostProcessStatus(enum.Enum):
 
     NOT_TIMED = "not_timed"
     """The spline has no time parametrization within the limits."""
+
+    NO_MOTION = "no_motion"
+    """The path has no length: its start is its goal, and there is nothing to time."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -96,20 +99,22 @@ def postprocess(
         The outcome with the spline, the trajectory and the time of each step.
 
     Raises:
-        ValueError: If the path has the wrong shape or values that are not
-            finite, or fewer than two different waypoints.
+        ValueError: If the path has the wrong shape or values that are not finite.
     """
     started = time.perf_counter()
-    fit = fit_spline(path, checker, config.spline)
+    try:
+        fit = fit_spline(path, checker, config.spline)
+    except PathWithoutLengthError:
+        fit = None
     spline_time = time.perf_counter() - started
-    if fit.spline is None:
+    if fit is None or fit.spline is None:
         return PostProcessResult(
-            status=PostProcessStatus.NO_SPLINE,
+            status=PostProcessStatus.NO_MOTION if fit is None else PostProcessStatus.NO_SPLINE,
             spline=None,
             trajectory=None,
             spline_time=spline_time,
             time_parametrization_time=0.0,
-            spline_refits=fit.rounds,
+            spline_refits=0 if fit is None else fit.rounds,
             usage=None,
             planned_usage=None,
         )

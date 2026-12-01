@@ -2,7 +2,7 @@
 
 from movefree.config.collision import CollisionConfig
 from movefree.config.dataset import DatasetConfig, SplitConfig
-from movefree.config.evaluation import EvaluationConfig
+from movefree.config.evaluation import METHODS, EvaluationConfig
 from movefree.config.loader import ConfigError, from_dict, load_config, load_yaml, to_data
 from movefree.config.planner import RRTConnectConfig, RRTConnectPlannerConfig, ShortcutConfig
 from movefree.config.postprocessing import (
@@ -36,6 +36,7 @@ from movefree.config.viz import (
 
 __all__ = [
     "MAX_OBSTACLES",
+    "METHODS",
     "CameraConfig",
     "CollisionConfig",
     "ConfigError",

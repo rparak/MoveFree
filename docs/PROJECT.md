@@ -55,6 +55,8 @@ All three methods are tested on the same scenes, with the same planning time lim
 
 **Planning time limit:** 5 s per query for every method. For IL-Hybrid the limit covers the whole pipeline (sampling, check, repair and fallback).
 
+**Planning time** is the wall-clock time from the query to the geometric path: for RRT-Connect the search and shortcut and prune; for IL the sampling of the candidates and their check; for IL-Hybrid sampling, check, local repair and fallback. The 5 s limit applies to this time. Post-processing time (spline with recheck and TOPP-RA) is measured and reported separately; it is the same step for every method and is not part of the planning time. Every method reports a breakdown of its planning time by step.
+
 IL generates the whole path at once (K waypoints in a single forward pass), not step by step in closed loop. This is simpler, fast, and directly comparable to RRT-Connect, which also returns a whole path.
 
 ## Expert Pipeline and Dataset
@@ -152,6 +154,8 @@ The benchmark script is written together with the expert in phase 2 and reused f
 | --- | --- | --- | --- |
 | Success rate (collision-free, goal reached) | ✓ | ✓ | ✓ |
 | Planning time (mean, median, 95th percentile) | ✓ | ✓ | ✓ |
+| Planning time by step | ✓ | ✓ | ✓ |
+| Post-processing time (spline, TOPP-RA), apart from the planning time | ✓ | ✓ | ✓ |
 | Path length in joint space | ✓ | ✓ | ✓ |
 | Trajectory duration after TOPP-RA | ✓ | ✓ | ✓ |
 | Minimum obstacle clearance | ✓ | ✓ | ✓ |
@@ -159,6 +163,8 @@ The benchmark script is written together with the expert in phase 2 and reused f
 | Coverage of homotopy classes | | ✓ | ✓ |
 | Frequency of local repairs and full fallbacks | | | ✓ |
 | Fraction of the path repaired | | | ✓ |
+
+Reported for information, not a criterion: the IL-Hybrid planning time against the RRT-Connect search time alone, without shortcut and prune. Shortcut and prune takes most of the planning time of RRT-Connect, so C2 compares IL-Hybrid largely with the shortening step.
 
 **Timing protocol:**
 

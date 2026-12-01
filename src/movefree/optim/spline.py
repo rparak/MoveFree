@@ -39,6 +39,10 @@ _MIN_WAYPOINTS = 2
 _REFINEMENT = 2
 
 
+class PathWithoutLengthError(ValueError):
+    """Raised for a path whose start and goal are the same configuration."""
+
+
 @dataclass(frozen=True, eq=False)
 class PathSpline:
     """A cubic spline in joint space, parametrized by the length along its path.
@@ -148,9 +152,10 @@ def fit_spline(path: np.ndarray, checker: CollisionChecker, config: SplineConfig
         returned.
 
     Raises:
-        ValueError: If the path has the wrong shape or values that are not
-            finite, or its start and its goal are the only waypoints left and
-            lie closer together than ``config.min_waypoint_distance``.
+        PathWithoutLengthError: If the start and the goal of the path are the
+            only waypoints left and lie closer together than
+            ``config.min_waypoint_distance``.
+        ValueError: If the path has the wrong shape or values that are not finite.
     """
     waypoints = np.asarray(path, dtype=float)
     if waypoints.ndim != _PATH_NDIM or len(waypoints) < _MIN_WAYPOINTS:
@@ -161,7 +166,7 @@ def fit_spline(path: np.ndarray, checker: CollisionChecker, config: SplineConfig
         raise ValueError("the path has values that are not finite")
     waypoints = _distinct_waypoints(waypoints, config.min_waypoint_distance)
     if len(waypoints) < _MIN_WAYPOINTS:
-        raise ValueError(
+        raise PathWithoutLengthError(
             "the path has no length: its waypoints lie within "
             f"{config.min_waypoint_distance} rad of each other"
         )

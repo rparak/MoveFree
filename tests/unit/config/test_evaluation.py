@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from movefree.config import ConfigError, DatasetConfig, EvaluationConfig, from_dict, load_config
+from movefree.config import (
+    METHODS,
+    ConfigError,
+    DatasetConfig,
+    EvaluationConfig,
+    PostProcessingConfig,
+    from_dict,
+    load_config,
+)
 
 
 def valid_evaluation() -> dict:
@@ -23,6 +31,7 @@ def valid_evaluation() -> dict:
         "planner_seed": 0,
         "warmup_queries": 5,
         "goal_tolerance": 1e-9,
+        "trajectory_check_time_step": 0.00037,
     }
 
 
@@ -45,6 +54,7 @@ def test_valid_evaluation_config_is_loaded() -> None:
     ("name", "value", "message"),
     [
         ("method", "prm", "expected one of 'rrt_connect'"),
+        ("trajectory_check_time_step", 0.0, "trajectory_check_time_step must be positive"),
         ("first_scene_seed", -1, "first_scene_seed and planner_seed must not be negative"),
         ("planner_seed", -1, "first_scene_seed and planner_seed must not be negative"),
         ("scene_count", 0, "scene_count must be at least 1"),
@@ -73,3 +83,10 @@ def test_shipped_config_is_the_development_test_set(repo_root: Path) -> None:
     assert config.scene_seeds == test_split.scene_seeds
     assert config.scenes == dataset.scenes
     assert config.scene_count == 200
+    assert config.method in METHODS
+    # The evaluation checks a trajectory at other samples than the post-processing did:
+    # at a finer step that is not a whole part of that one.
+    postprocessing = load_config(configs / config.postprocessing, PostProcessingConfig)
+    ratio = postprocessing.time_parametrization.check_time_step / config.trajectory_check_time_step
+    assert ratio > 1.0
+    assert abs(ratio - round(ratio)) > 0.1

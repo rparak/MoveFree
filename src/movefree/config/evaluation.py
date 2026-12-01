@@ -13,9 +13,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
-Method = Literal["rrt_connect"]
+METHODS = ("rrt_connect",)
 """The methods that can be measured; IL and IL-Hybrid join when they exist."""
 
 
@@ -41,9 +40,14 @@ class EvaluationConfig:
         goal_tolerance: Largest difference of any joint between the end of a
             path and the goal configuration at which the goal counts as
             reached [rad].
+        trajectory_check_time_step: Time between two samples at which the
+            evaluation checks a timed trajectory for collisions and against
+            the limits of the robot [s]. Its own value, apart from the step
+            at which the post-processing checked the trajectory, so that the
+            evaluation looks at other samples.
     """
 
-    method: Method
+    method: str
     robot: Path
     scenes: Path
     collision: Path
@@ -54,8 +58,19 @@ class EvaluationConfig:
     planner_seed: int
     warmup_queries: int
     goal_tolerance: float
+    trajectory_check_time_step: float
 
     def __post_init__(self) -> None:
+        if self.method not in METHODS:
+            allowed = ", ".join(repr(method) for method in METHODS)
+            raise ValueError(f"method: expected one of {allowed}, got {self.method!r}")
+        if not (
+            math.isfinite(self.trajectory_check_time_step) and self.trajectory_check_time_step > 0.0
+        ):
+            raise ValueError(
+                "trajectory_check_time_step must be positive and finite, "
+                f"got {self.trajectory_check_time_step}"
+            )
         if self.first_scene_seed < 0 or self.planner_seed < 0:
             raise ValueError(
                 "first_scene_seed and planner_seed must not be negative, got "

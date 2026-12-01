@@ -1,7 +1,13 @@
 """Cubic spline with collision recheck and TOPP-RA time parametrization."""
 
 from movefree.optim.postprocess import PostProcessResult, PostProcessStatus, postprocess
-from movefree.optim.spline import PathSpline, SplineFit, fit_spline, spline_configurations
+from movefree.optim.spline import (
+    PathSpline,
+    PathWithoutLengthError,
+    SplineFit,
+    fit_spline,
+    spline_configurations,
+)
 from movefree.optim.timing import (
     LIMIT_TOLERANCE,
     LimitUsage,
@@ -15,6 +21,7 @@ __all__ = [
     "LIMIT_TOLERANCE",
     "LimitUsage",
     "PathSpline",
+    "PathWithoutLengthError",
     "PostProcessResult",
     "PostProcessStatus",
     "SplineFit",

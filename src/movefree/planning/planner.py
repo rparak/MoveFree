@@ -14,9 +14,10 @@ The geometric path of a query is the same in both modes. With
 ``time_budget=math.inf`` it is a pure function of the scene and the seed.
 
 Time is reported per step. ``planning_time`` is the time to the geometric
-path, which is what the methods are compared by; the time of the
-post-processing is reported apart from it, since it is the same work for
-every method.
+path, which is what the methods are compared by, and ``step_times`` splits it
+into the steps of the method by name. The time of the post-processing is
+reported apart from it, in ``postprocessing``, since it is the same work for
+every method, and so is the time to build the collision model of the scene.
 
 Units: angles in radians, lengths in meters, time in seconds.
 """
@@ -39,32 +40,11 @@ from movefree.planning.shorten import shortcut_and_prune
 from movefree.robots import RobotModel
 from movefree.scenes import Obstacle, Scene, build_scene_model
 
+SEARCH_STEP = "search"
+"""Name of the RRT-Connect search among the step times of a query."""
 
-@dataclass(frozen=True)
-class StepTimes:
-    """Wall-clock time of every step of a query [s]; 0 for a step that did not run.
-
-    Attributes:
-        search: The RRT-Connect search.
-        shortcut_and_prune: Shortcut and prune.
-        spline: Fitting and rechecking the spline.
-        time_parametrization: TOPP-RA and the limit check.
-    """
-
-    search: float
-    shortcut_and_prune: float
-    spline: float = 0.0
-    time_parametrization: float = 0.0
-
-    @property
-    def planning(self) -> float:
-        """Time to the geometric path: the search and shortcut and prune."""
-        return self.search + self.shortcut_and_prune
-
-    @property
-    def postprocessing(self) -> float:
-        """Time of the spline and of the time parametrization."""
-        return self.spline + self.time_parametrization
+SHORTCUT_STEP = "shortcut_and_prune"
+"""Name of shortcut and prune among the step times of a query."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -87,7 +67,13 @@ class PlanResult:
             along the path [m], measured at the configurations at which the
             collision checker samples it and capped at the clearance cutoff
             of the checker; ``None`` without a path.
-        step_times: Wall-clock time of every step of the query.
+        step_times: Wall-clock time of every step on the way to the geometric
+            path, by the name of the step [s]; together they are the planning
+            time. A step that did not run is 0. For this planner the steps
+            are ``SEARCH_STEP`` and ``SHORTCUT_STEP``.
+        scene_model_time: Wall-clock time to build the collision model of the
+            scene for this query [s]; 0 if the planner still had it from the
+            query before. Not part of the planning time.
         trajectory: The timed trajectory; ``None`` in dataset mode, without a
             path, and if the post-processing failed.
         duration: Duration of the timed trajectory [s]; ``None`` without one.
@@ -101,7 +87,8 @@ class PlanResult:
     planning_time: float
     iterations: int
     min_clearance: float | None
-    step_times: StepTimes
+    step_times: dict[str, float]
+    scene_model_time: float = 0.0
     trajectory: Trajectory | None = None
     duration: float | None = None
     postprocessing: PostProcessResult | None = None
@@ -203,15 +190,18 @@ class RRTConnectPlanner:
             The result; ``path`` is set only on success. When the time budget
             ends during shortcut and prune, the path is returned as far as it
             has been shortened. In full mode a path is followed by its
-            post-processing; if that fails, the result keeps its path and its
-            status and has no trajectory.
+            post-processing; if that fails, or the start is the goal and there
+            is nothing to time, the result keeps its path and its status and
+            has no trajectory.
 
         Raises:
             ValueError: If a configuration has the wrong shape or a value
                 that is not finite, or if the time budget is negative or not
                 a number.
         """
+        started = time.perf_counter()
         prepared = self.prepare(scene)
+        model_time = time.perf_counter() - started
         started = time.perf_counter()
         search = rrt_connect(
             prepared.checker,
@@ -231,7 +221,8 @@ class RRTConnectPlanner:
                 planning_time=searched - started,
                 iterations=search.iterations,
                 min_clearance=None,
-                step_times=StepTimes(search=searched - started, shortcut_and_prune=0.0),
+                step_times={SEARCH_STEP: searched - started, SHORTCUT_STEP: 0.0},
+                scene_model_time=model_time,
             )
         remaining = max(0.0, time_budget - (searched - started))
         path = shortcut_and_prune(
@@ -253,14 +244,8 @@ class RRTConnectPlanner:
             planning_time=shortened - started,
             iterations=search.iterations,
             min_clearance=float(clearance),
-            step_times=StepTimes(
-                search=searched - started,
-                shortcut_and_prune=shortened - searched,
-                spline=0.0 if processed is None else processed.spline_time,
-                time_parametrization=0.0
-                if processed is None
-                else processed.time_parametrization_time,
-            ),
+            step_times={SEARCH_STEP: searched - started, SHORTCUT_STEP: shortened - searched},
+            scene_model_time=model_time,
             trajectory=None if processed is None else processed.trajectory,
             duration=None if processed is None else processed.duration,
             postprocessing=processed,

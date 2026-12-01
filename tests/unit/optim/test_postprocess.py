@@ -102,14 +102,21 @@ def test_waypoint_that_nearly_repeats_another_does_not_slow_the_trajectory_down(
         assert result.duration == pytest.approx(plain.duration, rel=1e-6)
 
 
-def test_path_of_almost_no_length_is_an_error(
+def test_path_of_almost_no_length_has_nothing_to_time(
     empty_scene: tuple[CollisionChecker, RobotModel],
 ) -> None:
     checker, robot = empty_scene
     start = np.array([-0.5, 0.0, 0.0])
 
-    with pytest.raises(ValueError, match="the path has no length"):
-        postprocess(np.array([start, start + [1e-9, 0.0, 0.0]]), checker, robot, CONFIG)
+    for path in (np.array([start, start]), np.array([start, start + [1e-9, 0.0, 0.0]])):
+        result = postprocess(path, checker, robot, CONFIG)
+
+        assert result.status is PostProcessStatus.NO_MOTION
+        assert result.spline is None and result.trajectory is None and result.duration is None
+        assert result.time_parametrization_time == 0.0 and result.spline_refits == 0
+    # A path of the wrong shape is still an error.
+    with pytest.raises(ValueError, match="expected a path of shape"):
+        postprocess(start, checker, robot, CONFIG)
 
 
 def test_refits_of_the_spline_are_counted(

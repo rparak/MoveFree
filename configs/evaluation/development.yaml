@@ -32,3 +32,9 @@ warmup_queries: 5
 # A path reaches the goal if its last waypoint differs from the goal
 # configuration by no more than this in any joint.
 goal_tolerance: 1.0e-9
+
+# The evaluation checks every timed trajectory itself, at samples in time this
+# far apart: for collisions, and against the velocity and acceleration limits.
+# Not the step at which the post-processing checked it (1 ms) nor a multiple of
+# it, so that the two checks look at different samples.
+trajectory_check_time_step: 0.00037

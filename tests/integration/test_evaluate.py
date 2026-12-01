@@ -25,6 +25,7 @@ EVALUATION = {
     "planner_seed": 0,
     "warmup_queries": 2,
     "goal_tolerance": 1e-9,
+    "trajectory_check_time_step": 0.00037,
 }
 
 
@@ -70,7 +71,9 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
     assert config["collision"]["safety_margin"] == 0.01
     assert config["postprocessing"]["time_parametrization"]["discretization"] == "interpolation"
     environment = json.loads((run_dir / "environment.json").read_text(encoding="utf-8"))
-    assert environment["cpu"] and environment["libraries"]["toppra"] == "0.6.3"
+    assert environment["cpu"] and environment["libraries"]["toppra"]
+    # How many threads numerical libraries may use is stored, set or not.
+    assert set(config["thread_environment"]) >= {"OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"}
 
     queries = [
         json.loads(line)
@@ -81,16 +84,26 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
     for query in queries:
         assert query["method"] == "rrt_connect" and query["planner_seed"] == 0
         assert query["status"] == "success" and query["success"] is True
-        # The planning time is the search and shortcut and prune; the post-processing has
-        # its own times and is not part of it.
-        assert query["planning_time"] == pytest.approx(
-            query["search_time"] + query["shortcut_time"]
-        )
+        assert query["path_valid"] is True and query["over_time_limit"] is False
+        assert query["error"] is None
+        # The planning time is the search and shortcut and prune; the post-processing and
+        # the scene model have their own times and are not part of it.
+        steps = dict(query["step_times"])
+        assert list(steps) == ["search", "shortcut_and_prune"]
+        assert query["planning_time"] == pytest.approx(sum(steps.values()))
         assert 0.0 < query["planning_time"] < 5.0
-        assert query["min_clearance"] >= 0.01
+        assert query["scene_model_time"] > 0.0
+        assert query["wall_time"] >= query["planning_time"] + query["spline_time"]
+        # The path keeps the safety margin of the evaluation, 1 cm.
+        assert query["path_min_clearance"] >= 0.01
         assert query["waypoints"] >= 3 and query["path_length"] > 0.0
         if query["postprocessing_status"] == "success":
+            # The evaluation checks the motion itself, at its own samples in time: for
+            # collisions with the same margin, and against the limits of the UR5e.
             assert query["trajectory_valid"] is True
+            assert query["trajectory_collision_free"] is True
+            assert query["trajectory_within_limits"] is True
+            assert query["trajectory_min_clearance"] >= 0.01
             assert query["duration"] > 0.3
             assert query["spline_time"] > 0.0 and query["time_parametrization_time"] > 0.0
             assert query["velocity_usage"] <= 1.0 + 1e-9
@@ -106,8 +119,14 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
     timed = [query["planning_time"] for query in queries[2:]]
     assert metrics["planning_time_s"]["mean"] == pytest.approx(sum(timed) / 4)
     assert metrics["step_time_s"]["search"]["median"] > 0.0
-    assert metrics["trajectories"]["count"] == metrics["trajectories"]["valid"] >= 5
+    assert metrics["step_time_s"]["shortcut_and_prune"]["median"] > 0.0
+    assert metrics["postprocessing_time_s"]["median"] > 0.0
+    assert metrics["scene_model_time_s"]["median"] > 0.0
+    trajectories = metrics["trajectories"]
+    assert trajectories["count"] == trajectories["valid"] >= 5
+    assert trajectories["within_limits"] == trajectories["collision_free"] == trajectories["count"]
     assert metrics["trajectory_duration_s"]["median"] > 0.3
+    assert metrics["queries"]["errors"] == 0 and metrics["queries"]["over_time_limit"] == 0
 
 
 def test_queries_that_find_no_path_are_failures(

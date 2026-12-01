@@ -1,4 +1,4 @@
-"""Tests of the judgement and the metrics of the benchmark, on the analytic test arm."""
+"""Tests of the judgement, the query loop and the metrics of the benchmark, on the test arm."""
 
 from __future__ import annotations
 
@@ -11,16 +11,21 @@ import numpy as np
 import pytest
 
 from movefree.bench.evaluation import (
+    ERROR,
     EvaluationRecord,
-    no_scene_record,
+    judge,
+    motion_configurations,
     path_is_valid,
     record_of,
+    run_benchmark,
     summarize_evaluation,
-    trajectory_is_valid,
+    unplanned_record,
 )
+from movefree.bench.survey import NO_SCENE, QueryLog
 from movefree.collision import CollisionChecker
 from movefree.config import (
     CollisionConfig,
+    EvaluationConfig,
     PostProcessingConfig,
     RobotConfig,
     RRTConnectConfig,
@@ -29,7 +34,8 @@ from movefree.config import (
     SplineConfig,
     TimeParametrizationConfig,
 )
-from movefree.planning import PlanStatus, RRTConnectPlanner
+from movefree.optim import PathSpline, time_parametrize
+from movefree.planning import PlanResult, PlanStatus, RRTConnectPlanner
 from movefree.robots import RobotModel
 from movefree.scenes import Obstacle, Scene, build_scene_model
 
@@ -54,8 +60,25 @@ PLATE = Obstacle(position=(0.8, 0.0, 0.5), size=(0.01, 0.2, 0.2), yaw=math.pi / 
 START, GOAL = np.array([-0.5, 0.0, 0.0]), np.array([0.5, 0.0, 0.0])
 SCENE = Scene(q_start=tuple(START), q_goal=tuple(GOAL), obstacles=(PLATE,))
 OVER_THE_PLATE = np.array([START, [0.0, -0.6, -0.6], GOAL])
+THROUGH_THE_PLATE = np.array([START, GOAL])
 TOLERANCE = 1e-9
-CHECK_STEP = 0.001
+# The step of the evaluation: not that of the post-processing, nor a multiple of it.
+CHECK_STEP = 0.00037
+TIME_LIMIT = 5.0
+EVALUATION = EvaluationConfig(
+    method="rrt_connect",
+    robot=Path("robots/arm3.yaml"),
+    scenes=Path("scenes/train.yaml"),
+    collision=Path("collision/checker.yaml"),
+    planner=Path("planners/rrt_connect.yaml"),
+    postprocessing=Path("planners/postprocessing.yaml"),
+    first_scene_seed=0,
+    scene_count=4,
+    planner_seed=3,
+    warmup_queries=2,
+    goal_tolerance=TOLERANCE,
+    trajectory_check_time_step=CHECK_STEP,
+)
 
 
 @pytest.fixture(scope="module")
@@ -71,7 +94,7 @@ def robot(arm3: RobotConfig, fixtures_root: Path) -> RobotModel:
 
 
 @pytest.fixture(scope="module")
-def planned(arm3: RobotConfig, fixtures_root: Path) -> object:
+def planned(arm3: RobotConfig, fixtures_root: Path) -> PlanResult:
     """A result of the planner in full mode, with a timed trajectory."""
     planner = RRTConnectPlanner(arm3, COLLISION, PLANNER, fixtures_root, POSTPROCESSING)
     for seed in range(5):
@@ -81,12 +104,44 @@ def planned(arm3: RobotConfig, fixtures_root: Path) -> object:
     raise AssertionError("no query of the fixture got a trajectory")
 
 
+def judged(
+    result: PlanResult,
+    used_checker: CollisionChecker,
+    used_robot: RobotModel,
+    *,
+    goal: np.ndarray = GOAL,
+    time_limit: float = TIME_LIMIT,
+) -> object:
+    return judge(
+        result,
+        START,
+        goal,
+        used_checker,
+        used_robot,
+        time_limit=time_limit,
+        goal_tolerance=1e-6,
+        trajectory_check_time_step=CHECK_STEP,
+    )
+
+
+def claimed(path: np.ndarray | None, *, planning_time: float = 0.01) -> PlanResult:
+    """A result as a planner without a search hands it in: a path and its own time."""
+    return PlanResult(
+        status=PlanStatus.SUCCESS,
+        path=path,
+        raw_path=path,
+        planning_time=planning_time,
+        iterations=0,
+        min_clearance=1.0,
+        step_times={"inference": 0.75 * planning_time, "check": 0.25 * planning_time},
+    )
+
+
 def test_collision_free_path_from_start_to_goal_is_accepted(checker: CollisionChecker) -> None:
     assert path_is_valid(OVER_THE_PLATE, START, GOAL, checker, TOLERANCE)
 
 
 def test_path_is_judged_whatever_the_planner_claims(checker: CollisionChecker) -> None:
-    through_the_plate = np.array([START, GOAL])
     stops_short = OVER_THE_PLATE[:2]
     wrong_start = OVER_THE_PLATE.copy()
     wrong_start[0, 1] += 1e-6
@@ -95,7 +150,7 @@ def test_path_is_judged_whatever_the_planner_claims(checker: CollisionChecker) -
 
     assert not path_is_valid(None, START, GOAL, checker, TOLERANCE)
     # The straight motion is blocked by the plate.
-    assert not path_is_valid(through_the_plate, START, GOAL, checker, TOLERANCE)
+    assert not path_is_valid(THROUGH_THE_PLATE, START, GOAL, checker, TOLERANCE)
     assert not path_is_valid(stops_short, START, GOAL, checker, TOLERANCE)
     assert not path_is_valid(wrong_start, START, GOAL, checker, TOLERANCE)
     assert not path_is_valid(off_goal, START, GOAL, checker, TOLERANCE)
@@ -117,31 +172,50 @@ def test_malformed_path_is_not_a_success(checker: CollisionChecker, path: np.nda
     assert not path_is_valid(path, START, GOAL, checker, TOLERANCE)
 
 
-def test_trajectory_of_the_planner_is_accepted(
-    planned: object, checker: CollisionChecker, robot: RobotModel
+def test_result_of_the_planner_is_accepted_and_measured_by_the_evaluation(
+    planned: PlanResult, checker: CollisionChecker, robot: RobotModel
 ) -> None:
-    assert path_is_valid(planned.path, START, GOAL, checker, TOLERANCE)
-    assert trajectory_is_valid(planned, START, GOAL, checker, robot, 1e-6, CHECK_STEP) is True
+    verdict = judged(planned, checker, robot)
+
+    assert verdict.path_valid and not verdict.over_time_limit and verdict.success
+    assert verdict.trajectory_reaches_goal is True
+    assert verdict.trajectory_collision_free is True
+    assert verdict.trajectory_within_limits is True
+    assert verdict.trajectory_valid is True
+    # Clearances are those that the checker of the evaluation measures: the path and
+    # the motion keep the safety margin, and the motion is not the path.
+    samples = checker.path_configurations(planned.path)
+    assert verdict.path_min_clearance == min(checker.obstacle_clearance(q) for q in samples)
+    assert verdict.path_min_clearance >= COLLISION.safety_margin
+    assert verdict.trajectory_min_clearance >= COLLISION.safety_margin
+    assert verdict.trajectory_min_clearance != verdict.path_min_clearance
+    # The use of the limits at the samples of the evaluation.
+    assert 0.9 < verdict.acceleration_usage <= 1.0 + 1e-9
+    assert 0.0 < verdict.velocity_usage <= 1.0 + 1e-9
 
 
-def test_trajectory_is_judged_by_collisions_limits_and_its_ends(
-    planned: object, checker: CollisionChecker, robot: RobotModel, arm3: RobotConfig
+def test_trajectory_is_judged_by_its_ends_by_collisions_and_by_the_limits(
+    planned: PlanResult, checker: CollisionChecker, robot: RobotModel, arm3: RobotConfig
 ) -> None:
-    def judged(result: object, used_checker: CollisionChecker, used_robot: RobotModel) -> object:
-        return trajectory_is_valid(result, START, GOAL, used_checker, used_robot, 1e-6, CHECK_STEP)
-
     # A query without a trajectory has nothing to judge.
-    without = dataclasses.replace(planned, trajectory=None, duration=None)
-    assert judged(without, checker, robot) is None
-    # Another goal than the one the motion ends at.
-    assert trajectory_is_valid(planned, START, GOAL + 0.01, checker, robot, 1e-6, CHECK_STEP) is (
-        False
-    )
-    # A checker with a margin of 30 cm refuses the spline, which passes the plate closer.
+    without = judged(dataclasses.replace(planned, trajectory=None, duration=None), checker, robot)
+    assert without.trajectory_valid is None and without.trajectory_reaches_goal is None
+    assert without.trajectory_min_clearance is None and without.velocity_usage is None
+    assert without.success
+    # Another goal than the one the motion ends at: only that check fails.
+    elsewhere = judged(planned, checker, robot, goal=GOAL + 0.01)
+    assert elsewhere.trajectory_reaches_goal is False
+    assert elsewhere.trajectory_collision_free is True
+    assert elsewhere.trajectory_within_limits is True
+    assert elsewhere.trajectory_valid is False
+    # A checker with a margin of 30 cm refuses the motion, which passes the plate closer.
     wide = CollisionChecker(
         checker._model, robot, dataclasses.replace(COLLISION, safety_margin=0.3)
     )
-    assert judged(planned, wide, robot) is False
+    crowded = judged(planned, wide, robot)
+    assert crowded.trajectory_collision_free is False
+    assert (crowded.trajectory_reaches_goal, crowded.trajectory_within_limits) == (True, True)
+    assert crowded.trajectory_valid is False
     # A robot with a third of the acceleration limit: the motion is too fast for it.
     slow_config = dataclasses.replace(
         arm3,
@@ -150,134 +224,383 @@ def test_trajectory_is_judged_by_collisions_limits_and_its_ends(
             for joint in arm3.joints
         ),
     )
-    slow_robot = RobotModel.from_model(checker._model, slow_config)
-    assert judged(planned, checker, slow_robot) is False
+    too_fast = judged(planned, checker, RobotModel.from_model(checker._model, slow_config))
+    assert too_fast.trajectory_within_limits is False
+    assert too_fast.trajectory_collision_free is True
+    assert too_fast.acceleration_usage > 2.5
+    assert too_fast.trajectory_valid is False
 
 
-def test_record_holds_the_outcome_and_the_time_of_every_step(planned: object) -> None:
+def test_motion_is_judged_itself_not_the_spline_that_the_planner_reports(
+    planned: PlanResult, checker: CollisionChecker, robot: RobotModel
+) -> None:
+    # A trajectory along the straight line through the plate, handed in with the report
+    # of a post-processing whose spline goes over it.
+    straight = PathSpline(
+        parameters=np.array([0.0, float(np.linalg.norm(GOAL - START))]),
+        knots=THROUGH_THE_PLATE,
+    )
+    through = time_parametrize(straight, robot, POSTPROCESSING.time_parametrization).trajectory
+    swapped = dataclasses.replace(planned, trajectory=through, duration=through.duration)
+
+    verdict = judged(swapped, checker, robot)
+
+    assert verdict.trajectory_collision_free is False
+    assert verdict.trajectory_min_clearance < 0.0
+    assert (verdict.trajectory_reaches_goal, verdict.trajectory_within_limits) == (True, True)
+    # A trajectory without any report of a post-processing is judged all the same.
+    bare = dataclasses.replace(swapped, postprocessing=None)
+    assert judged(bare, checker, robot).trajectory_collision_free is False
+
+
+def test_path_that_arrives_after_the_time_limit_is_not_a_success(
+    planned: PlanResult, checker: CollisionChecker, robot: RobotModel
+) -> None:
+    late = judged(planned, checker, robot, time_limit=planned.planning_time / 2.0)
+    in_time = judged(planned, checker, robot, time_limit=planned.planning_time)
+
+    assert late.path_valid and late.over_time_limit and not late.success
+    assert in_time.success
+
+
+def test_motion_is_sampled_in_time_as_densely_as_the_checker_checks(
+    planned: PlanResult,
+) -> None:
+    trajectory = planned.trajectory
+
+    samples = motion_configurations(trajectory, CHECK_STEP, COLLISION.max_joint_step)
+
+    assert samples[0] == pytest.approx(START, abs=1e-9)
+    assert samples[-1] == pytest.approx(GOAL, abs=1e-6)
+    steps = np.abs(np.diff(samples, axis=0)).max(axis=1)
+    assert steps.max() <= COLLISION.max_joint_step
+    # Samples near the rest at both ends, where the robot hardly moves, are left out.
+    in_time = trajectory.position(trajectory.sample_times(CHECK_STEP))
+    assert len(samples) < len(in_time) / 2
+    assert np.median(steps) > 0.3 * COLLISION.max_joint_step
+    # Every sample is a configuration of the motion at a sampled time.
+    assert all(np.any(np.all(in_time == sample, axis=1)) for sample in samples[::25])
+    # A time step that is too coarse is refined until the samples are close enough.
+    coarse = motion_configurations(trajectory, 0.5, COLLISION.max_joint_step)
+    assert np.abs(np.diff(coarse, axis=0)).max() <= COLLISION.max_joint_step
+    assert len(coarse) > 50
+
+
+class StubPlanner:
+    """A planner that hands in prepared results and notes what it was asked."""
+
+    def __init__(self, results: list[PlanResult | Exception]) -> None:
+        self._results = list(results)
+        self.asked: list[tuple[list[float], list[float], float, int]] = []
+
+    def plan(
+        self,
+        q_start: np.ndarray,
+        q_goal: np.ndarray,
+        scene: Scene,
+        time_budget: float,
+        *,
+        seed: int,
+    ) -> PlanResult:
+        self.asked.append((q_start.tolist(), q_goal.tolist(), time_budget, seed))
+        result = self._results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+def benchmark(
+    planner: object,
+    scenes: list[Scene | None],
+    arm3: RobotConfig,
+    fixtures_root: Path,
+    tmp_path: Path,
+    collision: CollisionConfig = COLLISION,
+) -> list[EvaluationRecord]:
+    """Runs the query loop on some scenes and reads the records back from the log."""
+    with QueryLog(tmp_path / "queries.jsonl", EvaluationRecord) as log:
+        run_benchmark(
+            planner,
+            list(enumerate(scenes)),
+            log,
+            evaluation=EVALUATION,
+            robot_config=arm3,
+            collision=collision,
+            root=fixtures_root,
+            time_limit=TIME_LIMIT,
+        )
+        return log.read()
+
+
+def test_query_loop_judges_what_a_planner_claims(
+    arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
+) -> None:
+    off_goal = OVER_THE_PLATE.copy()
+    off_goal[-1, 0] += 0.01
+    planner = StubPlanner(
+        [
+            claimed(OVER_THE_PLATE),
+            claimed(THROUGH_THE_PLATE),
+            claimed(off_goal),
+            claimed(OVER_THE_PLATE, planning_time=TIME_LIMIT + 0.004),
+            RuntimeError("out of ideas"),
+            claimed(None),
+        ]
+    )
+
+    records = benchmark(planner, [SCENE] * 6, arm3, fixtures_root, tmp_path)
+
+    # Every query got the start and the goal of its scene, the time limit and the seed.
+    assert planner.asked == [(START.tolist(), GOAL.tolist(), TIME_LIMIT, 3)] * 6
+    assert [record.scene_seed for record in records] == [0, 1, 2, 3, 4, 5]
+    assert {(record.planner_seed, record.method) for record in records} == {(3, "rrt_connect")}
+    honest, collides, misses, late, raised, empty = records
+    assert honest.success and honest.path_valid and honest.status == "success"
+    # A claim is not a success: the path through the plate and the one that ends beside
+    # the goal are refused, and so is a path that has none.
+    for record in (collides, misses, empty):
+        assert record.status == "success" and not record.path_valid and not record.success
+        assert record.path_min_clearance is None
+    # A valid path that took longer than the limit.
+    assert late.path_valid and late.over_time_limit and not late.success
+    # An exception fails its query and does not end the run.
+    assert raised.status == ERROR and raised.error == "RuntimeError: out of ideas"
+    assert not raised.success and raised.wall_time >= 0.0
+    # The times are those the planner reported, by its own steps; the benchmark adds the
+    # time of the whole call.
+    assert honest.planning_time == 0.01
+    assert honest.step_times == (("inference", 0.0075), ("check", 0.0025))
+    assert honest.wall_time > 0.0
+    # The clearance is the one the evaluation measures, not the 1 m the planner claims.
+    assert COLLISION.safety_margin <= honest.path_min_clearance < 0.5
+
+    metrics = summarize_evaluation(records)
+    assert metrics["queries"]["successes"] == 1
+    assert metrics["queries"]["errors"] == 1
+    assert metrics["queries"]["over_time_limit"] == 1
+    assert metrics["claimed_but_rejected"] == 3
+
+
+def test_query_loop_judges_with_the_collision_config_of_the_evaluation(
+    arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
+) -> None:
+    # The same path under a safety margin of 30 cm: it passes the plate closer than that.
+    wide = dataclasses.replace(COLLISION, safety_margin=0.3)
+
+    (record,) = benchmark(
+        StubPlanner([claimed(OVER_THE_PLATE)]), [SCENE], arm3, fixtures_root, tmp_path, wide
+    )
+
+    assert not record.path_valid and not record.success
+
+
+def test_warm_up_queries_are_the_first_that_reach_the_planner(
+    arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
+) -> None:
+    planner = StubPlanner([claimed(OVER_THE_PLATE)] * 3)
+
+    records = benchmark(planner, [None, SCENE, SCENE, SCENE], arm3, fixtures_root, tmp_path)
+
+    # The seed without a scene uses up no warm-up query; the config asks for two.
+    assert [record.status for record in records] == [NO_SCENE, "success", "success", "success"]
+    assert [record.warmup for record in records] == [False, True, True, False]
+    assert len(planner.asked) == 3
+
+
+def test_query_loop_runs_the_planner_of_the_method(
+    arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
+) -> None:
+    planner = RRTConnectPlanner(arm3, COLLISION, PLANNER, fixtures_root, POSTPROCESSING)
+
+    (record,) = benchmark(planner, [SCENE], arm3, fixtures_root, tmp_path)
+
+    assert record.status == "success" and record.success
+    # The search and shortcut and prune are the planning time; the post-processing and
+    # the scene model have times of their own, and all of it lies within the whole call.
+    assert [name for name, _ in record.step_times] == ["search", "shortcut_and_prune"]
+    assert sum(value for _, value in record.step_times) == pytest.approx(record.planning_time)
+    assert record.scene_model_time > 0.0
+    assert record.spline_time > 0.0
+    parts = record.planning_time + record.scene_model_time + record.spline_time
+    assert parts + (record.time_parametrization_time or 0.0) <= record.wall_time
+    if record.postprocessing_status == "success":
+        assert record.trajectory_valid is True
+        assert record.duration > 0.3 and record.time_scale >= 1.0
+
+
+def test_record_holds_the_outcome_and_the_times_of_a_query(
+    planned: PlanResult, checker: CollisionChecker, robot: RobotModel
+) -> None:
+    verdict = judged(planned, checker, robot)
+
     record = record_of(
         planned,
+        verdict,
         scene_seed=7,
         planner_seed=3,
         method="rrt_connect",
         warmup=False,
-        success=True,
-        trajectory_valid=True,
+        wall_time=1.5,
     )
 
     assert (record.scene_seed, record.planner_seed, record.method) == (7, 3, "rrt_connect")
     assert record.status == "success" and record.success and not record.warmup
+    assert record.error is None and record.wall_time == 1.5
     assert record.planning_time == planned.planning_time
-    assert record.search_time + record.shortcut_time == pytest.approx(record.planning_time)
-    assert record.spline_time == planned.step_times.spline > 0.0
-    assert record.time_parametrization_time == planned.step_times.time_parametrization > 0.0
+    assert dict(record.step_times) == planned.step_times
+    assert record.scene_model_time == planned.scene_model_time
+    assert record.spline_time == planned.postprocessing.spline_time > 0.0
+    assert record.time_parametrization_time > 0.0
     assert record.waypoints == len(planned.path)
     assert record.path_length == pytest.approx(
         np.linalg.norm(np.diff(planned.path, axis=0), axis=1).sum()
     )
-    assert record.min_clearance == planned.min_clearance
+    assert record.path_min_clearance == verdict.path_min_clearance
+    assert record.trajectory_min_clearance == verdict.trajectory_min_clearance
     assert record.postprocessing_status == "success"
-    assert record.duration == planned.duration
+    assert record.duration == planned.trajectory.duration
     assert record.time_scale == planned.trajectory.time_scale
-    assert 0.9 < record.acceleration_usage <= 1.0 + 1e-9
-    assert record.trajectory_valid is True
+    assert record.acceleration_usage == verdict.acceleration_usage
+    assert (record.trajectory_valid, record.trajectory_within_limits) == (True, True)
     json.dumps(dataclasses.asdict(record), allow_nan=False)
 
 
 def query(
     scene_seed: int,
     *,
-    success: bool = True,
+    path_valid: bool = True,
+    over_time_limit: bool = False,
     warmup: bool = False,
     planning_time: float = 0.2,
     duration: float | None = 2.0,
     status: str = "success",
-    time_scale: float | None = 1.0,
+    time_scale: float = 1.0,
     postprocessing_status: str | None = "success",
+    within_limits: bool = True,
+    collision_free: bool = True,
 ) -> EvaluationRecord:
-    """A hand-made record; a query without a path has no path metrics."""
-    solved = status == "success"
+    """A hand-made record; every time and clearance differs from scene to scene."""
+    has_path = status == "success"
+    timed = has_path and duration is not None
     return EvaluationRecord(
         scene_seed=scene_seed,
         planner_seed=0,
         method="rrt_connect",
         warmup=warmup,
         status=status,
-        success=success,
+        error=None,
+        success=path_valid and not over_time_limit and has_path,
+        path_valid=path_valid and has_path,
+        over_time_limit=over_time_limit,
         planning_time=planning_time,
-        search_time=planning_time / 4.0,
-        shortcut_time=3.0 * planning_time / 4.0,
-        spline_time=0.03 if solved else 0.0,
-        time_parametrization_time=0.01 if solved else 0.0,
+        step_times=(
+            ("search", planning_time / 4.0),
+            ("shortcut_and_prune", 3.0 * planning_time / 4.0),
+        ),
+        scene_model_time=0.001 * (scene_seed + 1),
+        wall_time=planning_time + 0.1,
+        spline_time=0.01 * (scene_seed + 1) if has_path else None,
+        time_parametrization_time=0.002 * (scene_seed + 1) if has_path else None,
         iterations=10,
-        waypoints=4 if solved else None,
-        path_length=3.0 if solved else None,
-        min_clearance=0.01 + 0.001 * scene_seed if solved else None,
-        postprocessing_status=postprocessing_status if solved else None,
-        trajectory_valid=(duration is not None) if solved and duration is not None else None,
-        duration=duration if solved else None,
-        spline_refits=0 if solved else None,
-        time_scale=time_scale if solved and duration is not None else None,
-        velocity_usage=0.98 if solved and duration is not None else None,
-        acceleration_usage=0.99 if solved and duration is not None else None,
+        waypoints=4 if has_path else None,
+        path_length=3.0 if has_path else None,
+        path_min_clearance=0.01 + 0.001 * scene_seed if has_path and path_valid else None,
+        postprocessing_status=postprocessing_status if has_path else None,
+        trajectory_reaches_goal=True if timed else None,
+        trajectory_collision_free=collision_free if timed else None,
+        trajectory_within_limits=within_limits if timed else None,
+        trajectory_valid=(within_limits and collision_free) if timed else None,
+        trajectory_min_clearance=0.02 + 0.001 * scene_seed if timed else None,
+        duration=duration if has_path else None,
+        spline_refits=0 if has_path else None,
+        time_scale=time_scale if timed else None,
+        velocity_usage=0.9 + 0.01 * scene_seed if timed else None,
+        acceleration_usage=0.99 if timed else None,
     )
 
 
 # Scene 0 is a warm-up query that took long. Scene 3 ran into the time limit. Scene 4
-# was claimed by the planner and refused by the evaluation. Scene 5 has a path without a
-# trajectory. Scene 6 was slowed down. Scene 9 gave no scene.
+# was claimed by the planner and refused by the evaluation, with a long trajectory.
+# Scene 5 has a path without a trajectory. Scene 6 was slowed down and exceeds a limit
+# for the evaluation. Scene 7 collides along its motion. Scene 8 came in too late.
+# Scene 9 gave no scene, and the planner raised an exception in scene 10.
 RECORDS = [
     query(0, warmup=True, planning_time=4.0),
     query(1, planning_time=0.1, duration=1.0),
     query(2, planning_time=0.3, duration=3.0),
-    query(3, success=False, status="timeout", planning_time=5.0),
-    query(4, success=False, planning_time=0.2),
+    query(3, status="timeout", planning_time=5.0),
+    query(4, path_valid=False, planning_time=0.2, duration=50.0),
     query(5, planning_time=0.2, duration=None, postprocessing_status="no_spline"),
-    query(6, planning_time=0.4, duration=2.0, time_scale=1.01),
-    no_scene_record(scene_seed=9, planner_seed=0, method="rrt_connect", warmup=False),
+    query(6, planning_time=0.4, duration=2.0, time_scale=1.01, within_limits=False),
+    query(7, planning_time=0.6, duration=4.0, collision_free=False),
+    query(8, planning_time=5.2, over_time_limit=True),
+    unplanned_record(
+        scene_seed=9, planner_seed=0, method="rrt_connect", warmup=False, status=NO_SCENE
+    ),
+    unplanned_record(
+        scene_seed=10,
+        planner_seed=0,
+        method="rrt_connect",
+        warmup=False,
+        status=ERROR,
+        error="RuntimeError: out of ideas",
+        wall_time=0.3,
+    ),
 ]
 
 
 def test_metrics_follow_the_evaluation_protocol() -> None:
     metrics = summarize_evaluation(reversed(RECORDS))
 
-    # Five of the seven scenes with a scene are solved; the warm-up query counts here.
+    # Six of the ten queries with a scene are solved; the warm-up query counts here.
     assert metrics["queries"] == {
-        "count": 8,
+        "count": 11,
         "no_scene": 1,
-        "by_status": {"success": 6, "timeout": 1},
-        "successes": 5,
-        "success_rate": 5 / 7,
+        "by_status": {"error": 1, "success": 8, "timeout": 1},
+        "errors": 1,
+        "over_time_limit": 1,
+        "successes": 6,
+        "success_rate": 6 / 10,
     }
     assert metrics["claimed_but_rejected"] == 1
-    # The timing statistics leave the warm-up query out.
-    assert metrics["timed_queries"] == {"count": 6, "successes": 4}
-    assert metrics["planning_time_s"]["median"] == pytest.approx(0.25)
+    # The timing statistics leave the warm-up query out: scenes 1, 2, 5, 6 and 7 are
+    # the solved ones among the other nine.
+    assert metrics["timed_queries"] == {"count": 9, "successes": 5}
     assert metrics["planning_time_s"]["mean"] == pytest.approx(
-        (0.1 + 0.3 + 5.0 + 0.2 + 0.2 + 0.4) / 6
+        (0.1 + 0.3 + 5.0 + 0.2 + 0.2 + 0.4 + 0.6 + 5.2 + 0.0) / 9
     )
-    assert metrics["planning_time_solved_s"]["mean"] == pytest.approx(0.25)
-    assert metrics["planning_time_solved_s"]["p95"] == pytest.approx(0.385)
+    assert metrics["planning_time_solved_s"]["mean"] == pytest.approx(0.32)
+    assert metrics["planning_time_solved_s"]["median"] == pytest.approx(0.3)
     # A quarter of the planning time is the search, three quarters shortcut and prune.
     steps = metrics["step_time_s"]
-    assert steps["search"]["mean"] == pytest.approx(0.0625)
-    assert steps["shortcut_and_prune"]["mean"] == pytest.approx(0.1875)
-    assert steps["spline"]["median"] == pytest.approx(0.03)
-    assert steps["time_parametrization"]["median"] == pytest.approx(0.01)
-    assert metrics["postprocessing_time_s"]["median"] == pytest.approx(0.04)
-    # Path metrics over the five solved queries, the warm-up one included.
+    assert list(steps) == ["search", "shortcut_and_prune"]
+    assert steps["search"]["mean"] == pytest.approx(0.08)
+    assert steps["shortcut_and_prune"]["mean"] == pytest.approx(0.24)
+    # The post-processing of the timed solved queries: 0.01 s and 0.002 s times the
+    # scene seed plus one, for scenes 1, 2, 5, 6 and 7; the warm-up scene is not in it.
+    assert metrics["spline_time_s"]["mean"] == pytest.approx(0.01 * (2 + 3 + 6 + 7 + 8) / 5)
+    assert metrics["time_parametrization_time_s"]["median"] == pytest.approx(0.002 * 6)
+    assert metrics["postprocessing_time_s"]["mean"] == pytest.approx(0.012 * 26 / 5)
+    assert metrics["scene_model_time_s"]["median"] == pytest.approx(0.006)
+    assert metrics["wall_time_s"]["mean"] == pytest.approx(0.42)
+    # Path metrics over the six solved queries, the warm-up one included.
     assert metrics["path_length_rad"]["mean"] == pytest.approx(3.0)
     assert metrics["waypoints"]["median"] == 4.0
-    assert metrics["min_clearance_m"]["min"] == pytest.approx(0.01)
-    assert metrics["min_clearance_m"]["median"] == pytest.approx(0.012)
-    # Four solved queries have a trajectory: durations 2, 1, 3 and 2 s.
-    assert metrics["trajectory_duration_s"]["mean"] == pytest.approx(2.0)
+    assert metrics["path_min_clearance_m"]["min"] == pytest.approx(0.01)
+    assert metrics["path_min_clearance_m"]["median"] == pytest.approx(0.0135)
+    # Five solved queries have a trajectory: durations 2, 1, 3, 2 and 4 s. The long one
+    # of the refused query is not among them.
+    assert metrics["trajectory_duration_s"]["mean"] == pytest.approx(2.4)
+    assert metrics["trajectory_min_clearance_m"]["min"] == pytest.approx(0.02)
     assert metrics["trajectories"] == {
-        "count": 4,
-        "valid": 4,
-        "by_postprocessing_status": {"no_spline": 1, "success": 4},
+        "count": 5,
+        "valid": 3,
+        "reach_goal": 5,
+        "collision_free": 4,
+        "within_limits": 4,
+        "by_postprocessing_status": {"no_spline": 1, "success": 5},
         "slowed_down": 1,
-        "max_velocity_usage": 0.98,
+        "max_velocity_usage": pytest.approx(0.97),
         "max_acceleration_usage": 0.99,
     }
     json.dumps(metrics, allow_nan=False)
@@ -289,13 +612,14 @@ def test_metrics_of_no_query_are_empty() -> None:
     assert metrics["queries"]["count"] == 0
     assert metrics["queries"]["success_rate"] is None
     assert metrics["planning_time_s"] is None
-    assert metrics["step_time_s"]["search"] is None
+    assert metrics["step_time_s"] == {}
+    assert metrics["postprocessing_time_s"] is None
     assert metrics["trajectories"]["max_acceleration_usage"] is None
     json.dumps(metrics, allow_nan=False)
 
 
 def test_unsolved_query_is_recorded_without_path_metrics(
-    arm3: RobotConfig, fixtures_root: Path
+    arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
 ) -> None:
     wall = Obstacle(position=(0.8, 0.0, 0.75), size=(0.01, 1.2, 1.5), yaw=math.pi / 2)
     blocked = Scene(q_start=tuple(START), q_goal=tuple(GOAL), obstacles=(wall,))
@@ -303,22 +627,13 @@ def test_unsolved_query_is_recorded_without_path_metrics(
         PLANNER, rrt_connect=RRTConnectConfig(max_extension=0.2, max_iterations=40)
     )
     planner = RRTConnectPlanner(arm3, COLLISION, config, fixtures_root, POSTPROCESSING)
-    result = planner.plan(START, GOAL, blocked, math.inf, seed=0)
-    assert result.status is PlanStatus.ITERATION_LIMIT
 
-    record = record_of(
-        result,
-        scene_seed=1,
-        planner_seed=0,
-        method="rrt_connect",
-        warmup=True,
-        success=False,
-        trajectory_valid=None,
-    )
+    (record,) = benchmark(planner, [blocked], arm3, fixtures_root, tmp_path)
 
     assert record.status == "iteration_limit" and not record.success and record.warmup
     assert record.waypoints is None and record.path_length is None
     assert record.duration is None and record.postprocessing_status is None
-    assert record.search_time == pytest.approx(record.planning_time)
-    assert (record.shortcut_time, record.spline_time) == (0.0, 0.0)
+    assert record.spline_time is None and record.path_min_clearance is None
+    assert dict(record.step_times)["search"] == pytest.approx(record.planning_time)
+    assert dict(record.step_times)["shortcut_and_prune"] == 0.0
     json.dumps(dataclasses.asdict(record), allow_nan=False)

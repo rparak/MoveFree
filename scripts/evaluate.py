@@ -4,16 +4,25 @@ Reads an evaluation config (``configs/evaluation/*.yaml``), generates the
 scenes of its scene set, gives the planner of the method one query per scene
 through the interface that all methods share, and judges every result apart
 from the planner (``movefree.bench.evaluation``): is the path collision-free
-for the checker of the evaluation, does it reach the goal, and is the timed
-trajectory collision-free and within the limits of the robot.
+for the checker of the evaluation, does it reach the goal within the time
+limit, and is the timed trajectory collision-free and within the limits of
+the robot. The evaluation builds its own collision model of every scene and
+measures clearances and the use of the limits itself.
 
 Timing protocol (docs/PROJECT.md): the queries run one after the other in
 this one process, with the time limit of the planner config for each; times
 are wall-clock times per query; the first queries of the run are planned and
 judged, but left out of the timing statistics. The planning time is the time
-to the geometric path; the time of the post-processing is reported apart from
-it, and every step has its own time. The machine and the library versions
-are stored with the run.
+to the geometric path, split into the steps of the method; the time of the
+post-processing and the time to build the collision model of a scene are
+reported apart from it. A path that arrives after the time limit is not a
+success. The machine, the library versions and the thread settings of the
+environment are stored with the run.
+
+A planner that raises an exception fails that query (status ``error``, with
+the message in ``queries.jsonl`` and the traceback in the log); the run goes
+on. A scene whose construction check fails ends the run: that is an error of
+the scene generator, not of a method.
 
 The run folder under ``runs/`` holds the resolved configuration, the git
 commit, the environment, one line per finished query in ``queries.jsonl``
@@ -35,26 +44,22 @@ from __future__ import annotations
 import argparse
 import datetime
 import logging
+import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
-
-import numpy as np
 
 from movefree.bench.evaluation import (
     EvaluationRecord,
     Planner,
-    no_scene_record,
-    path_is_valid,
-    record_of,
+    run_benchmark,
     summarize_evaluation,
-    trajectory_is_valid,
 )
 from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
 from movefree.bench.survey import QueryLog
-from movefree.collision import CollisionChecker
 from movefree.config import (
+    METHODS,
     CollisionConfig,
     EvaluationConfig,
     PostProcessingConfig,
@@ -65,15 +70,21 @@ from movefree.config import (
     to_data,
 )
 from movefree.planning import RRTConnectPlanner
-from movefree.robots import RobotModel
-from movefree.scenes import SceneGenerationError, SceneGenerator, build_scene_model
+from movefree.scenes import Scene, SceneGenerationError, SceneGenerator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 QUERIES_FILE = "queries.jsonl"
-# The progress is logged about this many times per run.
-PROGRESS_REPORTS = 10
+# Environment variables that set how many threads numerical libraries use; their values
+# are stored with a run. Planning and collision checks run in one thread whatever they say.
+THREAD_VARIABLES = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
 
 logger = logging.getLogger("evaluate")
 
@@ -92,12 +103,32 @@ def _rrt_connect(
 
 # How the planner of every method is built from its config file. Each entry returns
 # the planner, the time limit of a query [s] and the planner config as plain data.
-METHODS: dict[
+BUILDERS: dict[
     str,
     Callable[
         [RobotConfig, CollisionConfig, PostProcessingConfig, Path], tuple[Planner, float, Any]
     ],
 ] = {"rrt_connect": _rrt_connect}
+if set(BUILDERS) != set(METHODS):
+    raise RuntimeError("scripts/evaluate.py builds other methods than the evaluation config names")
+
+
+def scenes_of(generator: SceneGenerator, scene_seeds: range) -> Iterator[tuple[int, Scene | None]]:
+    """Generates the scenes of a scene set, one at a time.
+
+    Args:
+        generator: The scene generator.
+        scene_seeds: The scene seeds of the set.
+
+    Yields:
+        Every scene seed with its scene, or with ``None`` if the generator
+        finds no valid scene for it.
+    """
+    for scene_seed in scene_seeds:
+        try:
+            yield scene_seed, generator.generate(scene_seed)
+        except SceneGenerationError:
+            yield scene_seed, None
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -129,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         scenes = load_config(CONFIGS_DIR / evaluation.scenes, SceneConfig)
         collision = load_config(CONFIGS_DIR / evaluation.collision, CollisionConfig)
         postprocessing = load_config(CONFIGS_DIR / evaluation.postprocessing, PostProcessingConfig)
-        planner, time_limit, planner_data = METHODS[evaluation.method](
+        planner, time_limit, planner_data = BUILDERS[evaluation.method](
             robot_config, collision, postprocessing, CONFIGS_DIR / evaluation.planner
         )
         generator = SceneGenerator(robot_config, scenes, collision, REPO_ROOT)
@@ -142,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
             "planner": planner_data,
             "postprocessing": to_data(postprocessing),
             "time_limit": time_limit,
+            "thread_environment": {name: os.environ.get(name) for name in THREAD_VARIABLES},
         }
         run_dir = create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT)
     # Config and robot model errors are ValueErrors.
@@ -149,45 +181,24 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("error: %s", err)
         return 1
 
-    check_time_step = postprocessing.time_parametrization.check_time_step
-    report_every = max(1, evaluation.scene_count // PROGRESS_REPORTS)
     with QueryLog(run_dir / QUERIES_FILE, EvaluationRecord) as log:
-        for index, scene_seed in enumerate(evaluation.scene_seeds):
-            identity = {
-                "scene_seed": scene_seed,
-                "planner_seed": evaluation.planner_seed,
-                "method": evaluation.method,
-                "warmup": index < evaluation.warmup_queries,
-            }
-            try:
-                scene = generator.generate(scene_seed)
-            except SceneGenerationError:
-                log.append(no_scene_record(**identity))
-                continue
-            q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
-            result = planner.plan(q_start, q_goal, scene, time_limit, seed=evaluation.planner_seed)
-            # The checker of the evaluation, built here and not taken from the planner.
-            model = build_scene_model(robot_config, scene.obstacles, REPO_ROOT)
-            robot = RobotModel.from_model(model, robot_config)
-            checker = CollisionChecker(model, robot, collision)
-            tolerance = evaluation.goal_tolerance
-            log.append(
-                record_of(
-                    result,
-                    **identity,
-                    success=path_is_valid(result.path, q_start, q_goal, checker, tolerance),
-                    trajectory_valid=trajectory_is_valid(
-                        result, q_start, q_goal, checker, robot, tolerance, check_time_step
-                    ),
-                )
-            )
-            if (index + 1) % report_every == 0:
-                logger.info("%d of %d queries", index + 1, evaluation.scene_count)
+        run_benchmark(
+            planner,
+            scenes_of(generator, evaluation.scene_seeds),
+            log,
+            evaluation=evaluation,
+            robot_config=robot_config,
+            collision=collision,
+            root=REPO_ROOT,
+            time_limit=time_limit,
+            logger=logger,
+        )
         metrics = summarize_evaluation(log.read())
     write_json(run_dir / METRICS_FILE, metrics)
 
     logger.info("queries: %s", metrics["queries"])
     logger.info("planning time [s]: %s", metrics["planning_time_s"])
+    logger.info("planning time by step [s]: %s", metrics["step_time_s"])
     logger.info("post-processing time [s]: %s", metrics["postprocessing_time_s"])
     logger.info("trajectories: %s", metrics["trajectories"])
     logger.info("wrote %s", run_dir)
