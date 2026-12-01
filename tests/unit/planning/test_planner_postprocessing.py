@@ -1,0 +1,168 @@
+"""Tests of the planner in full mode: the path with its timed trajectory, on the test arm."""
+
+from __future__ import annotations
+
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from movefree.config import (
+    CollisionConfig,
+    PostProcessingConfig,
+    RobotConfig,
+    RRTConnectConfig,
+    RRTConnectPlannerConfig,
+    ShortcutConfig,
+    SplineConfig,
+    TimeParametrizationConfig,
+)
+from movefree.optim import PostProcessStatus, limit_usage
+from movefree.planning import PlanStatus, RRTConnectPlanner, StepTimes
+from movefree.planning import planner as planner_module
+from movefree.scenes import Obstacle, Scene
+
+COLLISION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
+CONFIG = RRTConnectPlannerConfig(
+    time_limit=5.0,
+    rrt_connect=RRTConnectConfig(max_extension=0.2, max_iterations=3000),
+    shortcut=ShortcutConfig(max_iterations=30),
+)
+POSTPROCESSING = PostProcessingConfig(
+    spline=SplineConfig(max_refit_rounds=12),
+    time_parametrization=TimeParametrizationConfig(
+        discretization="interpolation", gridpoints=300, limit_margin=0.02, check_time_step=0.001
+    ),
+)
+PLATE = Obstacle(position=(0.8, 0.0, 0.5), size=(0.01, 0.2, 0.2), yaw=math.pi / 2)
+WALL = Obstacle(position=(0.8, 0.0, 0.75), size=(0.01, 1.2, 1.5), yaw=math.pi / 2)
+START, GOAL = np.array([-0.5, 0.0, 0.0]), np.array([0.5, 0.0, 0.0])
+SCENE = Scene(q_start=tuple(START), q_goal=tuple(GOAL), obstacles=(PLATE,))
+SEEDS = range(6)
+
+
+@pytest.fixture
+def full(arm3: RobotConfig, fixtures_root: Path) -> RRTConnectPlanner:
+    return RRTConnectPlanner(arm3, COLLISION, CONFIG, fixtures_root, POSTPROCESSING)
+
+
+@pytest.fixture
+def dataset_mode(arm3: RobotConfig, fixtures_root: Path) -> RRTConnectPlanner:
+    return RRTConnectPlanner(arm3, COLLISION, CONFIG, fixtures_root)
+
+
+def test_full_mode_adds_a_trajectory_to_the_same_path(
+    full: RRTConnectPlanner, dataset_mode: RRTConnectPlanner
+) -> None:
+    timed = 0
+    for seed in SEEDS:
+        result = full.plan(START, GOAL, SCENE, math.inf, seed=seed)
+        plain = dataset_mode.plan(START, GOAL, SCENE, math.inf, seed=seed)
+
+        # The geometric path does not depend on the mode.
+        assert result.status is plain.status is PlanStatus.SUCCESS
+        assert np.array_equal(result.path, plain.path)
+        assert np.array_equal(result.raw_path, plain.raw_path)
+        assert result.min_clearance == plain.min_clearance
+        assert plain.trajectory is None and plain.duration is None
+        assert plain.postprocessing is None
+        assert result.postprocessing is not None
+        if result.postprocessing.status is not PostProcessStatus.SUCCESS:
+            # The path is kept; there is no trajectory.
+            assert result.trajectory is None and result.duration is None
+            continue
+        timed += 1
+        trajectory = result.trajectory
+        assert result.duration == trajectory.duration > 0.3
+        assert trajectory.position(0.0) == pytest.approx(START, abs=1e-9)
+        assert trajectory.position(trajectory.duration) == pytest.approx(GOAL, abs=1e-6)
+        prepared = full.prepare(SCENE)
+        positions = trajectory.position(trajectory.sample_times(0.002))
+        assert all(prepared.checker.is_free(q) for q in positions)
+        assert limit_usage(trajectory, prepared.robot, 0.00037).within_limits
+    assert timed >= len(SEEDS) - 1
+
+
+def test_planning_time_is_the_time_to_the_geometric_path(
+    full: RRTConnectPlanner, dataset_mode: RRTConnectPlanner
+) -> None:
+    result = full.plan(START, GOAL, SCENE, math.inf, seed=1)
+    plain = dataset_mode.plan(START, GOAL, SCENE, math.inf, seed=1)
+
+    times = result.step_times
+    # The search and shortcut and prune; the post-processing is reported apart from it.
+    assert result.planning_time == pytest.approx(times.search + times.shortcut_and_prune)
+    assert times.planning == pytest.approx(result.planning_time)
+    assert min(times.search, times.shortcut_and_prune, times.spline) > 0.0
+    assert times.time_parametrization > 0.0
+    assert times.postprocessing == pytest.approx(times.spline + times.time_parametrization)
+    assert times.spline == result.postprocessing.spline_time
+    # In dataset mode the two steps of the post-processing do not run.
+    assert (plain.step_times.spline, plain.step_times.time_parametrization) == (0.0, 0.0)
+    assert plain.step_times.postprocessing == 0.0
+    assert plain.planning_time == pytest.approx(plain.step_times.planning)
+
+
+def test_time_of_the_post_processing_does_not_count_as_planning_time(
+    full: RRTConnectPlanner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pause = 0.3
+    real_postprocess = planner_module.postprocess
+
+    def slow_postprocess(*arguments: object) -> object:
+        time.sleep(pause)
+        return real_postprocess(*arguments)
+
+    monkeypatch.setattr(planner_module, "postprocess", slow_postprocess)
+    started = time.perf_counter()
+
+    result = full.plan(START, GOAL, SCENE, math.inf, seed=0)
+
+    elapsed = time.perf_counter() - started
+    # The whole query took the planning and at least the pause; the pause is not in the
+    # planning time, nor in the times of the two steps of the post-processing.
+    assert result.planning_time <= elapsed - pause
+    assert result.step_times.planning + result.step_times.postprocessing <= elapsed - pause
+
+
+def test_query_without_a_path_has_no_post_processing(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    config = RRTConnectPlannerConfig(
+        time_limit=5.0,
+        rrt_connect=RRTConnectConfig(max_extension=0.2, max_iterations=40),
+        shortcut=ShortcutConfig(max_iterations=30),
+    )
+    blocked = Scene(q_start=tuple(START), q_goal=tuple(GOAL), obstacles=(WALL,))
+    planner = RRTConnectPlanner(arm3, COLLISION, config, fixtures_root, POSTPROCESSING)
+
+    result = planner.plan(START, GOAL, blocked, math.inf, seed=0)
+
+    assert result.status is PlanStatus.ITERATION_LIMIT
+    assert result.path is None and result.trajectory is None and result.duration is None
+    assert result.postprocessing is None
+    assert result.step_times.search == pytest.approx(result.planning_time)
+    assert result.step_times == StepTimes(search=result.step_times.search, shortcut_and_prune=0.0)
+
+
+def test_failed_post_processing_keeps_the_path_and_the_status(
+    arm3: RobotConfig, fixtures_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A spline that may not be refitted is given up as soon as its recheck fails; whether
+    # it fails depends on the path, so the recheck is made to refuse every spline.
+    planner = RRTConnectPlanner(arm3, COLLISION, CONFIG, fixtures_root, POSTPROCESSING)
+    monkeypatch.setattr(
+        "movefree.optim.spline._failed_stretches",
+        lambda spline, checker, step: np.ones(len(spline.parameters) - 1, dtype=bool),
+    )
+
+    result = planner.plan(START, GOAL, SCENE, math.inf, seed=0)
+
+    assert result.status is PlanStatus.SUCCESS
+    assert result.path is not None
+    assert result.postprocessing.status is PostProcessStatus.SPLINE_IN_COLLISION
+    assert result.trajectory is None and result.duration is None
+    assert result.step_times.spline > 0.0
+    assert result.step_times.time_parametrization == 0.0

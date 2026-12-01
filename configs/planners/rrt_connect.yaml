@@ -1,6 +1,7 @@
 # RRT-Connect planner: the expert of the dataset and the classical baseline.
 # Schema: movefree.config.RRTConnectPlannerConfig. Units: rad, s.
-# Spline and time parametrization add their sections in phase 2.
+# The spline and the time parametrization are the same for every method and have
+# their own config, postprocessing.yaml.
 
 # Planning time limit per query, the same for every compared method
 # (docs/PROJECT.md, "Compared Methods").

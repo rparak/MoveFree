@@ -1,6 +1,198 @@
-"""Benchmarks all methods and reports pass or fail against C1-C5 (phase 2)."""
+"""Benchmarks one method on one set of scenes.
 
+Reads an evaluation config (``configs/evaluation/*.yaml``), generates the
+scenes of its scene set, gives the planner of the method one query per scene
+through the interface that all methods share, and judges every result apart
+from the planner (``movefree.bench.evaluation``): is the path collision-free
+for the checker of the evaluation, does it reach the goal, and is the timed
+trajectory collision-free and within the limits of the robot.
+
+Timing protocol (docs/PROJECT.md): the queries run one after the other in
+this one process, with the time limit of the planner config for each; times
+are wall-clock times per query; the first queries of the run are planned and
+judged, but left out of the timing statistics. The planning time is the time
+to the geometric path; the time of the post-processing is reported apart from
+it, and every step has its own time. The machine and the library versions
+are stored with the run.
+
+The run folder under ``runs/`` holds the resolved configuration, the git
+commit, the environment, one line per finished query in ``queries.jsonl``
+and, last, ``metrics.json``. An existing run is never overwritten. A run that
+was interrupted has no ``metrics.json`` and is started again under a new
+name: its times would not be those of one uninterrupted run.
+
+Comparing methods means comparing their runs on the same config. The verdict
+on the success criteria C1 to C5 needs the runs of all three methods and is
+added with the learned methods.
+
+Usage:
+    python scripts/evaluate.py --config configs/evaluation/development.yaml
+        --name evaluation_development_rrt_connect
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import logging
 import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from movefree.bench.evaluation import (
+    EvaluationRecord,
+    Planner,
+    no_scene_record,
+    path_is_valid,
+    record_of,
+    summarize_evaluation,
+    trajectory_is_valid,
+)
+from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
+from movefree.bench.survey import QueryLog
+from movefree.collision import CollisionChecker
+from movefree.config import (
+    CollisionConfig,
+    EvaluationConfig,
+    PostProcessingConfig,
+    RobotConfig,
+    RRTConnectPlannerConfig,
+    SceneConfig,
+    load_config,
+    to_data,
+)
+from movefree.planning import RRTConnectPlanner
+from movefree.robots import RobotModel
+from movefree.scenes import SceneGenerationError, SceneGenerator, build_scene_model
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CONFIGS_DIR = REPO_ROOT / "configs"
+RUNS_DIR = REPO_ROOT / "runs"
+QUERIES_FILE = "queries.jsonl"
+# The progress is logged about this many times per run.
+PROGRESS_REPORTS = 10
+
+logger = logging.getLogger("evaluate")
+
+
+def _rrt_connect(
+    robot: RobotConfig,
+    collision: CollisionConfig,
+    postprocessing: PostProcessingConfig,
+    planner_file: Path,
+) -> tuple[Planner, float, Any]:
+    """Builds the RRT-Connect planner; returns it with its time limit and its config data."""
+    config = load_config(planner_file, RRTConnectPlannerConfig)
+    planner = RRTConnectPlanner(robot, collision, config, REPO_ROOT, postprocessing)
+    return planner, config.time_limit, to_data(config)
+
+
+# How the planner of every method is built from its config file. Each entry returns
+# the planner, the time limit of a query [s] and the planner config as plain data.
+METHODS: dict[
+    str,
+    Callable[
+        [RobotConfig, CollisionConfig, PostProcessingConfig, Path], tuple[Planner, float, Any]
+    ],
+] = {"rrt_connect": _rrt_connect}
+
+
+def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--config", type=Path, required=True, help="evaluation config")
+    parser.add_argument(
+        "--name", required=True, help="name of the run, e.g. evaluation_development_rrt_connect"
+    )
+    parser.add_argument(
+        "--runs-dir", type=Path, default=RUNS_DIR, help="directory of all runs (default: runs/)"
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Runs the benchmark.
+
+    Args:
+        argv: Command-line arguments; defaults to ``sys.argv[1:]``.
+
+    Returns:
+        Process exit code: 0 on success, 1 on failure.
+    """
+    args = _parse_arguments(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    try:
+        evaluation = load_config(args.config, EvaluationConfig)
+        robot_config = load_config(CONFIGS_DIR / evaluation.robot, RobotConfig)
+        scenes = load_config(CONFIGS_DIR / evaluation.scenes, SceneConfig)
+        collision = load_config(CONFIGS_DIR / evaluation.collision, CollisionConfig)
+        postprocessing = load_config(CONFIGS_DIR / evaluation.postprocessing, PostProcessingConfig)
+        planner, time_limit, planner_data = METHODS[evaluation.method](
+            robot_config, collision, postprocessing, CONFIGS_DIR / evaluation.planner
+        )
+        generator = SceneGenerator(robot_config, scenes, collision, REPO_ROOT)
+        config = {
+            "script": Path(__file__).name,
+            "evaluation": to_data(evaluation),
+            "robot": to_data(robot_config),
+            "scenes": to_data(scenes),
+            "collision": to_data(collision),
+            "planner": planner_data,
+            "postprocessing": to_data(postprocessing),
+            "time_limit": time_limit,
+        }
+        run_dir = create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT)
+    # Config and robot model errors are ValueErrors.
+    except (OSError, RunError, ValueError) as err:
+        logger.error("error: %s", err)
+        return 1
+
+    check_time_step = postprocessing.time_parametrization.check_time_step
+    report_every = max(1, evaluation.scene_count // PROGRESS_REPORTS)
+    with QueryLog(run_dir / QUERIES_FILE, EvaluationRecord) as log:
+        for index, scene_seed in enumerate(evaluation.scene_seeds):
+            identity = {
+                "scene_seed": scene_seed,
+                "planner_seed": evaluation.planner_seed,
+                "method": evaluation.method,
+                "warmup": index < evaluation.warmup_queries,
+            }
+            try:
+                scene = generator.generate(scene_seed)
+            except SceneGenerationError:
+                log.append(no_scene_record(**identity))
+                continue
+            q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
+            result = planner.plan(q_start, q_goal, scene, time_limit, seed=evaluation.planner_seed)
+            # The checker of the evaluation, built here and not taken from the planner.
+            model = build_scene_model(robot_config, scene.obstacles, REPO_ROOT)
+            robot = RobotModel.from_model(model, robot_config)
+            checker = CollisionChecker(model, robot, collision)
+            tolerance = evaluation.goal_tolerance
+            log.append(
+                record_of(
+                    result,
+                    **identity,
+                    success=path_is_valid(result.path, q_start, q_goal, checker, tolerance),
+                    trajectory_valid=trajectory_is_valid(
+                        result, q_start, q_goal, checker, robot, tolerance, check_time_step
+                    ),
+                )
+            )
+            if (index + 1) % report_every == 0:
+                logger.info("%d of %d queries", index + 1, evaluation.scene_count)
+        metrics = summarize_evaluation(log.read())
+    write_json(run_dir / METRICS_FILE, metrics)
+
+    logger.info("queries: %s", metrics["queries"])
+    logger.info("planning time [s]: %s", metrics["planning_time_s"])
+    logger.info("post-processing time [s]: %s", metrics["postprocessing_time_s"])
+    logger.info("trajectories: %s", metrics["trajectories"])
+    logger.info("wrote %s", run_dir)
+    return 0
+
 
 if __name__ == "__main__":
-    sys.exit("evaluate.py is not implemented yet; it is planned for phase 2.")
+    sys.exit(main())

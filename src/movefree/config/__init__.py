@@ -2,8 +2,14 @@
 
 from movefree.config.collision import CollisionConfig
 from movefree.config.dataset import DatasetConfig, SplitConfig
+from movefree.config.evaluation import EvaluationConfig
 from movefree.config.loader import ConfigError, from_dict, load_config, load_yaml, to_data
 from movefree.config.planner import RRTConnectConfig, RRTConnectPlannerConfig, ShortcutConfig
+from movefree.config.postprocessing import (
+    PostProcessingConfig,
+    SplineConfig,
+    TimeParametrizationConfig,
+)
 from movefree.config.robot import (
     JointConfig,
     ModelSourceConfig,
@@ -34,6 +40,7 @@ __all__ = [
     "CollisionConfig",
     "ConfigError",
     "DatasetConfig",
+    "EvaluationConfig",
     "FloorConfig",
     "ImageConfig",
     "Interval",
@@ -46,6 +53,7 @@ __all__ = [
     "PassageColors",
     "PlaybackConfig",
     "PlotPaletteConfig",
+    "PostProcessingConfig",
     "RobotCollisionConfig",
     "RRTConnectConfig",
     "RRTConnectPlannerConfig",
@@ -55,8 +63,10 @@ __all__ = [
     "RobotReachabilityConfig",
     "SceneConfig",
     "ShortcutConfig",
+    "SplineConfig",
     "SplitConfig",
     "SurveyPlotsConfig",
+    "TimeParametrizationConfig",
     "from_dict",
     "hex_to_rgb",
     "load_config",
