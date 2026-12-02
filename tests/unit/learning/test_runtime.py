@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from movefree.learning import select_device, stream_seed
+from movefree.learning import DeviceError, select_device, stream_seed
 
 
 def test_cpu_is_always_there() -> None:
@@ -23,9 +23,16 @@ def test_gpu_is_given_only_where_it_exists(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     for name in ("mps", "cuda"):
-        with pytest.raises(RuntimeError, match=f"asks for the device '{name}'"):
+        with pytest.raises(DeviceError, match=f"asks for the device '{name}'"):
             select_device(name)
     assert select_device("cpu") == torch.device("cpu")
+
+
+def test_stream_seeds_are_the_same_in_every_process_and_on_every_machine() -> None:
+    # Pinned: the first 63 bits of SHA-256 of "<seed>:<name>". A seed that came from
+    # hash() of Python would differ from process to process.
+    assert stream_seed(0, "batch_order") == 4467817385194904035
+    assert stream_seed(7, "initial_weights") == 7003639695019239355
 
 
 def test_stream_seed_depends_on_the_seed_and_the_name_only() -> None:

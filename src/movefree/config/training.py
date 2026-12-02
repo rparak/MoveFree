@@ -1,7 +1,8 @@
 """Configuration schema of a training run (``configs/training/*.yaml``).
 
-Each model has its own file. The part that both models share is here: the
-data a run trains on, its seed and its device.
+Each model has its own file, which holds the size of its network. Both models
+are trained by the same loop, so they share this schema: the data of a run,
+its seed and device, the network and the optimization.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Literal
 
 Selection = Literal["all", "one_per_class", "shortest_per_class"]
 Device = Literal["cpu", "mps", "cuda"]
+Model = Literal["mse"]
 
 _NAME = re.compile(r"[A-Za-z0-9]+([_-][A-Za-z0-9]+)*")
 # A path with fewer waypoints has no inner waypoint for a model to predict.
@@ -76,10 +78,54 @@ class TrainingDataConfig:
 
 
 @dataclass(frozen=True)
+class NetworkConfig:
+    """Size of the network of a model.
+
+    Attributes:
+        hidden_sizes: Width of every hidden layer, in their order; at least
+            one layer.
+    """
+
+    hidden_sizes: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        if not self.hidden_sizes or min(self.hidden_sizes) < 1:
+            raise ValueError(
+                f"hidden_sizes must list at least one layer of at least one unit, "
+                f"got {list(self.hidden_sizes)}"
+            )
+
+
+@dataclass(frozen=True)
+class OptimizationConfig:
+    """How a model is fitted: Adam on minibatches.
+
+    Attributes:
+        learning_rate: Learning rate of Adam.
+        batch_size: Number of paths per step; the last batch of an epoch may
+            be smaller.
+        epochs: Number of passes over the training paths.
+    """
+
+    learning_rate: float
+    batch_size: int
+    epochs: int
+
+    def __post_init__(self) -> None:
+        if not (math.isfinite(self.learning_rate) and self.learning_rate > 0.0):
+            raise ValueError(f"learning_rate must be positive, got {self.learning_rate}")
+        if self.batch_size < 1:
+            raise ValueError(f"batch_size must be at least 1, got {self.batch_size}")
+        if self.epochs < 1:
+            raise ValueError(f"epochs must be at least 1, got {self.epochs}")
+
+
+@dataclass(frozen=True)
 class TrainingConfig:
     """What a training run is made from.
 
     Attributes:
+        model: Kind of the model: ``mse``, the regression baseline.
         robot: Robot config, as a path relative to ``configs/``.
         collision: Collision checker config of the evaluation, relative to
             ``configs/``. Every target is checked with it when the data of a
@@ -92,13 +138,18 @@ class TrainingConfig:
             the same numbers on every run of a machine; ``mps`` is the GPU of
             an Apple Silicon Mac and ``cuda`` an NVIDIA GPU. A run fails on a
             machine that does not have its device.
+        network: Size of the network of the model.
+        optimization: Learning rate, batch size and number of epochs.
     """
 
+    model: Model
     robot: Path
     collision: Path
     data: TrainingDataConfig
     seed: int
     device: Device
+    network: NetworkConfig
+    optimization: OptimizationConfig
 
     def __post_init__(self) -> None:
         if self.seed < 0:

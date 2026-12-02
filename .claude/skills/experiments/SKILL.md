@@ -103,6 +103,12 @@ A time that is reported for a criterion (C2) or as a baseline comes from a run o
 
 ## 9. Training (from phase 3)
 
+```bash
+python scripts/train.py --config configs/training/mse.yaml --name train_mse_<what>
+```
+
+- The run folder holds `checkpoint.pt` (the model after the last epoch, with its normalization, the dataset version and the training config), `dataset_version.txt` and, last, `metrics.json` with the losses of every epoch. Read a model back with `movefree.learning.load_checkpoint`.
+- A loss is a mean squared error in normalized units. It is reported for information and never as the result of a model.
 - Train on the development dataset first; select models by the validation success rate, not by the loss.
 - CVAE: watch for posterior collapse (the variance of samples for one scene, the homotopy classes they cover).
 - The device (`cpu` by default), K, the path selection, the share of the training scenes and the seed are values of the training config (`configs/training/<model>.yaml`), and the run records them with the dataset version. A source of randomness takes its seed from `movefree.learning.stream_seed(seed, name)`.

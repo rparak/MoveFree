@@ -1,5 +1,9 @@
 # Training of the MSE baseline. Schema: movefree.config.TrainingConfig.
 # Paths are relative to configs/. Each model has its own file in this folder.
+# Run by: python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
+
+# The regression baseline: one deterministic path per scene.
+model: mse
 
 robot: robots/ur5e.yaml
 # The checker of the evaluation (safety margin 0.01 m). Every target is checked
@@ -35,3 +39,17 @@ seed: 0
 # no machine of the project has one. A run fails on a machine that does not
 # have its device.
 device: cpu
+
+# The network: fully connected, ReLU between the layers. Its input is the
+# normalized encoding of a scene, its output the K - 2 inner waypoints.
+# Starting values; the size is tuned per model (docs/DECISIONS.md, 2026-12-02).
+network:
+  hidden_sizes: [512, 512, 512]
+
+# Adam on minibatches. Starting values, tuned later. The model of the last
+# epoch is stored; the selection by validation success joins with the
+# validation metrics.
+optimization:
+  learning_rate: 1.0e-3
+  batch_size: 128
+  epochs: 300

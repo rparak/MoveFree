@@ -159,6 +159,26 @@ one_each = load_split("data/<folder>", "train", waypoints=16, selection="one_per
 print(train.inputs.shape, train.targets.shape)  # (n, 39) (n, 16, 6)
 ```
 
+## Train a model
+
+`scripts/train.py` trains the model of a training config on a dataset. So far the model is the MSE baseline, a regression network that predicts one path per scene; the CVAE joins later. A model predicts the inner waypoints of a path of K waypoints, and the start and the goal are copied from its input. When the data is loaded, every target is checked with the collision checker of the evaluation, and a target that fails ends the run before it starts.
+
+```bash
+python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
+```
+
+The run folder under `runs/` holds the model after the last epoch in `checkpoint.pt`, with the normalization of its data, the dataset it was trained on in `dataset_version.txt` and the losses of every epoch in `metrics.json`. On the CPU, two runs of one config on one machine, with the same number of threads, give the same model. The losses are mean squared errors in normalized units, not what a model is judged by: that is the share of its paths that are collision-free, which is measured apart from the loss. Use a stored model in Python:
+
+```python
+import torch
+from movefree.learning import load_checkpoint
+
+model = load_checkpoint("runs/<folder>/checkpoint.pt", torch.device("cpu")).model
+# x: the encoding of a scene (movefree.scenes.encode_scene). Up to n candidate paths;
+# the MSE baseline has one, so read their number from the result.
+paths = model.sample(x, n=8, seed=0)  # (m, 16, 6) with m <= n
+```
+
 ## Benchmark a method
 
 `scripts/evaluate.py` gives the planner of a method one query per scene of a scene set, with the time limit of 5 s, and judges every result itself: the path must start at the start, reach the goal and be collision-free for a checker that the evaluation builds, and the timed trajectory is checked for collisions and against the velocity and acceleration limits of the robot. The planning time is the time to the geometric path, by step; the time of the spline and of the time parametrization is reported apart from it. So far the method is RRT-Connect; the learned methods join in later phases.
@@ -197,13 +217,13 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/planners/postprocessing.yaml` | the post-processing of every method: refits of the spline, TOPP-RA gridpoints and margin on the limits, time step of the limit check |
 | `configs/datasets/development.yaml` | development dataset: scene config, planner seeds per scene, safety margin of the expert, waypoints per target, splits by scene seed |
 | `configs/evaluation/development.yaml` | benchmark on the development test set: method, scene set, planner and post-processing configs, warm-up queries, tolerances of the judge |
-| `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device |
+| `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device, network size, learning rate, batch size and epochs |
 | `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, floor, path overlay, playback speed; the colours of plots |
 | `configs/viz/readme_assets.yaml` | the stored runs that the README figures and the animation are made from, and the size and palette of the animation |
 
 Configs for the other planners and for the CVAE are added in the phases that need them.
 
-The PyTorch device is a value of the training config (`cpu`, `mps` or `cuda`), never a hard-coded choice. The default is `cpu`, which gives the same numbers on every run of a machine. There is no CUDA on Apple Silicon; use `cpu` or `mps` there. `cuda` is untested: the value is accepted, but nothing has been run on an NVIDIA GPU.
+The PyTorch device is a value of the training config (`cpu`, `mps` or `cuda`), never a hard-coded choice. The default is `cpu`, which gives the same numbers on every run of a machine. There is no CUDA on Apple Silicon; use `cpu` or `mps` there. `cuda` is untested: the value is accepted, but nothing has been run on an NVIDIA GPU, where PyTorch documents that the deterministic algorithms that `scripts/train.py` asks for need the environment variable `CUBLAS_WORKSPACE_CONFIG`.
 
 ## Documentation
 

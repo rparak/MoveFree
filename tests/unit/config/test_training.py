@@ -10,6 +10,7 @@ import pytest
 from movefree.config import (
     CollisionConfig,
     ConfigError,
+    OptimizationConfig,
     TrainingConfig,
     from_dict,
     load_config,
@@ -19,6 +20,7 @@ from movefree.config import (
 
 def valid_training() -> dict:
     return {
+        "model": "mse",
         "robot": "robots/ur5e.yaml",
         "collision": "collision/checker.yaml",
         "data": {
@@ -31,6 +33,8 @@ def valid_training() -> dict:
         },
         "seed": 3,
         "device": "cpu",
+        "network": {"hidden_sizes": [64, 32]},
+        "optimization": {"learning_rate": 1.0e-3, "batch_size": 32, "epochs": 10},
     }
 
 
@@ -50,6 +54,9 @@ def test_valid_training_config_is_loaded_and_survives_the_way_back() -> None:
     assert (config.data.waypoints, config.data.selection) == (16, "one_per_class")
     assert config.data.train_scene_fraction == 0.5
     assert (config.seed, config.device) == (3, "cpu")
+    assert config.model == "mse"
+    assert config.network.hidden_sizes == (64, 32)
+    assert config.optimization == OptimizationConfig(learning_rate=1e-3, batch_size=32, epochs=10)
     assert from_dict(TrainingConfig, to_data(config)) == config
     for device in ("mps", "cuda"):
         assert from_dict(TrainingConfig, with_value(("device",), device)).device == device
@@ -76,6 +83,12 @@ def test_valid_training_config_is_loaded_and_survives_the_way_back() -> None:
         (("data", "dataset"), "../development", "dataset must be a name"),
         (("data", "train_split"), "", "train_split must be a name"),
         (("seed",), -1, "seed must not be negative"),
+        (("model",), "cvae", "expected one of 'mse'"),
+        (("network", "hidden_sizes"), [], "hidden_sizes must list at least one layer"),
+        (("network", "hidden_sizes"), [64, 0], "hidden_sizes must list at least one layer"),
+        (("optimization", "learning_rate"), 0.0, "learning_rate must be positive"),
+        (("optimization", "batch_size"), 0, "batch_size must be at least 1"),
+        (("optimization", "epochs"), 0, "epochs must be at least 1"),
         (("device",), "gpu", "expected one of 'cpu', 'mps', 'cuda'"),
     ],
 )
@@ -95,6 +108,8 @@ def test_shipped_mse_config_holds_the_decided_defaults(repo_root: Path) -> None:
     assert (config.data.waypoints, config.data.selection) == (16, "one_per_class")
     assert config.data.train_scene_fraction == 1.0
     assert config.device == "cpu"
+    assert config.model == "mse"
+    assert len(config.network.hidden_sizes) >= 1
     # The targets are checked with the margin of the evaluation.
     assert (configs / config.robot).is_file()
     assert load_config(configs / config.collision, CollisionConfig).safety_margin == 0.01

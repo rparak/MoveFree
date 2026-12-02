@@ -14,6 +14,10 @@ _SEED_BYTES = 8
 _BITS_PER_BYTE = 8
 
 
+class DeviceError(RuntimeError):
+    """Raised when a machine does not have the device that a config names."""
+
+
 def select_device(name: Device) -> torch.device:
     """Returns the device of a training config, if this machine has it.
 
@@ -25,7 +29,7 @@ def select_device(name: Device) -> torch.device:
         The device.
 
     Raises:
-        RuntimeError: If the machine does not have the device. A run never
+        DeviceError: If the machine does not have the device. A run never
             falls back to another device than its config names.
     """
     available = {
@@ -34,7 +38,7 @@ def select_device(name: Device) -> torch.device:
         "cuda": torch.cuda.is_available(),
     }
     if not available[name]:
-        raise RuntimeError(
+        raise DeviceError(
             f"the training config asks for the device {name!r}, which this machine or this "
             "build of PyTorch does not have"
         )

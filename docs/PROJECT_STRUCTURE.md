@@ -67,7 +67,7 @@ movefree/
 │   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, 5 s limit
 │   ├── planners/postprocessing.yaml # the post-processing of every method: spline refits, TOPP-RA gridpoints and margin, limit check
 │   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
-│   ├── training/mse.yaml         # one file per model: dataset and splits, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested); the network joins with the model
+│   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs
 │   ├── training/cvae.yaml        # from the CVAE on (phase 3, step 5)
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
@@ -81,7 +81,7 @@ movefree/
 │   ├── collision/                # shared collision checker on a separate MjData, reachability proof
 │   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, path resampling, local repair
 │   ├── optim/                    # spline with recheck, TOPP-RA with the dense limit check, the post-processing that all methods share
-│   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time, normalization, tensors), device and seeds; MSE baseline, CVAE, training
+│   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time, normalization, tensors), device and seeds; the network and the MSE baseline (`sample(x, n, seed)`), the one training loop, the one checkpoint format; the CVAE from step 5
 │   ├── hybrid/                   # IL-Hybrid planner
 │   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
 │   └── viz/                      # scene rendering (goal ghost, paths, direction marks, camera framing), planning for display, playback, plots; movefree.mplstyle is the one plot style
@@ -92,7 +92,7 @@ movefree/
 │   ├── analyze_survey.py         # survey by obstacle distance; kept box sizes against their ranges; proof that unsolved scenes have no solution
 │   ├── generate_dataset.py       # parallel and resumable, writes every solved path and a manifest
 │   ├── measure_shortcut.py       # path length against time for several numbers of shortcut iterations, writes a run
-│   ├── train.py
+│   ├── train.py                  # trains the model of a training config; the run holds checkpoint.pt, dataset_version.txt and the losses of every epoch
 │   ├── evaluate.py               # benchmark of one method on one scene set, judged by the evaluation; the verdict on C1–C5 joins with the learned methods
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/
@@ -113,7 +113,8 @@ movefree/
     ├── environment.json          # CPU/GPU, RAM, OS, library versions
     ├── queries.jsonl             # surveys and benchmarks: one line per finished query
     ├── figures/ or frames/       # rendered images
-    ├── dataset_version.txt       # from phase 3: runs that use a dataset
+    ├── dataset_version.txt       # runs that use a dataset: its content hash and its folder name
+    ├── checkpoint.pt             # training runs: the model with its normalization, the dataset version and the training config
     └── metrics.json              # written last; a run without it is unfinished
 ```
 
