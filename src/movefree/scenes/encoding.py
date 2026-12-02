@@ -24,6 +24,21 @@ from movefree.scenes.scene import Obstacle, Scene
 SLOT_SIZE = 9
 """Values per obstacle slot: position (3), size (3), sin and cos of yaw (2), flag (1)."""
 
+SLOT_POSITION = slice(0, 3)
+"""Where a slot holds the position of its obstacle relative to the robot base [m]."""
+
+SLOT_EXTENTS = slice(3, 6)
+"""Where a slot holds the size of its obstacle [m]."""
+
+SLOT_GEOMETRY = slice(0, 6)
+"""Where a slot holds its lengths: the position and the size of its obstacle [m]."""
+
+SLOT_YAW = slice(6, 8)
+"""Where a slot holds the sine and the cosine of the yaw of its obstacle."""
+
+SLOT_FLAG = 8
+"""Where a slot holds its presence flag: 1 with an obstacle, 0 without."""
+
 
 def wrap_angle(angle: float) -> float:
     """Wraps an angle into ``(-pi, pi]``."""
@@ -126,3 +141,51 @@ def encode_scene(scene: Scene, base_position: Sequence[float]) -> np.ndarray:
             1.0,
         )
     return encoding
+
+
+def decode_scene(encoding: np.ndarray, base_position: Sequence[float]) -> Scene:
+    """Rebuilds the scene of an encoding; the inverse of ``encode_scene``.
+
+    The obstacles come back in the order of their slots, with their canonical
+    yaw. Positions and yaw can differ from those of the encoded scene in the
+    last bit, since they are stored relative to the base and as sine and cosine.
+
+    Args:
+        encoding: An encoding as ``encode_scene`` makes it, shape
+            ``(encoding_size(dof),)``.
+        base_position: Origin of the robot base in the world frame [m].
+
+    Returns:
+        The scene, without a seed.
+
+    Raises:
+        ValueError: If the array is not an encoding: its size fits no robot,
+            or a presence flag is neither 0 nor 1.
+    """
+    encoding = np.asarray(encoding, dtype=float)
+    dof, odd = divmod(encoding.size - MAX_OBSTACLES * SLOT_SIZE, 2)
+    if encoding.ndim != 1 or dof < 1 or odd:
+        raise ValueError(f"not the encoding of a scene: an array of shape {encoding.shape}")
+    obstacles = []
+    for slot in encoding[2 * dof :].reshape(MAX_OBSTACLES, SLOT_SIZE):
+        flag = slot[SLOT_FLAG]
+        if flag == 0.0:
+            continue
+        if flag != 1.0:
+            raise ValueError(f"the presence flag of a slot must be 0 or 1, got {flag}")
+        sine, cosine = slot[SLOT_YAW]
+        obstacles.append(
+            Obstacle(
+                position=tuple(
+                    float(value + origin)
+                    for value, origin in zip(slot[SLOT_POSITION], base_position, strict=True)
+                ),
+                size=tuple(float(extent) for extent in slot[SLOT_EXTENTS]),
+                yaw=math.atan2(sine, cosine),
+            )
+        )
+    return Scene(
+        q_start=tuple(float(q) for q in encoding[:dof]),
+        q_goal=tuple(float(q) for q in encoding[dof : 2 * dof]),
+        obstacles=tuple(obstacles),
+    )

@@ -1,5 +1,21 @@
 """Dataset, MSE baseline, CVAE and training."""
 
+from movefree.learning.checkpoint import (
+    CHECKPOINT_FORMAT,
+    Checkpoint,
+    CheckpointError,
+    load_checkpoint,
+    save_checkpoint,
+)
+from movefree.learning.data import (
+    Normalization,
+    TensorSplit,
+    TrainingData,
+    check_targets,
+    first_scenes,
+    load_training_data,
+    paths_from_outputs,
+)
 from movefree.learning.dataset import (
     EMPTY_SLOT,
     MANIFEST_FILE,
@@ -18,22 +34,55 @@ from movefree.learning.dataset import (
     summarize_paths,
     write_dataset,
 )
+from movefree.learning.models import MseModel, PathNetwork
+from movefree.learning.runtime import DeviceError, select_device, stream_seed
+from movefree.learning.training import (
+    BATCH_ORDER_STREAM,
+    INITIAL_WEIGHTS_STREAM,
+    EpochRecord,
+    TrainingError,
+    build_mse_model,
+    train,
+)
 
 __all__ = [
+    "BATCH_ORDER_STREAM",
+    "CHECKPOINT_FORMAT",
     "EMPTY_SLOT",
+    "INITIAL_WEIGHTS_STREAM",
     "MANIFEST_FILE",
     "NOT_CHECKED",
     "PASSAGE_NAMES",
     "QUERIES_FILE",
+    "Checkpoint",
+    "CheckpointError",
     "DatasetError",
     "DatasetRecord",
     "DatasetSplit",
     "DatasetWorker",
+    "DeviceError",
+    "EpochRecord",
+    "MseModel",
+    "Normalization",
+    "PathNetwork",
+    "TensorSplit",
+    "TrainingData",
+    "TrainingError",
+    "build_mse_model",
+    "check_targets",
     "content_hash",
     "dataset_worker",
     "discard_unfinished_arrays",
+    "first_scenes",
+    "load_checkpoint",
     "load_split",
+    "load_training_data",
+    "paths_from_outputs",
+    "save_checkpoint",
+    "select_device",
     "split_arrays",
+    "stream_seed",
     "summarize_paths",
+    "train",
     "write_dataset",
 ]

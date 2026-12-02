@@ -1,0 +1,449 @@
+"""The data of a training run: selected paths, checked targets, normalization, tensors.
+
+One module for both models. ``load_training_data`` reads the training and the
+validation split of a dataset as the training config asks, checks every
+target, fits the normalization on the training paths and puts the inputs and
+the targets on the device as tensors.
+
+What a model sees and predicts:
+
+* its input is the encoding of a scene (``movefree.scenes.encode_scene``),
+  normalized;
+* its output is the K - 2 inner waypoints of a path, normalized. The first
+  and the last waypoint of a path are the start and the goal, which are
+  copied from the input and never predicted (``paths_from_outputs``).
+
+Normalization: a joint angle is shifted and scaled by the mean and the
+standard deviation of that joint over all waypoints of the training targets,
+in the input (start and goal) and in the output alike. The position and the
+size of an obstacle are shifted and scaled by their mean and standard
+deviation over the obstacles of the training inputs, pooled over the slots
+that hold an obstacle: one mean and one deviation per value, not one per slot.
+The sine and cosine of its yaw and the presence flag stay as they are, and an
+empty slot stays all zeros and is never divided by anything. A value that
+does not vary in the training data is only shifted.
+
+Units: angles in radians, lengths in meters. Arrays are float64; tensors are
+float32, which is what a model computes in.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+import mujoco
+import numpy as np
+import torch
+
+from movefree.collision import CollisionChecker
+from movefree.config import MAX_OBSTACLES, CollisionConfig, RobotConfig, TrainingDataConfig
+from movefree.learning.dataset import DatasetError, DatasetSplit, load_split
+from movefree.robots import RobotModel
+from movefree.scenes import (
+    SLOT_FLAG,
+    SLOT_GEOMETRY,
+    SLOT_SIZE,
+    build_scene_model,
+    decode_scene,
+    encoding_size,
+)
+
+# Failed targets that an error names; their number is always given.
+_NAMED_FAILURES = 5
+# Values of a column that are this many steps of float64 apart, at their size, or
+# closer, differ by rounding only: the column counts as one that does not vary.
+_ROUNDING_STEPS = 16
+
+
+@dataclass(frozen=True, eq=False)
+class Normalization:
+    """Shift and scale of the joint angles and of the obstacle geometry.
+
+    Attributes:
+        joint_mean: Mean of every joint over the waypoints of the training
+            targets, shape ``(dof,)`` [rad].
+        joint_std: Their standard deviation, shape ``(dof,)`` [rad]; 1 for a
+            joint that does not vary.
+        obstacle_mean: Mean of the position (3) and the size (3) of the
+            obstacles of the training inputs, shape ``(6,)`` [m].
+        obstacle_std: Their standard deviation, shape ``(6,)`` [m]; 1 for a
+            value that does not vary.
+    """
+
+    joint_mean: np.ndarray
+    joint_std: np.ndarray
+    obstacle_mean: np.ndarray
+    obstacle_std: np.ndarray
+
+    @classmethod
+    def fit(cls, split: DatasetSplit) -> Normalization:
+        """Measures the normalization on the paths of a split, the training paths.
+
+        Args:
+            split: The paths; at least one, with an obstacle in its scene.
+
+        Returns:
+            The normalization.
+
+        Raises:
+            DatasetError: If the split has no path or no scene with an obstacle.
+        """
+        dof = split.targets.shape[-1]
+        _require_encoding(split.inputs, dof)
+        if not len(split.targets):
+            raise DatasetError("a normalization cannot be fitted to a split without paths")
+        slots = _slots(split.inputs, dof)
+        present = slots[slots[..., SLOT_FLAG] == 1.0]
+        if not len(present):
+            raise DatasetError(
+                "a normalization cannot be fitted to a split without an obstacle in any scene"
+            )
+        waypoints = split.targets.reshape(-1, dof)
+        geometry = present[:, SLOT_GEOMETRY]
+        return cls(
+            joint_mean=waypoints.mean(axis=0),
+            joint_std=_scale(waypoints),
+            obstacle_mean=geometry.mean(axis=0),
+            obstacle_std=_scale(geometry),
+        )
+
+    @property
+    def dof(self) -> int:
+        """Number of joints."""
+        return len(self.joint_mean)
+
+    def normalize_joints(self, q: np.ndarray) -> np.ndarray:
+        """Normalizes joint angles.
+
+        Args:
+            q: Joint angles of shape ``(..., dof)`` [rad].
+
+        Returns:
+            The normalized angles, of the same shape.
+        """
+        return (np.asarray(q, dtype=float) - self.joint_mean) / self.joint_std
+
+    def denormalize_joints(self, normalized: np.ndarray) -> np.ndarray:
+        """Turns normalized joint angles back into angles; the inverse of ``normalize_joints``.
+
+        Args:
+            normalized: Normalized angles of shape ``(..., dof)``.
+
+        Returns:
+            Joint angles of the same shape [rad].
+        """
+        return np.asarray(normalized, dtype=float) * self.joint_std + self.joint_mean
+
+    def normalize_inputs(self, inputs: np.ndarray) -> np.ndarray:
+        """Normalizes scene encodings.
+
+        Args:
+            inputs: Scene encodings of shape ``(..., encoding_size(dof))``.
+
+        Returns:
+            The normalized encodings, of the same shape. Start and goal are
+            normalized as joint angles; the position and the size of every
+            obstacle are normalized, the sine and cosine of its yaw and its
+            flag are kept, and an empty slot stays all zeros.
+
+        Raises:
+            DatasetError: If the encodings do not have the size of this robot.
+        """
+        inputs = np.asarray(inputs, dtype=float)
+        dof = self.dof
+        _require_encoding(inputs, dof)
+        normalized = inputs.copy()
+        normalized[..., :dof] = self.normalize_joints(inputs[..., :dof])
+        normalized[..., dof : 2 * dof] = self.normalize_joints(inputs[..., dof : 2 * dof])
+        slots = _slots(normalized, dof)
+        present = slots[..., SLOT_FLAG : SLOT_FLAG + 1]
+        slots[..., SLOT_GEOMETRY] = (
+            (slots[..., SLOT_GEOMETRY] - self.obstacle_mean) / self.obstacle_std * present
+        )
+        return normalized
+
+
+@dataclass(frozen=True, eq=False)
+class TensorSplit:
+    """The paths of one split, as arrays and as the tensors a model is trained with.
+
+    Attributes:
+        paths: The paths as they were loaded: raw inputs, targets of K
+            waypoints, labels and seeds.
+        inputs: Normalized scene encodings, shape ``(n, encoding size)``.
+        targets: Normalized inner waypoints of the targets, shape
+            ``(n, K - 2, dof)``.
+    """
+
+    paths: DatasetSplit
+    inputs: torch.Tensor
+    targets: torch.Tensor
+
+
+@dataclass(frozen=True, eq=False)
+class TrainingData:
+    """Everything a training run reads from its dataset.
+
+    Attributes:
+        train: The paths the model is fitted to.
+        validation: The paths the model is validated on.
+        normalization: The normalization, fitted to the training paths.
+        dataset_version: Content hash of the dataset.
+    """
+
+    train: TensorSplit
+    validation: TensorSplit
+    normalization: Normalization
+    dataset_version: str
+
+
+def paths_from_outputs(
+    normalization: Normalization, inputs: np.ndarray, outputs: np.ndarray
+) -> np.ndarray:
+    """Builds the paths that outputs of a model describe.
+
+    The inner waypoints are the denormalized outputs. The first and the last
+    waypoint are the start and the goal of the raw input, copied bit for bit,
+    so a path starts and ends exactly where its query does.
+
+    Args:
+        normalization: The normalization the model was trained with.
+        inputs: Raw scene encodings, shape ``(..., encoding size)``; not normalized.
+        outputs: Normalized inner waypoints, shape ``(..., K - 2, dof)``, with
+            the same leading shape as ``inputs``.
+
+    Returns:
+        Paths of shape ``(..., K, dof)`` [rad].
+
+    Raises:
+        DatasetError: If the shapes do not fit each other or the robot.
+    """
+    inputs = np.asarray(inputs, dtype=float)
+    outputs = np.asarray(outputs)
+    dof = normalization.dof
+    _require_encoding(inputs, dof)
+    if (
+        outputs.ndim != inputs.ndim + 1
+        or outputs.shape[-1] != dof
+        or outputs.shape[:-2] != inputs.shape[:-1]
+    ):
+        raise DatasetError(
+            f"outputs of shape {outputs.shape} do not belong to inputs of shape {inputs.shape} "
+            f"of a robot with {dof} joints"
+        )
+    start = inputs[..., None, :dof]
+    goal = inputs[..., None, dof : 2 * dof]
+    return np.concatenate([start, normalization.denormalize_joints(outputs), goal], axis=-2)
+
+
+def first_scenes(split: DatasetSplit, fraction: float) -> DatasetSplit:
+    """Keeps the paths of a share of the scenes of a split: those with the lowest seeds.
+
+    The subsets of two shares are nested, and a scene keeps all of its paths.
+
+    Args:
+        split: The paths.
+        fraction: Share of the scenes that are kept, in (0, 1]; their number
+            is rounded to the nearest whole scene, a half up.
+
+    Returns:
+        The paths of the kept scenes, in their order.
+
+    Raises:
+        DatasetError: If the share leaves no scene.
+    """
+    seeds = np.unique(split.scene_seeds)
+    count = math.floor(fraction * len(seeds) + 0.5)
+    if count < 1:
+        raise DatasetError(
+            f"a share of {fraction} of the {len(seeds)} scenes of the split leaves no scene"
+        )
+    keep = np.isin(split.scene_seeds, seeds[:count])
+    return dataclasses.replace(
+        split,
+        inputs=split.inputs[keep],
+        targets=split.targets[keep],
+        passages=split.passages[keep],
+        scene_seeds=split.scene_seeds[keep],
+        planner_seeds=split.planner_seeds[keep],
+    )
+
+
+def check_targets(
+    split: DatasetSplit, name: str, robot: RobotConfig, collision: CollisionConfig, root: Path
+) -> None:
+    """Checks every target of a split as the evaluation would check it as a path.
+
+    A target must start at the start and end at the goal of its input, bit for
+    bit, since a model copies them from there. And every segment between two
+    of its waypoints must be free for the collision checker of the evaluation:
+    within the joint limits and no closer to the obstacle, the floor or the
+    robot itself than the safety margin. The scene of a path is rebuilt from
+    its input, so what is checked is the scene that a model is given.
+
+    Args:
+        split: The paths, with their targets of K waypoints.
+        name: Name of the split, for the error message.
+        robot: Robot config.
+        collision: Parameters of the collision checker of the evaluation.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+
+    Raises:
+        DatasetError: If a target fails; the message gives the number of
+            failed targets and names the first of them by their seeds. Also if
+            the input of a path is not the encoding of a scene.
+    """
+    dof = len(robot.joints)
+    _require_encoding(split.inputs, dof)
+    if split.targets.shape[-1] != dof:
+        raise DatasetError(
+            f"the targets of the split {name!r} have {split.targets.shape[-1]} joints, "
+            f"the robot {robot.name!r} has {dof}"
+        )
+    empty = build_scene_model(robot, (), root)
+    data = mujoco.MjData(empty)
+    mujoco.mj_kinematics(empty, data)
+    base_position = data.xpos[RobotModel.from_model(empty, robot).base_body_id].copy()
+
+    failures = []
+    checked_input = checker = None
+    for row, (scene_input, target) in enumerate(zip(split.inputs, split.targets, strict=True)):
+        ends_match = np.array_equal(target[0], scene_input[:dof]) and np.array_equal(
+            target[-1], scene_input[dof : 2 * dof]
+        )
+        seeds = (
+            f"scene seed {int(split.scene_seeds[row])}, "
+            f"planner seed {int(split.planner_seeds[row])}"
+        )
+        # The rows of a scene follow one another: its checker is built once.
+        if checker is None or not np.array_equal(scene_input, checked_input):
+            try:
+                scene = decode_scene(scene_input, base_position)
+            except ValueError as err:
+                raise DatasetError(
+                    f"the input of a path of the split {name!r} is not the encoding of a "
+                    f"scene ({seeds}): {err}"
+                ) from err
+            model = build_scene_model(robot, scene.obstacles, root)
+            checker = CollisionChecker(model, RobotModel.from_model(model, robot), collision)
+            checked_input = scene_input
+        if not np.all(np.isfinite(target)):
+            reason = "has values that are not finite"
+        elif not ends_match:
+            reason = "has other ends"
+        elif not all(
+            checker.is_segment_free(start, end)
+            for start, end in zip(target[:-1], target[1:], strict=True)
+        ):
+            reason = "collides or leaves the joint limits"
+        else:
+            continue
+        failures.append(f"{seeds} ({reason})")
+    if failures:
+        named = "; ".join(failures[:_NAMED_FAILURES])
+        more = (
+            f"; and {len(failures) - _NAMED_FAILURES} more"
+            if len(failures) > _NAMED_FAILURES
+            else ""
+        )
+        raise DatasetError(
+            f"{len(failures)} of the {len(split.targets)} targets of the split {name!r} with "
+            f"{split.targets.shape[1]} waypoints do not pass the check of the evaluation at a "
+            f"safety margin of {collision.safety_margin} m: {named}{more}"
+        )
+
+
+def load_training_data(
+    config: TrainingDataConfig,
+    data_dir: Path,
+    robot: RobotConfig,
+    collision: CollisionConfig,
+    root: Path,
+    device: torch.device,
+) -> TrainingData:
+    """Loads the data of a training run.
+
+    Args:
+        config: Which dataset, splits, number of waypoints and paths.
+        data_dir: Directory that holds the datasets, normally ``data/``.
+        robot: Robot config.
+        collision: Parameters of the collision checker of the evaluation, for
+            the check of the targets.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+        device: Device that the tensors are put on.
+
+    Returns:
+        The training and the validation paths with their tensors, and the
+        normalization, which is fitted to the training paths.
+
+    Raises:
+        DatasetError: If the dataset or a split cannot be loaded, a split has
+            no path, or a target does not pass the check of the evaluation.
+    """
+    dataset_dir = Path(data_dir) / config.dataset
+    splits = {}
+    for name in (config.train_split, config.validation_split):
+        split = load_split(
+            dataset_dir, name, waypoints=config.waypoints, selection=config.selection
+        )
+        if name == config.train_split:
+            split = first_scenes(split, config.train_scene_fraction)
+        if not len(split.targets):
+            raise DatasetError(f"the split {name!r} of {dataset_dir} has no path")
+        check_targets(split, name, robot, collision, root)
+        splits[name] = split
+    train, validation = splits[config.train_split], splits[config.validation_split]
+    normalization = Normalization.fit(train)
+    return TrainingData(
+        train=_tensors(train, normalization, device),
+        validation=_tensors(validation, normalization, device),
+        normalization=normalization,
+        dataset_version=train.dataset_version,
+    )
+
+
+def _tensors(
+    split: DatasetSplit, normalization: Normalization, device: torch.device
+) -> TensorSplit:
+    """Normalizes the inputs and the inner waypoints of a split and puts them on a device."""
+    inputs = normalization.normalize_inputs(split.inputs)
+    targets = normalization.normalize_joints(split.targets[:, 1:-1])
+    return TensorSplit(
+        paths=split,
+        inputs=torch.as_tensor(inputs, dtype=torch.float32).to(device),
+        targets=torch.as_tensor(targets, dtype=torch.float32).to(device),
+    )
+
+
+def _require_encoding(inputs: np.ndarray, dof: int) -> None:
+    """Refuses arrays that are not scene encodings of a robot with ``dof`` joints."""
+    if inputs.shape[-1] != encoding_size(dof):
+        raise DatasetError(
+            f"scene encodings of a robot with {dof} joints have {encoding_size(dof)} values, "
+            f"got arrays of shape {inputs.shape}"
+        )
+
+
+def _slots(inputs: np.ndarray, dof: int) -> np.ndarray:
+    """The obstacle slots of scene encodings as a view of shape ``(..., slots, values)``."""
+    return inputs[..., 2 * dof :].reshape(*inputs.shape[:-1], MAX_OBSTACLES, SLOT_SIZE)
+
+
+def _scale(values: np.ndarray) -> np.ndarray:
+    """Standard deviation of every column as a divisor: 1 where a column does not vary.
+
+    Whether a column varies is read from its smallest and largest value, not
+    from its standard deviation, which is not exactly zero for equal numbers.
+    Values that are only a few steps of float64 apart count as equal: they
+    differ by rounding, and a division by their deviation would turn that
+    rounding into values of the order of 1. The step is that of the largest
+    magnitude of the column, so rounding noise around zero is not recognized;
+    it does not arise while the base of the robot is at the world origin,
+    where an encoded position is exact.
+    """
+    spread = values.max(axis=0) - values.min(axis=0)
+    rounding = _ROUNDING_STEPS * np.spacing(np.abs(values).max(axis=0))
+    return np.where(spread > rounding, values.std(axis=0), 1.0)

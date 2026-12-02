@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** The work is on the branch `phase-2-expert-dataset`; pull request #2 is open. Its first CI run failed on Linux for two causes; with the fixes pushed (`0051f3e`) every Linux job passes, but no macOS job has been given a runner (see "Open points"). The macOS job is moved to `macos-15` on the branch; the owner pushes that and merges after CI is green. Phase 3 (IL models) starts after that. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 and 2 of the plan are done: the training config and the data tensors, and the MSE baseline with `scripts/train.py`, with a first stored training run (`runs/2026-12-02_2051_train_mse_development`). Step 3, the validation metrics, is next and waits for the owner's go-ahead. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ### Phases
 
@@ -42,8 +42,8 @@ Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** T
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
-| 2. Expert, dataset and benchmark | done, pending the pull request | RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay with the spline and the timed trajectory, the plot style, the README assets with the animation and the direct-path figure, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments; the tests and Ruff are green locally |
-| 3. IL models | pending | |
+| 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
+| 3. IL models | in progress | branch `phase-3-il-models`; the decisions and the plan of the phase are recorded; steps 1 and 2 of 7 are done (training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`), step 3 is next; the changed CI workflow runs when the owner pushes the branch |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
@@ -59,8 +59,26 @@ Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** T
 
 ### Next step
 
-- Owner: push the change of the macOS runner to `phase-2-expert-dataset` (pull request #2) and merge after CI is green.
-- Then phase 3: on the owner's word the final dataset and the final test and OOD sets from scene seed 100,000 on (not generated yet), a repeat of the baseline evaluation on a quiet machine, the MSE baseline and the CVAE on the development dataset first. Procedures: `.claude/skills/experiments/SKILL.md`.
+The plan of phase 3, set by the owner on 2026-12-02: seven steps, each reviewed by the reviewer agent and committed on its own. Decisions: `docs/DECISIONS.md` (2026-12-02); procedures: `.claude/skills/experiments/SKILL.md`. The steps are the owner's; what the notes below the list name was placed or carried over by the session.
+
+1. **Training config and data tensors** (done): `configs/training/*.yaml` with typed dataclasses, one file per model; normalization of the inputs and of the joint angles; seeds; the device, CPU by default for deterministic runs, with MPS as an option of the config; The torch version is pinned. In CI the CPU-only wheel is installed on Linux, and its effect on the pip cache is checked.
+2. **MSE baseline and `scripts/train.py`** (done), with run folders that record the dataset version.
+3. **Validation metrics** (next) with the shared checker at 0.01 m. The validation success rate is defined explicitly and recorded as a decision: the per-sample success rate and the any-of-N success rate for a fixed N from the config are both reported; the model is selected by any-of-N, not by the loss; for C4 the MSE baseline is reported against the CVAE at n = 1 and at n = N. Every metric is computed per scene, each validation scene counted once, whatever the number of its paths in the dataset. Success and class coverage are reported per homotopy class, "under" in particular.
+4. **Picture of the MSE problem:** an averaged path through the box.
+5. **CVAE:** encoder, decoder, β · KL, sampling from the prior, a check for posterior collapse.
+6. **Tuning on the development dataset**, after the learning curve on 25 / 50 / 100 % of the training scenes, on which the owner decides whether a larger set is generated first. With one config switch for the parametrization of the target: offsets from the straight joint-space line from start to goal instead of absolute joint angles; not the default, compared once. Two selections of the paths are compared once each, for both models: all paths, and the shortest path of a class in joint space (`shortest_per_class`).
+7. **Final dataset and full training:** only on the owner's word.
+
+Notes of the session, not part of the owner's plan:
+
+- Step 1 also holds the check of every target at load time for the configured K (decision 2 of the owner, which names no step).
+- The CPU-only wheel is already installed in CI on Linux, in both jobs, since phase 0 (`.github/workflows/ci.yml`: `pip install torch --index-url https://download.pytorch.org/whl/cpu`, without a version). What step 1 adds is that this install follows the pin of `pyproject.toml`, without which the install of MoveFree would replace a CPU wheel of another version by the default wheel, and the check of the pip cache.
+- The comparison with all paths is run again in step 7 on the final dataset (decision 3 of the owner).
+- Carried over from the status before this plan: the final test and OOD sets start at scene seed 100,000 and are not generated yet, and the baseline evaluation is to be repeated on a quiet machine before its times are used for C2.
+- `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`) and no place for the shared metrics module; it is updated with the steps that add the files.
+
+- Owner: push the commits of steps 1 and 2; confirm the points of step 2 under "Open points".
+- For step 5, from the review of step 2: the loop calls `model.loss(inputs, targets)` without a generator, so the CVAE needs a seeded source of its latent noise (a generator on the CPU cannot draw on mps or cuda); its validation loss must not depend on a fresh draw; an epoch record has one loss, while the check for posterior collapse needs the reconstruction error and the KL term apart; `train` and `Checkpoint` are annotated for the MSE baseline.
 
 ### Known issues
 
@@ -68,7 +86,7 @@ Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** T
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
 - "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths.
 - The classic renderer has no soft shadows; shadows are lightened and the picture is averaged down from twice its size. In the viewer window an edge of the box shows through a ghost in front of it. The Filament renderer stays out (`docs/BACKLOG.md`).
-- CI and rendering: the rendering tests need a graphics context and are skipped on the Linux runners (16 integration tests in the run of pull request #2: 7 of `tests/integration/test_replay.py` and 9 of `tests/integration/test_scene_rendering.py`), so the pictures, the three-pass composite, the frames of a motion and the images of survey scenes are tested on macOS only, and only locally, since the macOS runner runs the unit tests alone. `toppra` 0.6.3 has no wheel for either runner and is built from source; the Linux jobs of these runs took a wheel built on a runner earlier from the pip cache, and it imported. Locally the integration tests take 4.5 minutes with the rendering tests and the unit tests 1 minute; on the Linux runners the unit tests took 1.3 to 2.7 minutes and the integration tests 5.2 to 6.8, against limits of 20 and 30 minutes. The tests that compare a number that depends on the platform to a tight tolerance, the limit share of a slowed trajectory to 1e-4 and the colours of the GIF palette, passed on Linux.
+- CI and rendering: the rendering tests need a graphics context and are skipped on the Linux runners (16 integration tests: 7 of `tests/integration/test_replay.py` and 9 of `tests/integration/test_scene_rendering.py`), so the pictures, the three-pass composite, the frames of a motion and the images of survey scenes are tested on macOS only, and only locally, since the macOS runner runs the unit tests alone. `toppra` 0.6.3 has no wheel for either runner and is built from source; the jobs of run #1 built it, on ubuntu-latest and on macOS 26; the later jobs took a wheel from the pip cache, on macos-15 the one of the macOS 26 cache, and it imported. Locally the integration tests take 4.5 minutes with the rendering tests and the unit tests 1 minute; on the runners the unit tests took 1.4 to 1.5 minutes (macos-15) and 1.3 to 2.7 minutes (Linux) and the integration tests 5.2 to 7.2 minutes, against limits of 20 and 30 minutes. The tests that compare a number that depends on the platform to a tight tolerance, the limit share of a slowed trajectory to 1e-4 and the colours of the GIF palette, passed on Linux and on macos-15.
 - The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
 - The first image that a renderer draws differs from later ones; it is dropped, and images are compared with a small tolerance.
 - A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (17 OOD scenes in `runs/2026-12-01_1510_survey_ood`; the slowest scene took 9.8 s to generate); a reachable goal costs a few hundredths of a second.
@@ -156,3 +174,14 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-01 – The palette of the README animation is refined; a patch measure is recorded
 - 2026-12-01 – MuJoCo is pinned to 4.0.1
 - 2026-12-02 – The macOS job of CI runs on macos-15
+- 2026-12-02 – Runs on main are not cancelled in progress; the concurrency group names the event
+- 2026-12-02 – The pip cache of CI is keyed by the OS version
+- 2026-12-02 – Phase 3 trains on the development dataset first; a learning curve comes before tuning
+- 2026-12-02 – K = 16 to start with; targets are checked when they are loaded
+- 2026-12-02 – One path per homotopy class per scene is the default for both models
+- 2026-12-02 – The MSE baseline and the CVAE share data, training loop, metrics and checkpoints
+- 2026-12-02 – A model predicts the K − 2 inner waypoints; path length replaces the distance to the goal
+- 2026-12-02 – Training runs on the CPU by default; torch is pinned to 2.15.0
+- 2026-12-02 – The data of a training run: checked on the stored input, normalized by the training paths, one seed
+- 2026-12-02 – Confirmed by the owner: the choices of the data module, cuda, the load time
+- 2026-12-02 – The MSE baseline, the training loop, the checkpoint and the run of a training

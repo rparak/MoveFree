@@ -35,7 +35,7 @@ movefree/
 ├── NOTICE                        # attributions, incl. third-party models
 ├── CHANGELOG.md                  # changes per release (from first release)
 ├── CONTRIBUTING.md               # how to set up, test and contribute (from first release)
-├── pyproject.toml                # dependencies, Ruff, pytest (mujoco==4.0.1, toppra==0.6.3)
+├── pyproject.toml                # dependencies, Ruff, pytest (mujoco==4.0.1, toppra==0.6.3, torch==2.15.0)
 ├── .gitignore
 │
 ├── .github/workflows/ci.yml      # Ruff + unit tests on every push and pull request; integration tests on pull requests to main and pushes to main
@@ -67,7 +67,8 @@ movefree/
 │   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, 5 s limit
 │   ├── planners/postprocessing.yaml # the post-processing of every method: spline refits, TOPP-RA gridpoints and margin, limit check
 │   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
-│   ├── training/cvae.yaml        # model hyperparameters, device (cpu / mps / cuda)
+│   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs
+│   ├── training/cvae.yaml        # from the CVAE on (phase 3, step 5)
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
@@ -76,11 +77,11 @@ movefree/
 ├── src/movefree/
 │   ├── config/                   # YAML loading into typed dataclasses, validation
 │   ├── robots/                   # robot loading from configuration
-│   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask)
+│   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask) and its decoding
 │   ├── collision/                # shared collision checker on a separate MjData, reachability proof
 │   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, path resampling, local repair
 │   ├── optim/                    # spline with recheck, TOPP-RA with the dense limit check, the post-processing that all methods share
-│   ├── learning/                 # dataset (generation, manifest, loading with a path selection), MSE baseline, CVAE, training
+│   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time, normalization, tensors), device and seeds; the network and the MSE baseline (`sample(x, n, seed)`), the one training loop, the one checkpoint format; the CVAE from step 5
 │   ├── hybrid/                   # IL-Hybrid planner
 │   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
 │   └── viz/                      # scene rendering (goal ghost, paths, direction marks, camera framing), planning for display, playback, plots; movefree.mplstyle is the one plot style
@@ -91,11 +92,12 @@ movefree/
 │   ├── analyze_survey.py         # survey by obstacle distance; kept box sizes against their ranges; proof that unsolved scenes have no solution
 │   ├── generate_dataset.py       # parallel and resumable, writes every solved path and a manifest
 │   ├── measure_shortcut.py       # path length against time for several numbers of shortcut iterations, writes a run
-│   ├── train.py
+│   ├── train.py                  # trains the model of a training config; the run holds checkpoint.pt, dataset_version.txt and the losses of every epoch
 │   ├── evaluate.py               # benchmark of one method on one scene set, judged by the evaluation; the verdict on C1–C5 joins with the learned methods
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/
 │   ├── make_support_chat.py      # builds docs/support-chat.md from PROJECT, PROGRESS, DECISIONS
+│   ├── pinned_requirement.py     # prints the exact pin of a package from pyproject.toml; CI installs the CPU-only torch of that version
 │   └── repro_mujoco_box_capsule.py # plain-MuJoCo reproduction of a distance issue, for an upstream report
 │
 ├── tests/
@@ -111,7 +113,8 @@ movefree/
     ├── environment.json          # CPU/GPU, RAM, OS, library versions
     ├── queries.jsonl             # surveys and benchmarks: one line per finished query
     ├── figures/ or frames/       # rendered images
-    ├── dataset_version.txt       # from phase 3: runs that use a dataset
+    ├── dataset_version.txt       # runs that use a dataset: its content hash and its folder name
+    ├── checkpoint.pt             # training runs: the model with its normalization, the dataset version and the training config
     └── metrics.json              # written last; a run without it is unfinished
 ```
 
@@ -124,7 +127,7 @@ movefree/
 | Configuration | YAML in `configs/`, loaded with `PyYAML` into typed dataclasses; unknown keys and invalid values raise an error |
 | Code style | PEP 8, Google docstrings, type hints, Ruff (lint + format) |
 | Tests | pytest; unit tests in CI on every push and pull request, integration tests locally and in CI on pull requests and pushes to `main`; collision checker covered by fixtures with known outcomes and by the oracle test; a unit test fails if `docs/support-chat.md` differs from the output of its script; tests that draw need a graphics context and are skipped without one |
-| CI | GitHub Actions: Ruff + unit tests on every push and pull request (ubuntu-latest and macos-15); integration tests on pull requests to `main` and on pushes to `main` (ubuntu-latest, robot model cached) |
+| CI | GitHub Actions: Ruff + unit tests on every push and pull request (ubuntu-latest and macos-15); integration tests on pull requests to `main` and on pushes to `main` (ubuntu-latest, robot model cached); a newer run cancels an older one of the same event on the same ref, but no run on `main` in progress; the pip cache is keyed by the OS version; on Linux the CPU-only build of the pinned torch version is installed and checked |
 | Reproducibility | explicit seeds; datasets with manifest and content hash; every run stores config, commit, dataset version and environment; every README figure is generated from stored runs and records them |
 | Plots and pictures | every plot uses the style file `src/movefree/viz/movefree.mplstyle` (LaTeX look without a TeX installation; `text.usetex` optional); rendered scenes take camera, lights and colours from `configs/viz/render.yaml`; figures are saved as PDF and PNG |
 | Shared components | one collision checker, one expert pipeline (also the RRT baseline), one post-processing, one benchmark script |

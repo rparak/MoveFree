@@ -393,6 +393,31 @@ def arm3() -> RobotConfig:
     return from_dict(RobotConfig, arm3_robot_data())
 
 
+ARM3_OFFSET_BASE = (3.0, -2.0, 0.5)
+"""Where ``arm3_offset_root`` puts the base of the test arm: several arm lengths from the origin."""
+
+
+@pytest.fixture(scope="session")
+def arm3_offset_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A root directory with the test arm on a base that is not at the world origin.
+
+    The robots of the project stand at the origin, where a forgotten base offset
+    changes nothing. The arm reaches 1 m, so an obstacle that is placed without the
+    offset is out of its reach. Use it as ``root`` with the ``arm3`` robot config.
+    """
+    root = tmp_path_factory.mktemp("arm3_offset")
+    mjcf = (FIXTURES_ROOT / "arm3" / "arm3.xml").read_text(encoding="utf-8")
+    base = '<body name="base">'
+    if mjcf.count(base) != 1:
+        raise RuntimeError("the base body of tests/fixtures/arm3/arm3.xml was not found")
+    position = " ".join(str(value) for value in ARM3_OFFSET_BASE)
+    (root / "arm3").mkdir()
+    (root / "arm3" / "arm3.xml").write_text(
+        mjcf.replace(base, f'<body name="base" pos="{position}">'), encoding="utf-8"
+    )
+    return root
+
+
 @pytest.fixture(scope="session")
 def ur5e(repo_root: Path) -> RobotConfig:
     """The shipped UR5e robot config; needs the downloaded model.

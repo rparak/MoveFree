@@ -1,0 +1,625 @@
+"""Tests of the data of a training run: selection, target check, normalization, tensors."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from movefree.collision import CollisionChecker
+from movefree.config import (
+    MAX_OBSTACLES,
+    CollisionConfig,
+    RobotConfig,
+    RRTConnectConfig,
+    RRTConnectPlannerConfig,
+    SceneConfig,
+    ShortcutConfig,
+    SplitConfig,
+    TrainingDataConfig,
+    from_dict,
+)
+from movefree.learning import (
+    DatasetError,
+    DatasetSplit,
+    DatasetWorker,
+    Normalization,
+    check_targets,
+    first_scenes,
+    load_split,
+    load_training_data,
+    paths_from_outputs,
+    write_dataset,
+)
+from movefree.scenes import (
+    SLOT_FLAG,
+    SLOT_GEOMETRY,
+    SLOT_SIZE,
+    SLOT_YAW,
+    SceneGenerator,
+    encode_scene,
+    encoding_size,
+)
+
+EVALUATION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
+EXPERT_MARGIN = 0.02
+PLANNER = RRTConnectPlannerConfig(
+    time_limit=5.0,
+    rrt_connect=RRTConnectConfig(max_extension=0.2, max_iterations=2000),
+    shortcut=ShortcutConfig(max_iterations=20),
+)
+WAYPOINTS = 12
+TRAIN = SplitConfig("train", 0, 6)
+VALIDATION = SplitConfig("validation", 6, 2)
+DATASET = "arm3_paths"
+# The same paths, but one of the validation split goes straight through its box.
+BAD_VALIDATION = "arm3_paths_bad_validation"
+CPU = torch.device("cpu")
+
+DOF = 2
+SLOTS = slice(2 * DOF, None)
+# The obstacle slots in an encoding of the test arm, which has three joints.
+SLOTS_OF_ARM3 = slice(2 * 3, None)
+
+
+def hand_made_split() -> DatasetSplit:
+    """Three paths of a two-joint robot in two scenes, each scene with one obstacle."""
+    inputs = np.zeros((3, encoding_size(DOF)))
+    targets = np.array(
+        [
+            [[0.0, 1.0], [1.0, 1.0], [2.0, 1.0], [3.0, 1.0]],
+            [[0.0, 1.0], [0.0, 1.0], [3.0, 1.0], [3.0, 1.0]],
+            [[4.0, 1.0], [5.0, 1.0], [6.0, 1.0], [7.0, 1.0]],
+        ]
+    )
+    inputs[:, :DOF] = targets[:, 0]
+    inputs[:, DOF : 2 * DOF] = targets[:, -1]
+    # Slot 0: position, size, sine and cosine of the yaw, flag. The other slots are empty.
+    inputs[:2, 2 * DOF : 2 * DOF + SLOT_SIZE] = [0.5, 0.0, 0.3, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0]
+    inputs[2, 2 * DOF : 2 * DOF + SLOT_SIZE] = [0.8, 0.0, 0.3, 0.1, 0.5, 0.4, 0.0, 1.0, 1.0]
+    return DatasetSplit(
+        inputs=inputs,
+        targets=targets,
+        passages=np.array([[0, -1, -1], [1, -1, -1], [0, -1, -1]], dtype=np.int8),
+        scene_seeds=np.array([4, 4, 9]),
+        planner_seeds=np.array([0, 1, 0]),
+        dataset_version="hand_made",
+    )
+
+
+def slots(inputs: np.ndarray) -> np.ndarray:
+    return inputs[..., SLOTS].reshape(*inputs.shape[:-1], MAX_OBSTACLES, SLOT_SIZE)
+
+
+@pytest.fixture(scope="module")
+def data_dir(
+    arm3: RobotConfig,
+    arm3_scenes: Callable[[], dict],
+    fixtures_root: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Path:
+    """A data directory with one dataset of the test arm: 8 scenes, 3 planner seeds each.
+
+    The expert plans at twice the margin of the evaluation, as for a real dataset.
+    """
+    scenes = from_dict(SceneConfig, arm3_scenes())
+    worker = DatasetWorker(
+        arm3, scenes, EVALUATION, PLANNER, WAYPOINTS, EXPERT_MARGIN, fixtures_root
+    )
+    records = [record for seed in range(8) for record in worker.generate(seed, (0, 1, 2))]
+    directory = tmp_path_factory.mktemp("data")
+    last = len(records) - 1
+    assert records[last].scene_seed in VALIDATION.scene_seeds
+    straight = dataclasses.replace(
+        records[last], waypoints=(records[last].waypoints[0], records[last].waypoints[-1])
+    )
+    for name, stored in ((DATASET, records), (BAD_VALIDATION, [*records[:last], straight])):
+        (directory / name).mkdir()
+        write_dataset(directory / name, stored, (TRAIN, VALIDATION), WAYPOINTS, {"name": name})
+    return directory
+
+
+def data_config(**changes: object) -> TrainingDataConfig:
+    values = {
+        "dataset": DATASET,
+        "train_split": "train",
+        "validation_split": "validation",
+        "waypoints": WAYPOINTS,
+        "selection": "all",
+        "train_scene_fraction": 1.0,
+    }
+    return TrainingDataConfig(**(values | changes))
+
+
+def test_normalization_is_measured_on_all_waypoints_and_on_the_obstacles() -> None:
+    split = hand_made_split()
+
+    normalization = Normalization.fit(split)
+
+    waypoints = split.targets.reshape(-1, DOF)
+    assert normalization.dof == DOF
+    assert normalization.joint_mean.tolist() == pytest.approx([waypoints[:, 0].mean(), 1.0])
+    assert normalization.joint_std[0] == pytest.approx(waypoints[:, 0].std())
+    # One obstacle per path: two at x = 0.5, one at x = 0.8; widths 0.2, 0.2 and 0.5.
+    assert normalization.obstacle_mean.tolist() == pytest.approx([0.6, 0.0, 0.3, 0.1, 0.3, 0.4])
+    assert normalization.obstacle_std[[0, 4]].tolist() == pytest.approx(
+        [np.std([0.5, 0.5, 0.8]), np.std([0.2, 0.2, 0.5])]
+    )
+
+
+def test_value_that_does_not_vary_is_only_shifted() -> None:
+    split = hand_made_split()
+
+    normalization = Normalization.fit(split)
+
+    # The second joint is 1 everywhere; height, thickness and y of the obstacles are equal.
+    # The standard deviation of three times 0.1 is not exactly zero (1.4e-17), and a
+    # division by it would turn rounding noise into values of the order of 1.
+    assert np.std([0.1, 0.1, 0.1]) > 0.0
+    assert normalization.joint_std[1] == 1.0
+    assert normalization.obstacle_std[[1, 2, 3, 5]].tolist() == [1.0, 1.0, 1.0, 1.0]
+    assert normalization.normalize_joints(split.targets)[..., 1].tolist() == [[0.0] * 4] * 3
+    normalized = normalization.normalize_inputs(split.inputs)
+    constant = normalized[:, SLOTS].reshape(3, MAX_OBSTACLES, SLOT_SIZE)[:, 0, [1, 2, 3, 5]]
+    assert constant == pytest.approx(np.zeros((3, 4)), abs=1e-15)
+
+
+def test_values_that_differ_by_rounding_only_do_not_vary() -> None:
+    split = hand_made_split()
+    inputs = split.inputs.copy()
+    targets = split.targets.copy()
+    # The height of one box and one waypoint of the second joint, one step of float64 off.
+    inputs[1, 2 * DOF + 5] = np.nextafter(0.4, 1.0)
+    targets[0, 1, 1] = np.nextafter(1.0, 2.0)
+
+    normalization = Normalization.fit(dataclasses.replace(split, inputs=inputs, targets=targets))
+
+    assert normalization.obstacle_std[5] == 1.0
+    assert normalization.joint_std[1] == 1.0
+    assert np.abs(normalization.normalize_joints(targets)[..., 1]).max() < 1e-15
+    # A small spread that is real is kept as it is: a width that varies by a micrometer.
+    inputs[1, 2 * DOF + 5] = 0.4 + 1e-6
+    fitted = Normalization.fit(dataclasses.replace(split, inputs=inputs))
+    assert fitted.obstacle_std[5] == pytest.approx(np.std([0.4, 0.4 + 1e-6, 0.4]))
+
+
+def test_joint_angles_are_normalized_and_turned_back() -> None:
+    split = hand_made_split()
+    normalization = Normalization.fit(split)
+
+    normalized = normalization.normalize_joints(split.targets)
+
+    assert normalized.shape == split.targets.shape
+    assert normalized.reshape(-1, DOF)[:, 0].mean() == pytest.approx(0.0, abs=1e-12)
+    assert normalized.reshape(-1, DOF)[:, 0].std() == pytest.approx(1.0)
+    assert normalization.denormalize_joints(normalized) == pytest.approx(split.targets, abs=1e-12)
+
+
+def test_inputs_are_normalized_but_yaw_flag_and_empty_slots_are_kept() -> None:
+    split = hand_made_split()
+    normalization = Normalization.fit(split)
+
+    normalized = normalization.normalize_inputs(split.inputs)
+
+    # Start and goal are joint angles, normalized like the waypoints of a target.
+    assert normalized[:, :DOF] == pytest.approx(normalization.normalize_joints(split.targets[:, 0]))
+    assert normalized[:, DOF : 2 * DOF] == pytest.approx(
+        normalization.normalize_joints(split.targets[:, -1])
+    )
+    first = slots(normalized)[:, 0]
+    assert first[:, SLOT_GEOMETRY] == pytest.approx(
+        (slots(split.inputs)[:, 0, SLOT_GEOMETRY] - normalization.obstacle_mean)
+        / normalization.obstacle_std
+    )
+    assert first[:, SLOT_GEOMETRY].mean(axis=0) == pytest.approx(np.zeros(6), abs=1e-12)
+    assert np.array_equal(first[:, SLOT_YAW], slots(split.inputs)[:, 0, SLOT_YAW])
+    assert first[:, SLOT_FLAG].tolist() == [1.0, 1.0, 1.0]
+    # An empty slot stays all zeros, although the mean of a present obstacle is not zero.
+    assert not slots(normalized)[:, 1:].any()
+    # The raw inputs are not changed.
+    assert np.array_equal(split.inputs, hand_made_split().inputs)
+    # One encoding is normalized like a row of many.
+    assert np.array_equal(normalization.normalize_inputs(split.inputs[2]), normalized[2])
+
+
+def test_normalization_needs_paths_obstacles_and_encodings_of_its_robot() -> None:
+    split = hand_made_split()
+    empty = dataclasses.replace(split, inputs=split.inputs[:0], targets=split.targets[:0])
+    with pytest.raises(DatasetError, match="cannot be fitted to a split without paths"):
+        Normalization.fit(empty)
+    no_obstacle = split.inputs.copy()
+    no_obstacle[:, SLOTS] = 0.0
+    with pytest.raises(DatasetError, match="without an obstacle in any scene"):
+        Normalization.fit(dataclasses.replace(split, inputs=no_obstacle))
+    with pytest.raises(DatasetError, match="a robot with 2 joints have 31 values"):
+        Normalization.fit(dataclasses.replace(split, inputs=split.inputs[:, :-1]))
+    with pytest.raises(DatasetError, match="a robot with 2 joints have 31 values"):
+        Normalization.fit(split).normalize_inputs(np.zeros(encoding_size(3)))
+
+
+def test_paths_are_the_denormalized_outputs_between_the_start_and_goal_of_the_input() -> None:
+    split = hand_made_split()
+    normalization = Normalization.fit(split)
+    outputs = normalization.normalize_joints(split.targets[:, 1:-1]).astype(np.float32)
+
+    paths = paths_from_outputs(normalization, split.inputs, outputs)
+
+    assert paths.shape == split.targets.shape
+    assert paths.dtype == np.float64
+    assert paths[:, 1:-1] == pytest.approx(split.targets[:, 1:-1], abs=1e-6)
+    # The ends are copied bit for bit, whatever the model computes in.
+    odd = split.inputs.copy()
+    odd[:, :DOF] += 1.0 / 3.0
+    odd[:, DOF : 2 * DOF] -= 1e-13
+    paths = paths_from_outputs(normalization, odd, outputs)
+    assert np.array_equal(paths[:, 0], odd[:, :DOF])
+    assert np.array_equal(paths[:, -1], odd[:, DOF : 2 * DOF])
+
+
+def test_paths_are_built_for_one_scene_and_for_several_samples_of_many() -> None:
+    split = hand_made_split()
+    normalization = Normalization.fit(split)
+    outputs = normalization.normalize_joints(split.targets[:, 1:-1])
+
+    one = paths_from_outputs(normalization, split.inputs[0], outputs[0])
+    assert one.shape == (4, DOF)
+    assert one == pytest.approx(split.targets[0])
+    # Five samples per scene: inputs (3, 5, size) with outputs (3, 5, K - 2, dof).
+    many = paths_from_outputs(
+        normalization,
+        np.repeat(split.inputs[:, None], 5, axis=1),
+        np.repeat(outputs[:, None], 5, axis=1),
+    )
+    assert many.shape == (3, 5, 4, DOF)
+    assert many[:, 3] == pytest.approx(split.targets)
+
+    with pytest.raises(DatasetError, match="do not belong to inputs"):
+        paths_from_outputs(normalization, split.inputs, outputs[:2])
+    with pytest.raises(DatasetError, match="do not belong to inputs"):
+        paths_from_outputs(normalization, split.inputs, outputs[..., :1])
+    # One waypoint is not a path: the outputs of one scene have two dimensions.
+    with pytest.raises(DatasetError, match="do not belong to inputs"):
+        paths_from_outputs(normalization, split.inputs[0], outputs[0, 0])
+    with pytest.raises(DatasetError, match="do not belong to inputs"):
+        paths_from_outputs(normalization, split.inputs[0], np.float64(0.0))
+
+
+def test_share_of_the_scenes_keeps_the_lowest_seeds_with_all_their_paths() -> None:
+    split = hand_made_split()
+
+    half = first_scenes(split, 0.5)
+
+    assert half.scene_seeds.tolist() == [4, 4]
+    assert half.planner_seeds.tolist() == [0, 1]
+    assert np.array_equal(half.inputs, split.inputs[:2])
+    assert np.array_equal(half.targets, split.targets[:2])
+    assert np.array_equal(half.passages, split.passages[:2])
+    assert half.dataset_version == split.dataset_version
+    assert first_scenes(split, 1.0).scene_seeds.tolist() == [4, 4, 9]
+    # Half a scene is rounded up: a quarter of two scenes is one scene, 0.75 are both.
+    assert first_scenes(split, 0.25).scene_seeds.tolist() == [4, 4]
+    assert first_scenes(split, 0.75).scene_seeds.tolist() == [4, 4, 9]
+    with pytest.raises(DatasetError, match="a share of 0.2 of the 2 scenes .* leaves no scene"):
+        first_scenes(split, 0.2)
+
+
+def test_shares_of_the_scenes_are_nested(data_dir: Path) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+
+    counts = {}
+    for fraction in (0.25, 0.5, 1.0):
+        kept = first_scenes(split, fraction)
+        counts[fraction] = sorted(set(kept.scene_seeds.tolist()))
+        # A scene keeps all of its paths.
+        assert len(kept.targets) == np.isin(split.scene_seeds, counts[fraction]).sum()
+    # 6 scenes: 0.25 of them are 1.5 scenes, rounded to 2.
+    assert counts == {0.25: [0, 1], 0.5: [0, 1, 2], 1.0: [0, 1, 2, 3, 4, 5]}
+
+
+def test_targets_of_the_expert_pass_the_check_of_the_evaluation(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    for waypoints in (WAYPOINTS, 2 * WAYPOINTS):
+        for name in ("train", "validation"):
+            split = load_split(data_dir / DATASET, name, waypoints=waypoints)
+            assert len(split.targets)
+            check_targets(split, name, arm3, EVALUATION, fixtures_root)
+
+
+def test_target_that_comes_too_close_ends_the_loading(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    # The expert kept 0.02 m: a checker that asks for 0.05 m refuses its paths.
+    strict = dataclasses.replace(EVALUATION, safety_margin=0.05)
+
+    with pytest.raises(DatasetError) as error:
+        check_targets(split, "train", arm3, strict, fixtures_root)
+
+    message = str(error.value)
+    assert f"of the {len(split.targets)} targets of the split 'train' with 12 waypoints" in message
+    assert "do not pass the check of the evaluation at a safety margin of 0.05 m" in message
+    assert "scene seed 0, planner seed 0 (collides or leaves the joint limits)" in message
+
+
+def test_one_colliding_target_among_free_ones_is_found_and_named(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    targets = split.targets.copy()
+    row = len(targets) - 1
+    # The straight motion from start to goal passes through the box of every scene.
+    targets[row] = np.linspace(targets[row, 0], targets[row, -1], WAYPOINTS)
+
+    with pytest.raises(DatasetError) as error:
+        check_targets(
+            dataclasses.replace(split, targets=targets), "train", arm3, EVALUATION, fixtures_root
+        )
+
+    seeds = f"scene seed {split.scene_seeds[row]}, planner seed {split.planner_seeds[row]}"
+    assert f"1 of the {len(targets)} targets" in str(error.value)
+    assert f"{seeds} (collides or leaves the joint limits)" in str(error.value)
+
+
+def test_target_outside_the_joint_limits_ends_the_loading(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    narrow = dataclasses.replace(
+        arm3,
+        joints=tuple(
+            dataclasses.replace(
+                joint,
+                position_min=-0.01,
+                position_max=0.01,
+                start_goal_min=-0.005,
+                start_goal_max=0.005,
+            )
+            for joint in arm3.joints
+        ),
+    )
+
+    with pytest.raises(DatasetError, match="collides or leaves the joint limits"):
+        check_targets(split, "train", narrow, EVALUATION, fixtures_root)
+
+
+def test_target_that_does_not_end_at_the_start_and_goal_of_its_input_ends_the_loading(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    dof = len(arm3.joints)
+    # The start or the goal of the second path differs in the last bits: a model would
+    # copy another start or goal than the one its target has.
+    for column in (0, dof - 1, dof, 2 * dof - 1):
+        inputs = split.inputs.copy()
+        inputs[1, column] += 1e-12
+
+        with pytest.raises(DatasetError) as error:
+            check_targets(
+                dataclasses.replace(split, inputs=inputs), "train", arm3, EVALUATION, fixtures_root
+            )
+
+        seeds = f"scene seed {split.scene_seeds[1]}, planner seed {split.planner_seeds[1]}"
+        assert f"1 of the {len(split.targets)} targets" in str(error.value)
+        assert f"{seeds} (has other ends)" in str(error.value)
+
+
+def test_every_segment_of_a_target_is_checked_from_its_start_to_its_goal(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    one = dataclasses.replace(
+        split,
+        inputs=split.inputs[:1],
+        targets=split.targets[:1],
+        passages=split.passages[:1],
+        scene_seeds=split.scene_seeds[:1],
+        planner_seeds=split.planner_seeds[:1],
+    )
+    checked = []
+    is_segment_free = CollisionChecker.is_segment_free
+
+    def record(checker: CollisionChecker, q_from: np.ndarray, q_to: np.ndarray) -> bool:
+        checked.append((q_from.copy(), q_to.copy()))
+        return is_segment_free(checker, q_from, q_to)
+
+    monkeypatch.setattr(CollisionChecker, "is_segment_free", record)
+
+    check_targets(one, "train", arm3, EVALUATION, fixtures_root)
+
+    target = one.targets[0]
+    assert len(checked) == WAYPOINTS - 1
+    for index, (q_from, q_to) in enumerate(checked):
+        assert np.array_equal(q_from, target[index])
+        assert np.array_equal(q_to, target[index + 1])
+
+
+def test_target_with_a_value_that_is_not_a_number_is_named_as_a_failure(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    # In an inner waypoint, and in the goal, where the ends differ as well.
+    for waypoint in (5, WAYPOINTS - 1):
+        targets = split.targets.copy()
+        targets[2, waypoint, 1] = np.nan
+
+        with pytest.raises(DatasetError) as error:
+            check_targets(
+                dataclasses.replace(split, targets=targets),
+                "train",
+                arm3,
+                EVALUATION,
+                fixtures_root,
+            )
+
+        seeds = f"scene seed {split.scene_seeds[2]}, planner seed {split.planner_seeds[2]}"
+        assert f"1 of the {len(targets)} targets" in str(error.value)
+        assert f"{seeds} (has values that are not finite)" in str(error.value)
+
+
+def test_input_that_is_not_the_encoding_of_a_scene_is_named(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    inputs = split.inputs.copy()
+    inputs[1:, 2 * len(arm3.joints) + SLOT_FLAG] = 0.5
+
+    with pytest.raises(DatasetError) as error:
+        check_targets(
+            dataclasses.replace(split, inputs=inputs), "train", arm3, EVALUATION, fixtures_root
+        )
+
+    # The first path whose input is refused is named, not the first path of the split.
+    seeds = f"scene seed {split.scene_seeds[1]}, planner seed {split.planner_seeds[1]}"
+    assert "is not the encoding of a scene" in str(error.value)
+    assert seeds in str(error.value)
+    assert "presence flag of a slot must be 0 or 1" in str(error.value)
+
+
+def test_targets_are_checked_in_the_world_frame_of_a_robot_whose_base_is_off_the_origin(
+    arm3: RobotConfig, arm3_scenes: Callable[[], dict], arm3_offset_root: Path
+) -> None:
+    # An input holds the box relative to the base. With the base 3.6 m from the origin, a
+    # box that is placed without the offset is out of reach of the arm, and nothing collides.
+    scenes = from_dict(SceneConfig, arm3_scenes())
+    generator = SceneGenerator(arm3, scenes, EVALUATION, arm3_offset_root)
+    generated = [generator.generate(seed) for seed in range(4)]
+    inputs = np.array([encode_scene(scene, generator.base_position) for scene in generated])
+    # The straight motion from start to goal passes through the box of every scene.
+    straight = np.array(
+        [np.linspace(scene.q_start, scene.q_goal, WAYPOINTS) for scene in generated]
+    )
+    split = DatasetSplit(
+        inputs=inputs,
+        targets=straight,
+        passages=np.zeros((4, MAX_OBSTACLES), dtype=np.int8),
+        scene_seeds=np.arange(4),
+        planner_seeds=np.zeros(4, dtype=np.int64),
+        dataset_version="offset_base",
+    )
+
+    with pytest.raises(DatasetError) as error:
+        check_targets(split, "train", arm3, EVALUATION, arm3_offset_root)
+
+    assert "4 of the 4 targets" in str(error.value)
+    assert "scene seed 3, planner seed 0 (collides or leaves the joint limits)" in str(error.value)
+    # Without their boxes the same motions are free: it is the box that they hit.
+    no_box = inputs.copy()
+    no_box[:, SLOTS_OF_ARM3] = 0.0
+    check_targets(
+        dataclasses.replace(split, inputs=no_box), "train", arm3, EVALUATION, arm3_offset_root
+    )
+
+
+def test_check_refuses_paths_of_another_robot(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    two_joints = dataclasses.replace(split, targets=split.targets[..., :2])
+
+    with pytest.raises(DatasetError, match="have 2 joints, the robot 'arm3' has 3"):
+        check_targets(two_joints, "train", arm3, EVALUATION, fixtures_root)
+    with pytest.raises(DatasetError, match="a robot with 3 joints have 33 values"):
+        check_targets(
+            dataclasses.replace(split, inputs=split.inputs[:, :-1]),
+            "train",
+            arm3,
+            EVALUATION,
+            fixtures_root,
+        )
+
+
+def test_training_data_holds_normalized_tensors_of_both_splits(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    data = load_training_data(data_config(), data_dir, arm3, EVALUATION, fixtures_root, CPU)
+
+    dof = len(arm3.joints)
+    train = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    validation = load_split(data_dir / DATASET, "validation", waypoints=WAYPOINTS)
+    assert data.dataset_version == train.dataset_version
+    assert np.array_equal(data.train.paths.targets, train.targets)
+    assert np.array_equal(data.validation.paths.inputs, validation.inputs)
+    for split in (data.train, data.validation):
+        count = len(split.paths.targets)
+        assert count
+        assert split.inputs.shape == (count, encoding_size(dof))
+        # A model predicts the inner waypoints only.
+        assert split.targets.shape == (count, WAYPOINTS - 2, dof)
+        assert split.inputs.dtype == split.targets.dtype == torch.float32
+        assert split.inputs.device == split.targets.device == CPU
+        # The tensors are the normalized arrays, and they lead back to the targets.
+        assert split.inputs.numpy() == pytest.approx(
+            data.normalization.normalize_inputs(split.paths.inputs), abs=1e-6
+        )
+        paths = paths_from_outputs(data.normalization, split.paths.inputs, split.targets.numpy())
+        assert paths == pytest.approx(split.paths.targets, abs=1e-5)
+        assert np.array_equal(paths[:, 0], split.paths.inputs[:, :dof])
+        assert np.array_equal(paths[:, -1], split.paths.inputs[:, dof : 2 * dof])
+    # The normalization comes from the training paths alone.
+    fitted = Normalization.fit(train)
+    assert np.array_equal(data.normalization.joint_mean, fitted.joint_mean)
+    assert np.array_equal(data.normalization.obstacle_std, fitted.obstacle_std)
+    assert data.train.targets.reshape(-1, dof).mean(dim=0).numpy() != pytest.approx(
+        data.validation.targets.reshape(-1, dof).mean(dim=0).numpy(), abs=1e-3
+    )
+
+
+def test_training_data_follows_the_selection_the_share_and_the_number_of_waypoints(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    everything = load_training_data(data_config(), data_dir, arm3, EVALUATION, fixtures_root, CPU)
+    config = data_config(selection="one_per_class", train_scene_fraction=0.5, waypoints=20)
+
+    data = load_training_data(config, data_dir, arm3, EVALUATION, fixtures_root, CPU)
+
+    selected = load_split(data_dir / DATASET, "train", waypoints=20, selection="one_per_class")
+    assert sorted(set(data.train.paths.scene_seeds.tolist())) == [0, 1, 2]
+    assert len(data.train.targets) == (selected.scene_seeds <= 2).sum()
+    # The normalization is that of the paths that are used: the kept scenes, the selected
+    # paths and this number of waypoints, not the whole split.
+    used = Normalization.fit(data.train.paths)
+    whole = Normalization.fit(selected)
+    assert np.array_equal(data.normalization.joint_mean, used.joint_mean)
+    assert np.array_equal(data.normalization.obstacle_std, used.obstacle_std)
+    assert not np.allclose(data.normalization.joint_mean, whole.joint_mean, atol=1e-6)
+    assert not np.allclose(data.normalization.joint_mean, everything.normalization.joint_mean)
+    assert len(data.train.targets) < len(everything.train.targets)
+    assert data.train.targets.shape[1] == 18
+    # The validation split is selected the same way but used whole.
+    assert sorted(set(data.validation.paths.scene_seeds.tolist())) == [6, 7]
+    assert len(data.validation.targets) == len(
+        load_split(
+            data_dir / DATASET, "validation", waypoints=20, selection="one_per_class"
+        ).targets
+    )
+
+
+def test_training_data_is_not_loaded_when_a_target_fails_or_the_dataset_is_missing(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    strict = dataclasses.replace(EVALUATION, safety_margin=0.05)
+    with pytest.raises(DatasetError, match="targets of the split 'train' .* do not pass"):
+        load_training_data(data_config(), data_dir, arm3, strict, fixtures_root, CPU)
+    # The targets of the validation split are checked like those of the training split.
+    with pytest.raises(DatasetError, match="1 of the .* targets of the split 'validation'"):
+        load_training_data(
+            data_config(dataset=BAD_VALIDATION), data_dir, arm3, EVALUATION, fixtures_root, CPU
+        )
+    with pytest.raises(DatasetError, match="is not a finished dataset"):
+        load_training_data(
+            data_config(dataset="missing"), data_dir, arm3, EVALUATION, fixtures_root, CPU
+        )
+    with pytest.raises(DatasetError, match="has no split 'held_out'"):
+        load_training_data(
+            data_config(validation_split="held_out"),
+            data_dir,
+            arm3,
+            EVALUATION,
+            fixtures_root,
+            CPU,
+        )

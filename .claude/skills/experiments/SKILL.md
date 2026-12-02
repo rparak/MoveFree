@@ -70,7 +70,8 @@ python scripts/generate_dataset.py --resume data/<folder>      # same commit as 
 ```
 
 - Datasets are made only by this script. The folder `data/<date>_<name>/` holds the query log, one file of arrays per split and `manifest.json`, which is written last: content hash of the arrays, config, git commit, both margins, statistics.
-- A dataset stores every solved path with its waypoints, its homotopy label and its seeds. The targets of K waypoints are made at load time: `load_split(folder, split, waypoints=K, selection="all" | "one_per_class")`; K and the selection belong to the training config.
+- A dataset stores every solved path with its waypoints, its homotopy label and its seeds. The targets of K waypoints are made at load time: `load_split(folder, split, waypoints=K, selection="one_per_class" | "shortest_per_class" | "all")`; K and the selection belong to the training config. `one_per_class` is the default of both models: one path per homotopy class and scene, the one with the lowest planner seed. The other two are for one comparison each.
+- A training run reads its data through `movefree.learning.load_training_data`, which checks every target with the checker of the evaluation (0.01 m) for the configured K and ends with an error if one fails. Do not load targets for training another way.
 - Every run that uses a dataset records its folder name and its content hash.
 - Read the manifest before using a dataset: queries solved, scenes without a path, class shares, the share of targets that pass the evaluation check.
 
@@ -102,9 +103,16 @@ A time that is reported for a criterion (C2) or as a baseline comes from a run o
 
 ## 9. Training (from phase 3)
 
+```bash
+python scripts/train.py --config configs/training/mse.yaml --name train_mse_<what>
+```
+
+- The run folder holds `checkpoint.pt` (the model after the last epoch, with its normalization, the dataset version and the training config), `dataset_version.txt` and, last, `metrics.json` with the losses of every epoch. Read a model back with `movefree.learning.load_checkpoint`.
+- A loss is a mean squared error in normalized units. It is reported for information and never as the result of a model.
 - Train on the development dataset first; select models by the validation success rate, not by the loss.
 - CVAE: watch for posterior collapse (the variance of samples for one scene, the homotopy classes they cover).
-- The device, K, the path selection and every seed are values of the training config, and the run records them with the dataset version.
+- The device (`cpu` by default), K, the path selection, the share of the training scenes and the seed are values of the training config (`configs/training/<model>.yaml`), and the run records them with the dataset version. A source of randomness takes its seed from `movefree.learning.stream_seed(seed, name)`.
+- A model predicts the K − 2 inner waypoints; a path is built with `movefree.learning.paths_from_outputs`, which copies the start and the goal from the raw input.
 
 ## 10. Reporting
 

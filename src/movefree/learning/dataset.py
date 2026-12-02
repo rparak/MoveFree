@@ -4,8 +4,9 @@ A dataset is made from the scenes of one scene config. Every scene is planned
 with several planner seeds by the RRT-Connect planner, without a time limit,
 and **every** solved path is stored with its homotopy label, its scene seed
 and its planner seed. Nothing is selected at generation time; which paths a
-model trains on (all of them, or one per homotopy class and scene) and how
-many waypoints K a target has are chosen when a split is loaded.
+model trains on (all of them, or one per homotopy class and scene: the one of
+the lowest planner seed, or the shortest) and how many waypoints K a target
+has are chosen when a split is loaded.
 
 The expert can plan with a larger safety margin than the one that paths are
 evaluated with (``expert_safety_margin`` of the dataset config), so that its
@@ -60,7 +61,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, get_args
 
 import numpy as np
 
@@ -73,6 +74,7 @@ from movefree.config import (
     RobotConfig,
     RRTConnectPlannerConfig,
     SceneConfig,
+    Selection,
     SplitConfig,
 )
 from movefree.planning import (
@@ -99,8 +101,8 @@ EMPTY_SLOT = -1
 NOT_CHECKED = -1
 """Stored ``target_free`` of a path whose target was not checked."""
 
-Selection = Literal["all", "one_per_class"]
-SELECTIONS: tuple[Selection, ...] = ("all", "one_per_class")
+SELECTIONS: tuple[Selection, ...] = get_args(Selection)
+"""The ways to select the paths of a scene, as the training config names them."""
 
 # A target keeps the two ends of its path.
 _MIN_WAYPOINTS = 2
@@ -722,7 +724,9 @@ def load_split(
             (``movefree.planning.resample_path``).
         selection: ``"all"`` loads every path. ``"one_per_class"`` keeps, for
             every scene, one path per homotopy class: the one with the lowest
-            planner seed.
+            planner seed. ``"shortest_per_class"`` keeps the path of the class
+            that is shortest in joint space (the length of its stored
+            waypoints), and on a tie the one with the lowest planner seed.
 
     Returns:
         The paths, ordered by scene seed and planner seed.
@@ -764,18 +768,30 @@ def load_split(
         raise DatasetError(f"cannot read {split_file}: {err}") from err
     if content_hash(arrays) != split_hash:
         raise DatasetError(f"{split_file} does not have the content that the manifest records")
+    offsets = arrays["waypoint_offsets"]
     keep = np.ones(len(arrays["scene_seeds"]), dtype=bool)
-    if selection == "one_per_class":
+    if selection != "all":
+        lengths = np.zeros(len(keep))
+        if selection == "shortest_per_class":
+            lengths = np.array(
+                [
+                    path_length(arrays["waypoints"][offsets[row] : offsets[row + 1]])
+                    for row in range(len(keep))
+                ]
+            )
         # The rows are ordered by scene seed and planner seed: the first row of a scene
-        # with a class is the one with the lowest planner seed.
-        seen = set()
+        # with a class is the one with the lowest planner seed. A later row replaces it
+        # only if its path is strictly shorter, so a tie keeps the lowest planner seed;
+        # without lengths no row is ever replaced.
+        chosen: dict[tuple[int, tuple[int, ...]], int] = {}
         for row, (scene_seed, passages) in enumerate(
             zip(arrays["scene_seeds"], arrays["passages"], strict=True)
         ):
             key = (int(scene_seed), tuple(int(code) for code in passages))
-            keep[row] = key not in seen
-            seen.add(key)
-    offsets = arrays["waypoint_offsets"]
+            if key not in chosen or lengths[row] < lengths[chosen[key]]:
+                chosen[key] = row
+        keep[:] = False
+        keep[list(chosen.values())] = True
     selected = np.flatnonzero(keep)
     longest = max((int(offsets[row + 1] - offsets[row]) for row in selected), default=0)
     if longest > waypoints:

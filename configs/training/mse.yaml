@@ -1,0 +1,55 @@
+# Training of the MSE baseline. Schema: movefree.config.TrainingConfig.
+# Paths are relative to configs/. Each model has its own file in this folder.
+# Run by: python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
+
+# The regression baseline: one deterministic path per scene.
+model: mse
+
+robot: robots/ur5e.yaml
+# The checker of the evaluation (safety margin 0.01 m). Every target is checked
+# with it when the data of a run is loaded, for the number of waypoints below,
+# and a target that does not pass ends the run with an error.
+collision: collision/checker.yaml
+
+data:
+  # Folder of the dataset in the data directory (data/).
+  dataset: 2026-12-01_1514_development
+  train_split: train
+  validation_split: validation
+  # Number K of waypoints of a path. A model predicts the K - 2 inner ones; the
+  # first and the last are the start and the goal, copied from its input.
+  # Starting value, tuned later (docs/DECISIONS.md, 2026-12-02).
+  waypoints: 16
+  # Paths of a scene that are used. one_per_class, the default of both models:
+  # one path per homotopy class, the one with the lowest planner seed. Options
+  # for a comparison: shortest_per_class (the shortest path of the class in
+  # joint space, on a tie the lowest planner seed) and all.
+  selection: one_per_class
+  # Share of the training scenes that are used, in (0, 1]: the scenes with the
+  # lowest seeds, their number rounded to the nearest whole scene. 0.25 and 0.5
+  # are the other points of the learning curve.
+  train_scene_fraction: 1.0
+
+# Seed of the run. Every source of randomness draws from its own stream, which
+# is derived from this seed and the name of the source.
+seed: 0
+
+# cpu: the same numbers on every run of a machine, the default. Options: mps,
+# the GPU of an Apple Silicon Mac, and cuda, an NVIDIA GPU, which is untested:
+# no machine of the project has one. A run fails on a machine that does not
+# have its device.
+device: cpu
+
+# The network: fully connected, ReLU between the layers. Its input is the
+# normalized encoding of a scene, its output the K - 2 inner waypoints.
+# Starting values; the size is tuned per model (docs/DECISIONS.md, 2026-12-02).
+network:
+  hidden_sizes: [512, 512, 512]
+
+# Adam on minibatches. Starting values, tuned later. The model of the last
+# epoch is stored; the selection by validation success joins with the
+# validation metrics.
+optimization:
+  learning_rate: 1.0e-3
+  batch_size: 128
+  epochs: 300
