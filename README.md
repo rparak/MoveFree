@@ -39,10 +39,10 @@ On Apple Silicon, check that the interpreter is native before installing; this m
 python -c "import platform; print(platform.machine())"
 ```
 
-On Linux without a GPU, install the CPU build of PyTorch first to avoid downloading the CUDA packages:
+On Linux without a GPU, install the CPU build of PyTorch first to avoid downloading the CUDA packages. PyTorch is pinned in `pyproject.toml`, and the command takes the version from there:
 
 ```bash
-pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install "$(python scripts/pinned_requirement.py torch)" --index-url https://download.pytorch.org/whl/cpu
 ```
 
 ## Quick start
@@ -197,12 +197,13 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/planners/postprocessing.yaml` | the post-processing of every method: refits of the spline, TOPP-RA gridpoints and margin on the limits, time step of the limit check |
 | `configs/datasets/development.yaml` | development dataset: scene config, planner seeds per scene, safety margin of the expert, waypoints per target, splits by scene seed |
 | `configs/evaluation/development.yaml` | benchmark on the development test set: method, scene set, planner and post-processing configs, warm-up queries, tolerances of the judge |
+| `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device |
 | `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, floor, path overlay, playback speed; the colours of plots |
 | `configs/viz/readme_assets.yaml` | the stored runs that the README figures and the animation are made from, and the size and palette of the animation |
 
-Configs for the other planners and for training are added in the phases that need them.
+Configs for the other planners and for the CVAE are added in the phases that need them.
 
-The PyTorch device will be a value in the training config (`cpu`, `mps` or `cuda`), never a hard-coded choice. There is no CUDA on Apple Silicon; use `cpu` or `mps` there.
+The PyTorch device is a value of the training config (`cpu`, `mps` or `cuda`), never a hard-coded choice. The default is `cpu`, which gives the same numbers on every run of a machine. There is no CUDA on Apple Silicon; use `cpu` or `mps` there. `cuda` is untested: the value is accepted, but nothing has been run on an NVIDIA GPU.
 
 ## Documentation
 

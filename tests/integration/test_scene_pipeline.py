@@ -23,8 +23,10 @@ from movefree.scenes import (
     SceneRejections,
     build_scene_model,
     canonical_yaw,
+    decode_scene,
     encode_scene,
     encoding_size,
+    obstacle_geom_name,
 )
 
 SEEDS = range(12)
@@ -228,3 +230,31 @@ def test_scenes_encode_to_the_fixed_input_size(generated: Generated, ur5e: Robot
         # One of the three obstacle slots is in use.
         flags = encoding[2 * dof + 8 :: 9]
         assert flags.tolist() == [1.0, 0.0, 0.0]
+
+
+def test_scene_rebuilt_from_its_encoding_is_the_scene_generated_from_its_seed(
+    generated: Generated, ur5e: RobotConfig, repo_root: Path
+) -> None:
+    # The targets of a dataset are checked in the scene that is rebuilt from the stored
+    # input of a path (movefree.learning.check_targets), not in the scene generated from
+    # its seed. Box pose and size must agree far below anything a collision check sees.
+    _, generator, scenes = generated
+    base = generator.base_position
+    for scene, _ in scenes:
+        rebuilt = decode_scene(encode_scene(scene, base), base)
+
+        assert rebuilt.q_start == scene.q_start
+        assert rebuilt.q_goal == scene.q_goal
+        assert len(rebuilt.obstacles) == len(scene.obstacles) == 1
+        box, generated_box = rebuilt.obstacles[0], scene.obstacles[0]
+        assert box.size == generated_box.size
+        assert box.position == pytest.approx(generated_box.position, abs=1e-12)
+        assert box.yaw == pytest.approx(generated_box.yaw, abs=1e-12)
+        # The box as the collision checker gets it: center, half extents, orientation.
+        geoms = [
+            build_scene_model(ur5e, obstacles, repo_root).geom(obstacle_geom_name(0))
+            for obstacles in (scene.obstacles, rebuilt.obstacles)
+        ]
+        assert geoms[1].pos == pytest.approx(geoms[0].pos, abs=1e-12)
+        assert geoms[1].size == pytest.approx(geoms[0].size, abs=1e-12)
+        assert geoms[1].quat == pytest.approx(geoms[0].quat, abs=1e-12)

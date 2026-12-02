@@ -18,6 +18,7 @@ from movefree.config.robot import (
     RobotReachabilityConfig,
 )
 from movefree.config.scene import MAX_OBSTACLES, Interval, ObstacleConfig, SceneConfig
+from movefree.config.training import Device, Selection, TrainingConfig, TrainingDataConfig
 from movefree.config.viz import (
     CameraConfig,
     DirectPathFigureConfig,
@@ -43,6 +44,7 @@ __all__ = [
     "CollisionConfig",
     "ConfigError",
     "DatasetConfig",
+    "Device",
     "DirectPathFigureConfig",
     "EvaluationConfig",
     "FloorConfig",
@@ -67,11 +69,14 @@ __all__ = [
     "RobotConfig",
     "RobotReachabilityConfig",
     "SceneConfig",
+    "Selection",
     "ShortcutConfig",
     "SplineConfig",
     "SplitConfig",
     "SurveyPlotsConfig",
     "TimeParametrizationConfig",
+    "TrainingConfig",
+    "TrainingDataConfig",
     "from_dict",
     "hex_to_rgb",
     "load_config",

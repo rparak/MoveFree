@@ -590,10 +590,53 @@ def test_one_path_per_class_and_scene_can_be_selected_at_load_time(dataset_dir: 
     assert len(split.inputs) == 3
 
 
+def test_shortest_path_per_class_can_be_selected_with_ties_to_the_lowest_seed(
+    tmp_path: Path,
+) -> None:
+    long_way = ((0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0))
+    # The same length as the default path of three waypoints, 2 rad, by another way.
+    other_way = ((0.0, 0.0), (0.0, 1.0), (1.0, 1.0))
+    cut_corner = ((0.0, 0.0), (0.5, 0.0), (1.0, 0.5), (1.0, 1.0))
+    records = [
+        # Scene 0, left: the longest path has the lowest seed; seeds 1 and 2 tie.
+        record(0, 0, "left", waypoints=long_way),
+        record(0, 1, "left"),
+        record(0, 2, "left", waypoints=other_way),
+        # Scene 0, over: one path. Scene 1, left: the lowest seed is already the shortest.
+        record(0, 3, "over", waypoints=long_way),
+        record(1, 0, "left"),
+        record(1, 1, "left", waypoints=long_way),
+        # Scene 1, right: the shorter path has more waypoints (1.71 rad in four, against
+        # 2 rad in three), so the length decides, not the number of waypoints.
+        record(1, 2, "right"),
+        record(1, 3, "right", waypoints=cut_corner),
+    ]
+    write_dataset(tmp_path, records, (TRAIN,), 5, {"name": "hand_made"})
+
+    lowest = load_split(tmp_path, "train", waypoints=5, selection="one_per_class")
+    shortest = load_split(tmp_path, "train", waypoints=5, selection="shortest_per_class")
+
+    assert list(zip(lowest.scene_seeds.tolist(), lowest.planner_seeds.tolist(), strict=True)) == [
+        (0, 0),
+        (0, 3),
+        (1, 0),
+        (1, 2),
+    ]
+    assert list(
+        zip(shortest.scene_seeds.tolist(), shortest.planner_seeds.tolist(), strict=True)
+    ) == [(0, 1), (0, 3), (1, 0), (1, 3)]
+    assert shortest.passages[:, 0].tolist() == [0, 2, 0, 1]
+    # The kept path of scene 0 on the left is the default one, not the tied one of seed 2.
+    assert shortest.targets[0, -2].tolist() == [1.0, 0.5]
+    assert len(shortest.inputs) == len(shortest.targets) == 4
+
+
 def test_what_is_not_a_finished_dataset_is_not_loaded(dataset_dir: Path, tmp_path: Path) -> None:
     with pytest.raises(DatasetError, match="has no split 'validation'; it has train, test"):
         load_split(dataset_dir, "validation", waypoints=5)
-    with pytest.raises(DatasetError, match="selection must be one of all, one_per_class"):
+    with pytest.raises(
+        DatasetError, match="selection must be one of all, one_per_class, shortest_per_class"
+    ):
         load_split(dataset_dir, "train", waypoints=5, selection="shortest")
     unfinished = tmp_path / "unfinished"
     unfinished.mkdir()

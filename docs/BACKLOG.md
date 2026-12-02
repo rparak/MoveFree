@@ -45,3 +45,8 @@ Entry template:
 - **Idea:** make further training examples from a stored path by rotating its scene about the vertical axis of the robot base: joint 1 of the start, the goal and every waypoint is shifted by the angle, and the position and the yaw of the box are rotated by it. An angle is used only if joint 1 stays within its limits along the whole path, which is checked.
 - **Why it is out of scope now:** `docs/PROJECT.md` defines a dataset as the paths of the expert, with no augmentation, and the first training of phase 3 uses the development dataset as it is (`docs/DECISIONS.md`, 2026-12-02).
 - **Revisit when:** the learning curve of phase 3 shows that more training scenes help, next to generating a larger dataset.
+
+## 2026-12-02 – Cache the result of the target check
+- **Idea:** store the result of the check of the targets that runs when the data of a training run is loaded, keyed by the content hash of the dataset, K, the safety margin and the selection rule, so that a run with a key that has passed before does not check again. The key has to hold everything else the result depends on as well: the split, the share of the training scenes, and the rest of the collision and robot configs.
+- **Why it is out of scope now:** the owner accepted the load time for the development dataset (22 s with one path per class, 61 s with all paths, throwaway timing; `docs/DECISIONS.md`, 2026-12-02). Where the cache is written needs a decision too: a dataset folder is never written to again, and outputs go to `data/`, `runs/` and `docs/assets/` only.
+- **Revisit when:** to be done before step 7 of phase 3, the final dataset and the full training (decided by the owner on 2026-12-02); earlier if the tuning of step 6 makes many short runs.

@@ -35,6 +35,9 @@ from movefree.scenes import (
     SceneRejections,
     build_scene_model,
     canonical_yaw,
+    decode_scene,
+    encode_scene,
+    obstacle_geom_name,
 )
 from movefree.scenes import generator as generator_module
 from movefree.scenes.encoding import wrap_angle
@@ -652,3 +655,40 @@ def test_intervals_of_zero_length_fix_the_value() -> None:
     values = {sample_from_intervals(rng, intervals) for _ in range(50)}
 
     assert values == {2.0, 5.0}
+
+
+@pytest.mark.parametrize("offset_base", [False, True])
+def test_scene_rebuilt_from_its_encoding_is_the_scene_generated_from_its_seed(
+    arm3: RobotConfig,
+    arm3_scenes: Callable[[], dict],
+    fixtures_root: Path,
+    arm3_offset_root: Path,
+    offset_base: bool,
+) -> None:
+    # The targets of a dataset are checked in the scene that is rebuilt from the encoding
+    # of a scene, not in the scene generated from its seed: they must be the same. Once
+    # with the base of the arm off the origin, where an encoding is not the world frame.
+    root = arm3_offset_root if offset_base else fixtures_root
+    generator = SceneGenerator(arm3, from_dict(SceneConfig, arm3_scenes()), COLLISION, root)
+    base = generator.base_position
+    assert (np.linalg.norm(base) > 1.0) == offset_base
+    for seed in SEEDS:
+        scene = generator.generate(seed)
+
+        rebuilt = decode_scene(encode_scene(scene, base), base)
+
+        assert rebuilt.q_start == scene.q_start
+        assert rebuilt.q_goal == scene.q_goal
+        assert len(rebuilt.obstacles) == len(scene.obstacles) == 1
+        box, generated_box = rebuilt.obstacles[0], scene.obstacles[0]
+        assert box.size == generated_box.size
+        assert box.position == pytest.approx(generated_box.position, abs=1e-12)
+        assert box.yaw == pytest.approx(generated_box.yaw, abs=1e-12)
+        # The box as the collision checker gets it: center, half extents, orientation.
+        geoms = [
+            build_scene_model(arm3, obstacles, root).geom(obstacle_geom_name(0))
+            for obstacles in (scene.obstacles, rebuilt.obstacles)
+        ]
+        assert geoms[1].pos == pytest.approx(geoms[0].pos, abs=1e-12)
+        assert geoms[1].size == pytest.approx(geoms[0].size, abs=1e-12)
+        assert geoms[1].quat == pytest.approx(geoms[0].quat, abs=1e-12)

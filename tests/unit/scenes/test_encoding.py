@@ -10,10 +10,16 @@ import pytest
 
 from movefree.config import MAX_OBSTACLES
 from movefree.scenes import (
+    SLOT_EXTENTS,
+    SLOT_FLAG,
+    SLOT_GEOMETRY,
+    SLOT_POSITION,
     SLOT_SIZE,
+    SLOT_YAW,
     Obstacle,
     Scene,
     canonical_yaw,
+    decode_scene,
     encode_scene,
     encoding_size,
     sort_obstacles,
@@ -143,3 +149,62 @@ def test_canonical_yaw_points_the_thickness_axis_away_from_the_base(
 )
 def test_wrap_angle_maps_into_the_half_open_turn(angle: float, expected: float) -> None:
     assert wrap_angle(angle) == pytest.approx(expected)
+
+
+def test_slot_layout_names_every_value_of_a_slot_once() -> None:
+    encoding = encode_scene(Scene(q_start=Q_START, q_goal=Q_GOAL, obstacles=(NEAR,)), BASE)
+    values = slot(encoding, 0)
+
+    assert values[SLOT_POSITION].tolist() == pytest.approx(list(NEAR.position))
+    assert values[SLOT_EXTENTS].tolist() == pytest.approx(list(NEAR.size))
+    assert values[SLOT_YAW].tolist() == pytest.approx([math.sin(0.2), math.cos(0.2)])
+    assert values[SLOT_FLAG] == 1.0
+    assert values[SLOT_GEOMETRY].tolist() == [*values[SLOT_POSITION], *values[SLOT_EXTENTS]]
+    indices = np.arange(SLOT_SIZE)
+    covered = [*indices[SLOT_POSITION], *indices[SLOT_EXTENTS], *indices[SLOT_YAW], SLOT_FLAG]
+    assert sorted(covered) == indices.tolist()
+
+
+@pytest.mark.parametrize("base", [BASE, (0.2, -0.1, 0.05)])
+@pytest.mark.parametrize("count", range(MAX_OBSTACLES + 1))
+def test_decoded_scene_has_the_encoding_it_was_made_from(
+    base: tuple[float, float, float], count: int
+) -> None:
+    scene = Scene(q_start=Q_START, q_goal=Q_GOAL, obstacles=(FAR, NEAR, MIDDLE)[:count])
+    encoding = encode_scene(scene, base)
+
+    decoded = decode_scene(encoding, base)
+
+    assert decoded.q_start == Q_START
+    assert decoded.q_goal == Q_GOAL
+    assert decoded.seed is None
+    # The obstacles come back nearest first, the same boxes up to the last bit.
+    expected = sort_obstacles(scene.obstacles, base)
+    assert len(decoded.obstacles) == count
+    for obstacle, original in zip(decoded.obstacles, expected, strict=True):
+        assert obstacle.position == pytest.approx(original.position, abs=1e-15)
+        assert obstacle.size == original.size
+        assert obstacle.yaw == pytest.approx(canonical_yaw(original, base), abs=1e-15)
+    assert encode_scene(decoded, base) == pytest.approx(encoding, abs=1e-15)
+
+
+def test_decoded_box_is_the_same_box_when_its_yaw_was_given_half_a_turn_away() -> None:
+    turned = Obstacle(position=NEAR.position, size=NEAR.size, yaw=NEAR.yaw - math.pi)
+
+    first = decode_scene(encode_scene(Scene(Q_START, Q_GOAL, (NEAR,)), BASE), BASE)
+    second = decode_scene(encode_scene(Scene(Q_START, Q_GOAL, (turned,)), BASE), BASE)
+
+    assert first.obstacles[0].yaw == pytest.approx(NEAR.yaw)
+    assert second.obstacles[0].yaw == pytest.approx(NEAR.yaw)
+
+
+def test_what_is_not_an_encoding_is_not_decoded() -> None:
+    encoding = encode_scene(Scene(q_start=Q_START, q_goal=Q_GOAL, obstacles=(NEAR,)), BASE)
+
+    for wrong_shape in (encoding[:-1], encoding[None, :], np.zeros(MAX_OBSTACLES * SLOT_SIZE)):
+        with pytest.raises(ValueError, match="not the encoding of a scene"):
+            decode_scene(wrong_shape, BASE)
+    half_present = encoding.copy()
+    half_present[2 * 3 + SLOT_FLAG] = 0.5
+    with pytest.raises(ValueError, match="presence flag of a slot must be 0 or 1, got 0.5"):
+        decode_scene(half_present, BASE)

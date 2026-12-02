@@ -206,7 +206,7 @@ The main uncertainty is CVAE tuning (posterior collapse, coverage of homotopy cl
 
 - **Simulation:** `mujoco` (pinned to `==4.0.1`, the version that every stored result was made with), UR5e model from MuJoCo Menagerie
 - **Time parametrization:** `toppra`
-- **Learning:** PyTorch
+- **Learning:** PyTorch (`torch`, pinned to `==2.15.0`; CI installs its CPU-only build on Linux)
 - **Configuration:** YAML (`PyYAML`) loaded into typed dataclasses
 - **Numerics and visualization:** NumPy, SciPy, matplotlib, Pillow (the animation of the README), MuJoCo viewer
 - **Quality:** Ruff, pytest, GitHub Actions CI

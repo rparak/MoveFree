@@ -1,5 +1,14 @@
 """Dataset, MSE baseline, CVAE and training."""
 
+from movefree.learning.data import (
+    Normalization,
+    TensorSplit,
+    TrainingData,
+    check_targets,
+    first_scenes,
+    load_training_data,
+    paths_from_outputs,
+)
 from movefree.learning.dataset import (
     EMPTY_SLOT,
     MANIFEST_FILE,
@@ -18,6 +27,7 @@ from movefree.learning.dataset import (
     summarize_paths,
     write_dataset,
 )
+from movefree.learning.runtime import select_device, stream_seed
 
 __all__ = [
     "EMPTY_SLOT",
@@ -29,11 +39,20 @@ __all__ = [
     "DatasetRecord",
     "DatasetSplit",
     "DatasetWorker",
+    "Normalization",
+    "TensorSplit",
+    "TrainingData",
+    "check_targets",
     "content_hash",
     "dataset_worker",
     "discard_unfinished_arrays",
+    "first_scenes",
     "load_split",
+    "load_training_data",
+    "paths_from_outputs",
+    "select_device",
     "split_arrays",
+    "stream_seed",
     "summarize_paths",
     "write_dataset",
 ]

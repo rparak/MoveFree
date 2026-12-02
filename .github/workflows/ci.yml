@@ -62,12 +62,23 @@ jobs:
           restore-keys: |
             pip-${{ runner.os }}-${{ steps.pip.outputs.os-version }}-${{ runner.arch }}-python-${{ steps.python.outputs.python-version }}-
 
+      # The CPU-only build of the torch version that pyproject.toml pins; the default
+      # Linux wheel brings the CUDA libraries, which no job uses. The requirement is
+      # read from pyproject.toml, so the version is named in one place: with another
+      # version here, the install of MoveFree would replace this wheel by the default one.
       - name: Install CPU-only PyTorch (Linux)
         if: runner.os == 'Linux'
-        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+        shell: bash
+        run: |
+          torch_requirement="$(python scripts/pinned_requirement.py torch)"
+          python -m pip install "$torch_requirement" --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install MoveFree
         run: python -m pip install -e ".[dev]"
+
+      - name: Check that PyTorch is still the CPU-only build (Linux)
+        if: runner.os == 'Linux'
+        run: python -c "import torch; assert torch.__version__.endswith('+cpu'), torch.__version__"
 
       - name: Ruff lint
         run: ruff check .
@@ -123,11 +134,18 @@ jobs:
           restore-keys: |
             pip-${{ runner.os }}-${{ steps.pip.outputs.os-version }}-${{ runner.arch }}-python-${{ steps.python.outputs.python-version }}-
 
+      # The CPU-only build of the pinned torch version, as in the job above.
       - name: Install CPU-only PyTorch
-        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+        shell: bash
+        run: |
+          torch_requirement="$(python scripts/pinned_requirement.py torch)"
+          python -m pip install "$torch_requirement" --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install MoveFree
         run: python -m pip install -e ".[dev]"
+
+      - name: Check that PyTorch is still the CPU-only build
+        run: python -c "import torch; assert torch.__version__.endswith('+cpu'), torch.__version__"
 
       # The robot config pins the model to a commit, so its hash identifies the files.
       # A pull-request run can restore a cache that a run on main has saved; a cache it

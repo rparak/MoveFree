@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02); one point of the answers is open, the representative of a homotopy class (see "Open points"). No model code is written yet; step 1 is next. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Step 1 of the plan, the training config and the data tensors, is done; step 2, the MSE baseline and `scripts/train.py`, is next. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ### Phases
 
@@ -43,7 +43,7 @@ Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on th
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
-| 3. IL models | in progress | branch `phase-3-il-models`; the decisions and the plan of the phase are recorded; step 1 of 7 is next; no model code; the changed CI workflow runs when the owner pushes the branch |
+| 3. IL models | in progress | branch `phase-3-il-models`; the decisions and the plan of the phase are recorded; step 1 of 7 is done (training config, data module, torch pin), step 2 is next; no model yet; the changed CI workflow runs when the owner pushes the branch |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
@@ -61,23 +61,23 @@ Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on th
 
 The plan of phase 3, set by the owner on 2026-12-02: seven steps, each reviewed by the reviewer agent and committed on its own. Decisions: `docs/DECISIONS.md` (2026-12-02); procedures: `.claude/skills/experiments/SKILL.md`. The steps are the owner's; what the notes below the list name was placed or carried over by the session.
 
-1. **Training config and data tensors** (next): `configs/training/*.yaml` with typed dataclasses, one file per model; normalization of the inputs and of the joint angles; seeds; the device, CPU by default for deterministic runs, with MPS as an option of the config; The torch version is pinned. In CI the CPU-only wheel is installed on Linux, and its effect on the pip cache is checked.
-2. **MSE baseline and `scripts/train.py`**, with run folders that record the dataset version.
+1. **Training config and data tensors** (done): `configs/training/*.yaml` with typed dataclasses, one file per model; normalization of the inputs and of the joint angles; seeds; the device, CPU by default for deterministic runs, with MPS as an option of the config; The torch version is pinned. In CI the CPU-only wheel is installed on Linux, and its effect on the pip cache is checked.
+2. **MSE baseline and `scripts/train.py`** (next), with run folders that record the dataset version.
 3. **Validation metrics** with the shared checker at 0.01 m. The validation success rate is defined explicitly and recorded as a decision: the per-sample success rate and the any-of-N success rate for a fixed N from the config are both reported; the model is selected by any-of-N, not by the loss; for C4 the MSE baseline is reported against the CVAE at n = 1 and at n = N. Every metric is computed per scene, each validation scene counted once, whatever the number of its paths in the dataset. Success and class coverage are reported per homotopy class, "under" in particular.
 4. **Picture of the MSE problem:** an averaged path through the box.
 5. **CVAE:** encoder, decoder, β · KL, sampling from the prior, a check for posterior collapse.
-6. **Tuning on the development dataset**, after the learning curve on 25 / 50 / 100 % of the training scenes, on which the owner decides whether a larger set is generated first. With one config switch for the parametrization of the target: offsets from the straight joint-space line from start to goal instead of absolute joint angles; not the default, compared once.
+6. **Tuning on the development dataset**, after the learning curve on 25 / 50 / 100 % of the training scenes, on which the owner decides whether a larger set is generated first. With one config switch for the parametrization of the target: offsets from the straight joint-space line from start to goal instead of absolute joint angles; not the default, compared once. Two selections of the paths are compared once each, for both models: all paths, and the shortest path of a class in joint space (`shortest_per_class`).
 7. **Final dataset and full training:** only on the owner's word.
 
 Notes of the session, not part of the owner's plan:
 
 - Step 1 also holds the check of every target at load time for the configured K (decision 2 of the owner, which names no step).
 - The CPU-only wheel is already installed in CI on Linux, in both jobs, since phase 0 (`.github/workflows/ci.yml`: `pip install torch --index-url https://download.pytorch.org/whl/cpu`, without a version). What step 1 adds is that this install follows the pin of `pyproject.toml`, without which the install of MoveFree would replace a CPU wheel of another version by the default wheel, and the check of the pip cache.
-- The comparison of training on all paths (decision 3 of the owner, which names no step) fits into step 6 for both models, and again into step 7 on the final dataset.
+- The comparison with all paths is run again in step 7 on the final dataset (decision 3 of the owner).
 - Carried over from the status before this plan: the final test and OOD sets start at scene seed 100,000 and are not generated yet, and the baseline evaluation is to be repeated on a quiet machine before its times are used for C2.
 - `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`) and no place for the shared metrics module; it is updated with the steps that add the files.
 
-- Owner: confirm or change the representative of a homotopy class (see "Open points"); push `phase-3-il-models`.
+- Owner: push the commit of step 1 once GitHub reports its incident as resolved.
 
 ### Known issues
 
@@ -180,3 +180,6 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-02 – One path per homotopy class per scene is the default for both models
 - 2026-12-02 – The MSE baseline and the CVAE share data, training loop, metrics and checkpoints
 - 2026-12-02 – A model predicts the K − 2 inner waypoints; path length replaces the distance to the goal
+- 2026-12-02 – Training runs on the CPU by default; torch is pinned to 2.15.0
+- 2026-12-02 – The data of a training run: checked on the stored input, normalized by the training paths, one seed
+- 2026-12-02 – Confirmed by the owner: the choices of the data module, cuda, the load time
