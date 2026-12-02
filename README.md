@@ -181,6 +181,14 @@ model = load_checkpoint("runs/<folder>/checkpoint.pt", torch.device("cpu")).mode
 paths = model.sample(x, n=8, seed=0)  # (m, 16, 6) with m <= n
 ```
 
+To see why the paths of a stored model fail, analyze its run:
+
+```bash
+python scripts/analyze_model.py --run runs/<training run> --name analysis_mse_development
+```
+
+This writes a run of its own with every rate and its Wilson interval, on the validation scenes and on the training scenes, the success rate by the number of homotopy classes that the expert found in a scene, the reasons of the failures (joint limits, the box, the floor, the robot itself) with the smallest distance of the failed paths to the box, and the time of a validation pass by step.
+
 ## Benchmark a method
 
 `scripts/evaluate.py` gives the planner of a method one query per scene of a scene set, with the time limit of 5 s, and judges every result itself: the path must start at the start, reach the goal and be collision-free for a checker that the evaluation builds, and the timed trajectory is checked for collisions and against the velocity and acceleration limits of the robot. The planning time is the time to the geometric path, by step; the time of the spline and of the time parametrization is reported apart from it. So far the method is RRT-Connect; the learned methods join in later phases.
@@ -220,6 +228,7 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/datasets/development.yaml` | development dataset: scene config, planner seeds per scene, safety margin of the expert, waypoints per target, splits by scene seed |
 | `configs/evaluation/development.yaml` | benchmark on the development test set: method, scene set, planner and post-processing configs, warm-up queries, tolerances of the judge |
 | `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device, network size, learning rate, batch size and epochs, the samples per scene and the frequency of the validation |
+| `configs/analysis/model.yaml` | analysis of a stored model: level of the confidence intervals, bins of the smallest distance of a failed path to the box |
 | `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, floor, path overlay, playback speed; the colours of plots |
 | `configs/viz/readme_assets.yaml` | the stored runs that the README figures and the animation are made from, and the size and palette of the animation |
 

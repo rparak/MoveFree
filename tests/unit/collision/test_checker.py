@@ -265,6 +265,96 @@ def test_self_collision_of_non_adjacent_links(make_checker: MakeChecker) -> None
     assert not checker.is_free(folded)
 
 
+def test_clearances_tell_the_obstacle_the_floor_and_the_robot_itself_apart(
+    make_checker: MakeChecker,
+) -> None:
+    measured = make_checker([BOX_BESIDE_LINK_2]).clearances(ZERO)
+
+    assert measured.in_limits
+    assert measured.obstacles == pytest.approx(CLEARANCE_BESIDE_LINK_2, abs=DISTANCE_TOLERANCE)
+    # All links are level at z = 0.5; the thickest, link_1 with radius 0.05, is lowest.
+    assert measured.floor == pytest.approx(0.5 - 0.05, abs=DISTANCE_TOLERANCE)
+    # link_1 ends at x = 0.4 and link_3 starts at x = 0.7: 0.3 apart, minus both radii.
+    assert measured.robot == pytest.approx(0.3 - 0.05 - 0.03, abs=DISTANCE_TOLERANCE)
+    assert not measured.link_through_obstacle
+    # Without an obstacle the distance to the obstacles is the cutoff.
+    assert make_checker().clearances(ZERO).obstacles == CUTOFF
+
+
+def test_clearance_of_a_kind_without_pairs_is_the_cutoff(
+    make_checker: MakeChecker, arm3_data: Callable[[], dict]
+) -> None:
+    data = arm3_data()
+    # Every link is a mount body: nothing is checked against the floor.
+    data["mount_bodies"] = ["link_1", "link_2", "link_3"]
+    checker = make_checker(robot=from_dict(RobotConfig, data), safety_margin=0.0)
+
+    measured = checker.clearances(np.array([0.0, math.pi / 2, 0.0]))
+
+    # The arm points down through the floor, and the floor is not measured.
+    assert measured.floor == CUTOFF
+    assert measured.obstacles == CUTOFF
+    assert measured.robot < CUTOFF
+    assert checker.is_free(np.array([0.0, math.pi / 2, 0.0]))
+
+
+def test_clearances_name_what_blocks_a_configuration(make_checker: MakeChecker) -> None:
+    margin = 0.0
+    # The arm points down through the floor; no obstacle, the links are apart.
+    down = make_checker(safety_margin=margin).clearances(np.array([0.0, math.pi / 2, 0.0]))
+    assert down.floor == pytest.approx(-0.1 - 0.03, abs=DISTANCE_TOLERANCE)
+    assert down.robot >= margin
+    assert down.obstacles == CUTOFF
+    # link_3 folded back onto link_1: the robot itself, far above the floor.
+    folded = make_checker(safety_margin=margin).clearances(np.array([0.0, 0.0, 3.0]))
+    assert folded.robot < margin <= folded.floor
+    # A box beside link_2 that the turned arm enters: the obstacle only.
+    box = Obstacle(position=(0.55, 0.0, 0.5), size=(0.1, 0.1, 0.1), yaw=0.0)
+    inside = make_checker([box], safety_margin=margin).clearances(ZERO)
+    assert inside.obstacles < margin <= min(inside.floor, inside.robot)
+    # Outside the limit of joint_1, 3 rad, and touching nothing.
+    outside = make_checker(safety_margin=margin).clearances(np.array([3.1, 0.0, 0.0]))
+    assert not outside.in_limits
+    assert min(outside.obstacles, outside.floor, outside.robot) >= margin
+
+
+def test_clearances_say_when_a_link_passes_through_an_obstacle(make_checker: MakeChecker) -> None:
+    through = make_checker([PLATE_AROUND_LINK_2]).clearances(ZERO)
+    beside = make_checker([BOX_BESIDE_LINK_2]).clearances(ZERO)
+
+    assert through.link_through_obstacle
+    # Minus the radius of link_2, the lower bound that the checker reports for the depth.
+    assert through.obstacles == pytest.approx(-0.04, abs=DISTANCE_TOLERANCE)
+    assert not beside.link_through_obstacle
+
+
+@pytest.mark.parametrize("safety_margin", [0.0, 0.01, 0.05])
+def test_clearances_agree_with_the_verdict_of_the_checker(
+    make_checker: MakeChecker, safety_margin: float
+) -> None:
+    obstacles = [BOX_BESIDE_LINK_2, PLATE_ACROSS_THE_SWEEP]
+    checker = make_checker(obstacles, safety_margin=safety_margin)
+    rng = np.random.default_rng(7)
+    # Beyond the joint limits as well, so that every reason occurs.
+    configurations = rng.uniform(-3.3, 3.3, size=(400, 3))
+    verdicts = set()
+
+    for q in configurations:
+        measured = checker.clearances(q)
+        check = checker.check_config(q)
+        smallest = min(measured.obstacles, measured.floor, measured.robot)
+
+        assert smallest == pytest.approx(check.min_distance, abs=DISTANCE_TOLERANCE)
+        assert measured.obstacles == check.obstacle_clearance == checker.obstacle_clearance(q)
+        assert measured.in_limits == check.in_limits
+        free = measured.in_limits and smallest >= safety_margin
+        assert free == check.free == checker.is_free(q)
+        verdicts.add((measured.in_limits, measured.obstacles >= safety_margin, free))
+    # Free and blocked configurations, inside and outside the limits, with and without
+    # the obstacles in the way.
+    assert len(verdicts) >= 4
+
+
 def test_adjacent_links_are_not_checked_against_each_other(make_checker: MakeChecker) -> None:
     # link_2 and link_3 always overlap at their shared joint, and so do link_1 and link_2.
     assert make_checker(safety_margin=0.0).is_free(ZERO)

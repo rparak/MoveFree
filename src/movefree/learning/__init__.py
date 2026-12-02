@@ -1,5 +1,14 @@
 """Dataset, MSE baseline, CVAE and training."""
 
+from movefree.learning.analysis import (
+    REASONS,
+    PathDiagnosis,
+    diagnose_path,
+    paths_of_scenes,
+    rate_with_interval,
+    summarize_failures,
+    summarize_rates,
+)
 from movefree.learning.checkpoint import (
     CHECKPOINT_FORMAT,
     Checkpoint,
@@ -40,7 +49,9 @@ from movefree.learning.dataset import (
     write_dataset,
 )
 from movefree.learning.metrics import (
+    END_TOLERANCE,
     NOT_LABELLED,
+    PASS_STEPS,
     RATE_NAMES,
     VALIDATION_STREAM,
     PathSampler,
@@ -48,6 +59,7 @@ from movefree.learning.metrics import (
     ValidationReport,
     Validator,
     selection_key,
+    wilson_interval,
 )
 from movefree.learning.models import MseModel, PathNetwork
 from movefree.learning.runtime import DeviceError, select_device, stream_seed
@@ -65,13 +77,16 @@ __all__ = [
     "BATCH_ORDER_STREAM",
     "CHECKPOINT_FORMAT",
     "EMPTY_SLOT",
+    "END_TOLERANCE",
     "INITIAL_WEIGHTS_STREAM",
     "MANIFEST_FILE",
     "NOT_CHECKED",
     "NOT_LABELLED",
     "PASSAGE_NAMES",
+    "PASS_STEPS",
     "QUERIES_FILE",
     "RATE_NAMES",
+    "REASONS",
     "VALIDATION_STREAM",
     "Checkpoint",
     "CheckpointError",
@@ -84,6 +99,7 @@ __all__ = [
     "ExpertPaths",
     "MseModel",
     "Normalization",
+    "PathDiagnosis",
     "PathNetwork",
     "PathSampler",
     "RebuiltScene",
@@ -99,6 +115,7 @@ __all__ = [
     "check_targets",
     "content_hash",
     "dataset_worker",
+    "diagnose_path",
     "discard_unfinished_arrays",
     "first_scenes",
     "load_checkpoint",
@@ -106,13 +123,18 @@ __all__ = [
     "load_split",
     "load_training_data",
     "paths_from_outputs",
+    "paths_of_scenes",
+    "rate_with_interval",
     "rebuild_scene",
     "save_checkpoint",
     "select_device",
     "selection_key",
     "split_arrays",
     "stream_seed",
+    "summarize_failures",
     "summarize_paths",
+    "summarize_rates",
     "train",
+    "wilson_interval",
     "write_dataset",
 ]

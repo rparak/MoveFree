@@ -254,3 +254,101 @@ def test_run_that_cannot_load_its_data_leaves_no_folder(
     assert "which a target of 3 cannot keep" in too_few.stderr
 
     assert not (tmp_path / "runs").exists()
+
+
+def test_analysis_of_a_run_reports_rates_with_intervals_failure_reasons_and_times(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    (dataset_dir,) = data_dir.iterdir()
+    config_file = training_config(tmp_path, dataset_dir.name)
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+    trained = run_script(
+        repo_root, "train.py", *("--config", str(config_file), "--name", "model"), *directories
+    )
+    assert trained.returncode == 0, trained.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    selected = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["selected"]
+
+    done = run_script(
+        repo_root, "analyze_model.py", *("--run", str(run_dir), "--name", "analysis"), *directories
+    )
+
+    assert done.returncode == 0, done.stderr
+    (analysis_dir,) = (path for path in (tmp_path / "runs").iterdir() if path != run_dir)
+    assert analysis_dir.name.endswith("_analysis")
+    config = yaml.safe_load((analysis_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert config["script"] == "analyze_model.py"
+    # The analysis names the run it read, its commit and its model, and its own settings.
+    assert config["training_run"] == run_dir.name
+    assert config["training_run_commit"] == (run_dir / "git_commit.txt").read_text().split()[0]
+    assert config["model"]["epoch"] == selected["epoch"]
+    assert config["analysis"]["confidence_level"] == 0.95
+    assert config["collision"]["safety_margin"] == 0.01
+
+    metrics = json.loads((analysis_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["confidence_level"] == 0.95
+    on_validation, on_training = metrics["validation_scenes"], metrics["training_scenes"]
+    # The stored model gives the rates that its run recorded, now with an interval.
+    rate = on_validation["any_of_n_success"]
+    assert rate["rate"] == selected["validation"]["any_of_n_success"]
+    assert (rate["total"], on_training["any_of_n_success"]["total"]) == (3, 8)
+    assert rate["interval"][0] <= rate["rate"] <= rate["interval"][1]
+    assert rate["interval"][1] - rate["interval"][0] > 0.3
+    assert on_validation["per_sample_success"]["scenes"] == 3
+    for rates in (on_validation, on_training):
+        groups = rates["by_expert_classes"]
+        # One class against two or more: together they are all scenes.
+        assert groups["1"]["total"] + groups["2_or_more"]["total"] == rates["scenes"]
+        assert (
+            groups["1"]["count"] + groups["2_or_more"]["count"]
+            == (rates["any_of_n_success"]["count"])
+        )
+        for entry in rates["classes"].values():
+            assert set(entry) == {"coverage", "sample_success"}
+    # Every failed path has a reason, and the paths that fail at the box are measured.
+    failures = on_validation["failures"]
+    assert failures["paths"] == 3
+    assert failures["failed"] == 3 - rate["count"]
+    assert sum(failures["by_reasons"].values()) == failures["failed"]
+    assert set(failures["by_reason"]) == {
+        "not_finite",
+        "joint_limits",
+        "obstacle",
+        "floor",
+        "robot",
+    }
+    at_box = failures["obstacle"]
+    assert at_box["paths"] == failures["by_reason"]["obstacle"]
+    measured = at_box["without_a_link_through"]
+    assert measured["paths"] + at_box["link_through_obstacle"] == at_box["paths"]
+    assert sum(entry["paths"] for entry in measured["smallest_distance_bins"]) == measured["paths"]
+    if measured["paths"]:
+        assert measured["smallest_distance_m"]["max"] < 0.01
+    # One validation pass by step, and the check by its verdict.
+    times = metrics["validation_pass_time"]
+    assert (times["scenes"], times["paths"], times["judged_paths"]) == (3, 3, 3)
+    for step in ("rebuilding_the_scenes_s", "sampling_s", "check_s", "labelling_s"):
+        assert times[step] > 0.0
+    assert times["pass_s"] == pytest.approx(
+        times["sampling_s"] + times["check_s"] + times["labelling_s"]
+    )
+    assert times["successful_paths"]["paths"] + times["failed_paths"]["paths"] == 3
+    assert times["successful_paths"]["paths"] == rate["count"]
+
+
+def test_analysis_needs_a_finished_run_and_leaves_no_folder_without_one(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    unfinished = tmp_path / "unfinished"
+    unfinished.mkdir()
+
+    done = run_script(
+        repo_root,
+        "analyze_model.py",
+        *("--run", str(unfinished), "--name", "analysis"),
+        *("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir)),
+    )
+
+    assert done.returncode == 1
+    assert "is not a finished run: metrics.json is missing" in done.stderr
+    assert not (tmp_path / "runs").exists()

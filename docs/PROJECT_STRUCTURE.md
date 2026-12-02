@@ -69,6 +69,7 @@ movefree/
 │   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
 │   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs, validation (N samples per scene, a pass every n epochs)
 │   ├── training/cvae.yaml        # from the CVAE on (phase 3, step 5)
+│   ├── analysis/model.yaml       # analysis of a stored model: level of the Wilson intervals, bins of the smallest distance to the box
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
@@ -78,10 +79,10 @@ movefree/
 │   ├── config/                   # YAML loading into typed dataclasses, validation
 │   ├── robots/                   # robot loading from configuration
 │   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask) and its decoding
-│   ├── collision/                # shared collision checker on a separate MjData, reachability proof
+│   ├── collision/                # shared collision checker on a separate MjData (verdicts, and distances by kind: obstacles, floor, the robot itself), reachability proof
 │   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, path resampling, local repair
 │   ├── optim/                    # spline with recheck, TOPP-RA with the dense limit check, the post-processing that all methods share
-│   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time, normalization, tensors), device and seeds; the network and the MSE baseline (`sample(x, n, seed)`), the one training loop with the selection of the best epoch, the one metrics module (validation of generated paths with the judge of the benchmark: per-sample and any-of-N success, class coverage, length against the expert), the one checkpoint format; the CVAE from step 5
+│   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time, normalization, tensors), device and seeds; the network and the MSE baseline (`sample(x, n, seed)`), the one training loop with the selection of the best epoch, the one metrics module (validation of generated paths with the judge of the benchmark: per-sample and any-of-N success, class coverage, length against the expert), the one checkpoint format; the analysis of the paths of a model (failure reasons, distance to the box, rates with Wilson intervals); the CVAE from step 5
 │   ├── hybrid/                   # IL-Hybrid planner
 │   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
 │   └── viz/                      # scene rendering (goal ghost, paths, direction marks, camera framing), planning for display, playback, plots; movefree.mplstyle is the one plot style
@@ -93,6 +94,7 @@ movefree/
 │   ├── generate_dataset.py       # parallel and resumable, writes every solved path and a manifest
 │   ├── measure_shortcut.py       # path length against time for several numbers of shortcut iterations, writes a run
 │   ├── train.py                  # trains the model of a training config and selects it by its paths on the validation scenes; the run holds checkpoint.pt, dataset_version.txt and, in metrics.json, every epoch and the validation of the selected model
+│   ├── analyze_model.py          # analyzes the model of a training run: rates with Wilson intervals on validation and training scenes, success by the number of classes of the expert, failure reasons, time of a validation pass by step; writes a run
 │   ├── evaluate.py               # benchmark of one method on one scene set, judged by the evaluation; the verdict on C1–C5 joins with the learned methods
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/

@@ -188,3 +188,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-02 – Confirmed by the owner: the starting values of the MSE baseline; what a checkpoint holds
 - 2026-12-02 – The validation success rate: per sample and any of N, by the judge of the benchmark
 - 2026-12-02 – A validation pass every 10 epochs
+- 2026-12-02 – A model is reported through an analysis run: intervals, failure reasons, pass times

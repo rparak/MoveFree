@@ -38,10 +38,13 @@ Units: angles in radians.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable, Sequence
+import math
+import time
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from statistics import NormalDist
 from typing import Any, Protocol
 
 import numpy as np
@@ -63,8 +66,13 @@ NOT_LABELLED = "not_labelled"
 RATE_NAMES = ("any_of_n_success", "per_sample_success", "class_coverage")
 """The rates of a validation pass, as ``ValidationReport.rates`` names them."""
 
-# The ends of a path are copied from its input: they must be the start and the goal exactly.
-_END_TOLERANCE = 0.0
+PASS_STEPS = ("sampling", "check", "labelling")
+"""The steps of a validation pass whose time a ``Validator`` measures."""
+
+END_TOLERANCE = 0.0
+"""Tolerance of the judge for the ends of a path [rad]: they are copied from the input of
+the model and must be the start and the goal exactly."""
+
 # Samples of one scene: an array of paths, each an array of waypoints.
 _SAMPLES_NDIM = 3
 # A path has a start and a goal.
@@ -281,6 +289,9 @@ class Validator:
             raise DatasetError("a validation needs at least one stored path of the expert")
         self._samples = samples
         self._dof = len(robot.joints)
+        self._pass_times = dict.fromkeys(PASS_STEPS, 0.0)
+        self._pass_checks: tuple[tuple[bool, float], ...] = ()
+        started = time.perf_counter()
         base_position = base_position_of(robot, root)
         scenes = []
         for scene_seed in np.unique(expert.scene_seeds):
@@ -308,6 +319,7 @@ class Validator:
         self._sample_seeds = tuple(
             stream_seed(seed, f"{VALIDATION_STREAM}_scene_{scene.scene_seed}") for scene in scenes
         )
+        self._build_time = time.perf_counter() - started
 
     @property
     def samples(self) -> int:
@@ -318,6 +330,52 @@ class Validator:
     def scene_seeds(self) -> tuple[int, ...]:
         """The seeds of the validation scenes, in the order of a report."""
         return tuple(scene.scene_seed for scene in self._scenes)
+
+    @property
+    def build_time(self) -> float:
+        """Wall-clock time it took to rebuild all scenes with their collision checkers [s]."""
+        return self._build_time
+
+    @property
+    def last_pass_times(self) -> dict[str, float]:
+        """Wall-clock time of the last pass by step (``PASS_STEPS``) [s]; zeros before a pass.
+
+        ``sampling`` is the time in ``model.sample``, ``check`` the time in the
+        judge of the benchmark, ``labelling`` the time to compute the tool
+        path of every sample and its homotopy class.
+        """
+        return dict(self._pass_times)
+
+    @property
+    def last_pass_checks(self) -> tuple[tuple[bool, float], ...]:
+        """The verdict and the wall-clock time [s] of every check of the judge in the last pass.
+
+        One entry per path that was given to the judge, in the order of the
+        pass. A path that is failed without the judge, because a waypoint is
+        not finite or outside the joint position limits, has no entry. The
+        judge stops at the first configuration that is not free, so a failed
+        check is shorter than a successful one.
+        """
+        return self._pass_checks
+
+    def sampled_paths(self, model: PathSampler) -> Iterator[tuple[int, RebuiltScene, np.ndarray]]:
+        """Draws the samples of a pass without judging them.
+
+        Args:
+            model: The model, asked as in a pass: N samples per scene with the
+                seed of the scene.
+
+        Yields:
+            For every scene, in the order of a report: its seed, the rebuilt
+            scene with its checker, and the paths of the model, shape
+            ``(m, K, dof)``. They are the paths that a pass judges.
+
+        Raises:
+            ValueError: If the model returns something else than at most N
+                paths of the waypoints of this robot for a scene.
+        """
+        for scene, sample_seed in zip(self._scenes, self._sample_seeds, strict=True):
+            yield scene.scene_seed, scene.rebuilt, self._sample(model, scene, sample_seed)
 
     def __call__(self, model: PathSampler) -> ValidationReport:
         """Runs one validation pass.
@@ -333,24 +391,45 @@ class Validator:
             ValueError: If the model returns something else than at most N
                 paths of the waypoints of this robot for a scene.
         """
+        times = dict.fromkeys(PASS_STEPS, 0.0)
+        checks: list[tuple[bool, float]] = []
         outcomes = []
         for scene, sample_seed in zip(self._scenes, self._sample_seeds, strict=True):
-            paths = np.asarray(model.sample(scene.encoding, self._samples, sample_seed))
-            if (
-                paths.ndim != _SAMPLES_NDIM
-                or len(paths) > self._samples
-                or paths.shape[1] < _MIN_WAYPOINTS
-                or paths.shape[2] != self._dof
-            ):
-                raise ValueError(
-                    f"a model must return at most {self._samples} paths of shape (K, {self._dof}) "
-                    f"with K >= {_MIN_WAYPOINTS} for a scene, got an array of shape {paths.shape}"
-                )
-            outcomes.append(self._judge(scene, paths))
+            started = time.perf_counter()
+            paths = self._sample(model, scene, sample_seed)
+            times["sampling"] += time.perf_counter() - started
+            outcomes.append(self._judge(scene, paths, times, checks))
+        self._pass_times = times
+        self._pass_checks = tuple(checks)
         return ValidationReport(self._samples, tuple(outcomes))
 
-    def _judge(self, scene: _ValidationScene, paths: np.ndarray) -> SceneOutcome:
-        """Judges and labels the samples of one scene."""
+    def _sample(self, model: PathSampler, scene: _ValidationScene, sample_seed: int) -> np.ndarray:
+        """Asks the model for the samples of one scene and checks their shape."""
+        paths = np.asarray(model.sample(scene.encoding, self._samples, sample_seed))
+        if (
+            paths.ndim != _SAMPLES_NDIM
+            or len(paths) > self._samples
+            or paths.shape[1] < _MIN_WAYPOINTS
+            or paths.shape[2] != self._dof
+        ):
+            raise ValueError(
+                f"a model must return at most {self._samples} paths of shape (K, {self._dof}) "
+                f"with K >= {_MIN_WAYPOINTS} for a scene, got an array of shape {paths.shape}"
+            )
+        return paths
+
+    def _judge(
+        self,
+        scene: _ValidationScene,
+        paths: np.ndarray,
+        times: dict[str, float],
+        checks: list[tuple[bool, float]],
+    ) -> SceneOutcome:
+        """Judges and labels the samples of one scene.
+
+        The time of both steps is added to ``times``, and the verdict and the
+        time of every check of the judge are appended to ``checks``.
+        """
         rebuilt = scene.rebuilt
         q_start = np.array(rebuilt.scene.q_start)
         q_goal = np.array(rebuilt.scene.q_goal)
@@ -366,13 +445,18 @@ class Validator:
             # case. Such a path is neither sampled densely nor labelled: the number of its
             # samples grows with the distance of the waypoint, without a bound.
             if np.all(np.isfinite(path)) and all(rebuilt.robot.within_limits(q) for q in path):
-                success = path_is_valid(path, q_start, q_goal, rebuilt.checker, _END_TOLERANCE)
+                started = time.perf_counter()
+                success = path_is_valid(path, q_start, q_goal, rebuilt.checker, END_TOLERANCE)
+                checked = time.perf_counter()
                 tool = tool_path(
                     rebuilt.model, rebuilt.robot, rebuilt.checker.path_configurations(path)
                 )
                 name = _class_name(
                     passage.value for passage in homotopy_class(tool, rebuilt.scene.obstacles)
                 )
+                times["check"] += checked - started
+                times["labelling"] += time.perf_counter() - checked
+                checks.append((success, checked - started))
             successes.append(success)
             classes.append(name)
             if success:
@@ -414,6 +498,44 @@ def selection_key(report: ValidationReport) -> tuple[Fraction, Fraction]:
         if scene.sample_success
     )
     return (solved, Fraction(shares) / scenes)
+
+
+def wilson_interval(rate: float, total: int, confidence_level: float) -> tuple[float, float]:
+    """Wilson score interval of a share that was measured on a number of cases.
+
+    For a share of scenes, such as the any-of-N success rate, the cases are
+    the scenes. For a mean of shares per scene, such as the per-sample success
+    rate with several samples per scene, the number of scenes is the cautious
+    choice: the samples of one scene are not independent, so the interval is
+    at least as wide as that of independent samples would be.
+
+    Args:
+        rate: The measured share, from 0 to 1.
+        total: Number of cases it was measured on, at least 1.
+        confidence_level: Level of the interval, between 0 and 1, for example 0.95.
+
+    Returns:
+        The lower and the upper end of the interval, within [0, 1].
+
+    Raises:
+        ValueError: If an argument is outside its range.
+    """
+    if not 0.0 <= rate <= 1.0:
+        raise ValueError(f"rate must lie in [0, 1], got {rate}")
+    if total < 1:
+        raise ValueError(f"total must be at least 1, got {total}")
+    if not 0.0 < confidence_level < 1.0:
+        raise ValueError(f"confidence_level must lie in (0, 1), got {confidence_level}")
+    quantile = NormalDist().inv_cdf(0.5 + confidence_level / 2.0)
+    spread = quantile**2 / total
+    center = (rate + spread / 2.0) / (1.0 + spread)
+    half_width = (
+        quantile * math.sqrt(rate * (1.0 - rate) / total + spread / (4.0 * total)) / (1.0 + spread)
+    )
+    # At a share of exactly 0 or 1 the interval ends there; rounding would miss it by a hair.
+    lower = 0.0 if rate == 0.0 else max(0.0, center - half_width)
+    upper = 1.0 if rate == 1.0 else min(1.0, center + half_width)
+    return (lower, upper)
 
 
 def _class_name(labels: Iterable[str]) -> str:

@@ -324,6 +324,11 @@ Times are UTC on 2 December 2026; a run is named by its number in the workflow "
   - `configs/training/mse.yaml`: `validation: {samples: 8, every_epochs: 10}`. A pass costs 0.73 s with one path per scene and 8.2 s with eight (throwaway timings).
   - The owner's confirmations of step 2 and the definition of the validation success rate are recorded in `docs/DECISIONS.md`; the cache of the target check is due before step 6 in `docs/BACKLOG.md`.
 
+- After step 3, asked for by the owner for the report of the MSE baseline, reviewed by the reviewer agent:
+  - `scripts/analyze_model.py` with `configs/analysis/model.yaml`: reads a finished training run and writes a run of its own with every rate and its Wilson interval (95 %) on the validation and on the training scenes, the success rate by the number of classes of the expert, the failure reasons with the smallest distance to the box, and the time of a validation pass by step.
+  - `CollisionChecker.clearances`: the distances of a configuration by kind (obstacles, floor, the robot itself), a measurement that changes no verdict.
+  - `movefree.learning.analysis` (`diagnose_path`, `summarize_failures`, `summarize_rates`), `wilson_interval`, and the step times and `sampled_paths` of the validator.
+
 ## Open points
 - To be confirmed by the owner, from step 3 (`docs/DECISIONS.md`, 2026-12-02, "The validation success rate", consequences 1 to 7): how the path length is compared with the expert (the shortest stored path of the scene, once of the same class and once of any class), the number of returned samples as the denominator of the per-sample rate, labels also for samples that fail, the selection among the epochs with a validation pass, and that only the selected model is stored.
 - For the owner to decide, from the review of step 3: a path with a waypoint outside the joint position limits is failed by the validation before it is given to the judge of the benchmark, because the dense pass of such a path has no bound on its cost; the verdict is the one the judge would give. The cleaner place for that check is the judge itself (`movefree.bench.evaluation.path_is_valid`), which the planners of phase 4 will also call with paths of a model; it was not changed, since it is the shared judge of the benchmark.

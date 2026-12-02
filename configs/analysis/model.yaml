@@ -1,0 +1,16 @@
+# Analysis of the paths of a stored model. Schema: movefree.config.ModelAnalysisConfig.
+# Run by: python scripts/analyze_model.py --run runs/<training run> --name analysis_<what>
+# Units: m.
+
+# Every rate is reported with a Wilson interval of this level; 100 validation
+# scenes are few (decided by the owner, docs/DECISIONS.md, 2026-12-02).
+confidence_level: 0.95
+
+# The paths that fail at the box without a link through it are counted by the
+# smallest signed distance between the robot and the box along the path, in
+# bins with these edges. A negative distance is a penetration. The last bin
+# ends at the safety margin of the checker (0.01 m): a path between 0 and the
+# margin does not touch the box. A path with a link whose axis passes through
+# the box is counted apart and is in no bin: the checker gives only a lower
+# bound for its depth, the radius of the link.
+clearance_edges: [-0.04, -0.02, -0.01, 0.0, 0.005]

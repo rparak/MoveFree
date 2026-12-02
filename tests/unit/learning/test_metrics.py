@@ -16,6 +16,7 @@ from movefree.bench.evaluation import path_is_valid
 from movefree.config import CollisionConfig, RobotConfig
 from movefree.learning import (
     NOT_LABELLED,
+    PASS_STEPS,
     PASSAGE_NAMES,
     VALIDATION_STREAM,
     DatasetError,
@@ -26,6 +27,7 @@ from movefree.learning import (
     Validator,
     selection_key,
     stream_seed,
+    wilson_interval,
 )
 from movefree.planning import path_length
 
@@ -635,3 +637,138 @@ def test_validator_refuses_what_is_not_a_validation_split(
     inputs[1, 0] += 0.1
     with pytest.raises(DatasetError, match="do not have one input"):
         Validator(dataclasses.replace(expert, inputs=inputs), arm3, EVALUATION, fixtures_root, 1, 0)
+
+
+def test_wilson_interval_of_known_shares() -> None:
+    # 11 of 100 at 95 %: the interval of the textbook formula, 6.3 % to 18.6 %.
+    low, high = wilson_interval(0.11, 100, 0.95)
+    assert (low, high) == (pytest.approx(0.06254, abs=1e-5), pytest.approx(0.18631, abs=1e-5))
+    # Not symmetric about the share, unlike the normal approximation.
+    assert high - 0.11 > 0.11 - low
+    # Half of the cases: symmetric about one half.
+    low, high = wilson_interval(0.5, 40, 0.95)
+    assert low + high == pytest.approx(1.0)
+    assert low == pytest.approx(0.3520, abs=1e-4)
+    # No success in 15 cases: the interval starts at 0 exactly and is not empty.
+    assert wilson_interval(0.0, 15, 0.95) == (0.0, pytest.approx(0.20388, abs=1e-5))
+    # For some numbers of cases the formula misses 0 by rounding (1.4e-17 for 17).
+    assert all(wilson_interval(0.0, total, 0.95)[0] == 0.0 for total in range(1, 60))
+    assert all(wilson_interval(1.0, total, 0.95)[1] == 1.0 for total in range(1, 60))
+    assert wilson_interval(1.0, 15, 0.95) == (pytest.approx(1 - 0.20388, abs=1e-5), 1.0)
+
+
+def test_wilson_interval_narrows_with_more_cases_and_widens_with_the_level() -> None:
+    few, many = wilson_interval(0.2, 25, 0.95), wilson_interval(0.2, 2500, 0.95)
+    assert many[1] - many[0] < few[1] - few[0]
+    assert few[0] < 0.2 < few[1]
+    assert many[0] < 0.2 < many[1]
+    cautious = wilson_interval(0.2, 25, 0.99)
+    assert cautious[0] < few[0] and cautious[1] > few[1]
+    # A mean of shares is taken as it is: 12.5 % of 8 cases is not a count of cases.
+    assert wilson_interval(0.125, 8, 0.95)[0] < 0.125 < wilson_interval(0.125, 8, 0.95)[1]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ((-0.1, 10, 0.95), "rate must lie in"),
+        ((1.1, 10, 0.95), "rate must lie in"),
+        ((0.5, 0, 0.95), "total must be at least 1"),
+        ((0.5, 10, 1.0), "confidence_level must lie in"),
+        ((0.5, 10, 0.0), "confidence_level must lie in"),
+    ],
+)
+def test_wilson_interval_refuses_what_is_no_share(arguments: tuple, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        wilson_interval(*arguments)
+
+
+def test_sampled_paths_are_the_paths_that_a_pass_judges(
+    arm3_training_data: TrainingData, validator: Validator
+) -> None:
+    model = StoredPaths(arm3_training_data)
+
+    report = validator(model)
+    in_pass = list(model.calls)
+    sampled = list(validator.sampled_paths(model))
+
+    # The same scenes in the same order, asked with the same seeds as in the pass.
+    assert [scene_seed for scene_seed, _, _ in sampled] == list(validator.scene_seeds)
+    assert model.calls[len(in_pass) :] == in_pass
+    paths = arm3_training_data.train.paths
+    for (scene_seed, scene, sampled_of_scene), outcome in zip(sampled, report.scenes, strict=True):
+        rows = np.flatnonzero(paths.scene_seeds == scene_seed)
+        assert np.array_equal(sampled_of_scene, paths.targets[rows])
+        assert len(sampled_of_scene) == len(outcome.sample_success)
+        # The scene comes with the checker that judged its paths.
+        assert scene.checker.config == EVALUATION
+        assert np.array_equal(scene.scene.q_start, paths.inputs[rows[0], :DOF])
+    with pytest.raises(ValueError, match="got an array of shape"):
+        list(validator.sampled_paths(StraightLinesAsOnePath(arm3_training_data)))
+
+
+class StraightLinesAsOnePath(StraightLines):
+    """A model that returns one path where a list of paths is asked for."""
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        return super().sample(x, n, seed)[0]
+
+
+def test_time_of_a_pass_is_measured_by_step(
+    arm3_training_data: TrainingData,
+    arm3: RobotConfig,
+    fixtures_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    validator = Validator(
+        expert_of(arm3_training_data), arm3, EVALUATION, fixtures_root, samples=3, seed=0
+    )
+    stored = StoredPaths(arm3_training_data)
+    paths = len(arm3_training_data.train.paths.targets)
+    scenes = len(validator.scene_seeds)
+
+    class Slow:
+        def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+            time.sleep(0.01)
+            return stored.sample(x, n, seed)
+
+    assert validator.build_time > 0.0
+    assert validator.last_pass_times == dict.fromkeys(PASS_STEPS, 0.0)
+    assert validator.last_pass_checks == ()
+    started = time.perf_counter()
+    validator(Slow())
+    elapsed = time.perf_counter() - started
+
+    times = validator.last_pass_times
+    assert tuple(times) == PASS_STEPS == ("sampling", "check", "labelling")
+    # The sleep of the model is in the sampling, and in no other step.
+    assert times["sampling"] >= 0.01 * scenes
+    assert times["check"] > 0.0
+    assert times["labelling"] > 0.0
+    assert sum(times.values()) <= elapsed
+    # One entry per judged path: its verdict and its time, which sum to the check step.
+    checks = validator.last_pass_checks
+    assert [success for success, _ in checks] == [True] * paths
+    assert sum(seconds for _, seconds in checks) == pytest.approx(times["check"])
+
+    # A slow judge shows in the check step, not in the labelling.
+    def slow_judge(*arguments: object) -> bool:
+        time.sleep(0.005)
+        return path_is_valid(*arguments)
+
+    monkeypatch.setattr(metrics_module, "path_is_valid", slow_judge)
+    validator(stored)
+    slowed = validator.last_pass_times
+    assert slowed["check"] >= 0.005 * paths
+    assert slowed["check"] > times["check"] + 0.5 * 0.005 * paths
+    assert slowed["labelling"] < slowed["check"]
+    # The times are those of the last pass, not a sum over passes: no sleep in the model.
+    assert slowed["sampling"] < times["sampling"]
+    monkeypatch.undo()
+    # Paths that are failed without the judge cost neither a check nor a label.
+    validator(Changed(arm3_training_data, 4, 1e7))
+    assert validator.last_pass_times["check"] == validator.last_pass_times["labelling"] == 0.0
+    assert validator.last_pass_checks == ()
+    # A failed path that the judge was given has an entry with its verdict.
+    validator(StraightLines(arm3_training_data))
+    assert [success for success, _ in validator.last_pass_checks] == [False] * scenes

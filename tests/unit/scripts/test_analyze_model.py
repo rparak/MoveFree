@@ -1,0 +1,215 @@
+"""Tests of the parts of scripts/analyze_model.py that need no stored run."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pytest
+
+from movefree.config import (
+    CollisionConfig,
+    RobotConfig,
+    RRTConnectConfig,
+    RRTConnectPlannerConfig,
+    SceneConfig,
+    ShortcutConfig,
+    SplitConfig,
+    from_dict,
+)
+from movefree.learning import (
+    DatasetWorker,
+    Validator,
+    load_expert_paths,
+    load_split,
+    write_dataset,
+)
+
+EVALUATION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
+EDGES = (-0.04, -0.02, -0.01, 0.0, 0.005)
+WAYPOINTS = 10
+DOF = 3
+
+
+@pytest.fixture(scope="module")
+def script(load_script: Callable[[str], ModuleType]) -> ModuleType:
+    return load_script("analyze_model")
+
+
+class Stored:
+    """A model that returns the stored targets of a scene, or straight lines through the box."""
+
+    def __init__(self, inputs: np.ndarray, targets: np.ndarray, straight: bool = False) -> None:
+        self.inputs, self.targets, self.straight = inputs, targets, straight
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        if self.straight:
+            return np.linspace(x[:DOF], x[DOF : 2 * DOF], WAYPOINTS)[None]
+        return self.targets[(self.inputs == x).all(axis=1)][:n]
+
+
+class FirstOf:
+    """The first path that another model returns for a scene."""
+
+    def __init__(self, model: Stored) -> None:
+        self.model = model
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        return self.model.sample(x, n, seed)[:1]
+
+
+class FarOut:
+    """The paths of another model with one waypoint far outside the joint limits."""
+
+    def __init__(self, model: Stored) -> None:
+        self.model = model
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        paths = self.model.sample(x, n, seed).copy()
+        paths[:, 4, 0] = 1e9
+        return paths
+
+
+@pytest.fixture(scope="module")
+def validation(
+    arm3: RobotConfig,
+    arm3_scenes: Callable[[], dict],
+    fixtures_root: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Validator, Stored, Stored]:
+    """A validator on six scenes of the test arm, with a model of free and one of blocked paths."""
+    planner = RRTConnectPlannerConfig(
+        time_limit=5.0,
+        rrt_connect=RRTConnectConfig(max_extension=0.2, max_iterations=2000),
+        shortcut=ShortcutConfig(max_iterations=20),
+    )
+    worker = DatasetWorker(
+        arm3,
+        from_dict(SceneConfig, arm3_scenes()),
+        EVALUATION,
+        planner,
+        WAYPOINTS,
+        2.0 * EVALUATION.safety_margin,
+        fixtures_root,
+    )
+    records = [record for seed in range(6) for record in worker.generate(seed, (0, 1))]
+    directory = tmp_path_factory.mktemp("analysis_data")
+    write_dataset(directory, records, (SplitConfig("validation", 0, 6),), WAYPOINTS, {"name": "a"})
+    split = load_split(directory, "validation", waypoints=WAYPOINTS)
+    validator = Validator(
+        load_expert_paths(directory, "validation"), arm3, EVALUATION, fixtures_root, 2, seed=0
+    )
+    free = Stored(split.inputs, split.targets)
+    return validator, free, Stored(split.inputs, split.targets, straight=True)
+
+
+def test_failures_of_a_pass_are_diagnosed_and_agree_with_its_verdicts(
+    script: ModuleType, validation: tuple[Validator, Stored, Stored]
+) -> None:
+    validator, free, blocked = validation
+
+    of_free = script.diagnose_failures(validator, free, validator(free), EDGES, 0.01)
+    of_blocked = script.diagnose_failures(validator, blocked, validator(blocked), EDGES, 0.01)
+
+    assert (of_free["paths"], of_free["failed"]) == (12, 0)
+    assert (of_blocked["paths"], of_blocked["failed"]) == (6, 6)
+    assert of_blocked["by_reasons"] == {"obstacle": 6}
+    at_box = of_blocked["obstacle"]
+    assert at_box["link_through_obstacle"] + at_box["without_a_link_through"]["paths"] == 6
+    assert at_box["without_a_link_through"]["not_touching"] == 0
+
+
+def test_verdict_without_a_matching_reason_ends_the_analysis(
+    script: ModuleType, validation: tuple[Validator, Stored, Stored]
+) -> None:
+    validator, free, blocked = validation
+    # The verdicts of the free paths with the samples of the blocked model, and the reverse.
+    successes = validator(free)
+    one_each = dataclasses.replace(
+        successes,
+        scenes=tuple(
+            dataclasses.replace(
+                scene,
+                sample_success=scene.sample_success[:1],
+                sample_classes=scene.sample_classes[:1],
+            )
+            for scene in successes.scenes
+        ),
+    )
+
+    with pytest.raises(script.AnalysisError, match="calls a path successful, the reasons found"):
+        script.diagnose_failures(validator, blocked, one_each, EDGES, 0.01)
+    failures = validator(blocked)
+    limited = FirstOf(free)
+    with pytest.raises(script.AnalysisError, match="calls a path failed, the reasons found"):
+        script.diagnose_failures(validator, limited, failures, EDGES, 0.01)
+
+
+def test_times_of_a_pass_are_reported_per_scene_and_per_path(
+    script: ModuleType, validation: tuple[Validator, Stored, Stored]
+) -> None:
+    validator, free, blocked = validation
+    report = validator(free)
+
+    times = script.pass_times(validator, report)
+    by_verdict = script.check_times(validator)
+
+    assert (times["scenes"], times["paths"], times["judged_paths"]) == (6, 12, 12)
+    assert times["rebuilding_the_scenes_s"] == validator.build_time
+    assert times["rebuilding_per_scene_s"] == pytest.approx(validator.build_time / 6)
+    last = validator.last_pass_times
+    assert times["check_s"] == last["check"]
+    assert times["check_per_path_s"] == pytest.approx(last["check"] / 12)
+    assert times["labelling_per_path_s"] == pytest.approx(last["labelling"] / 12)
+    assert times["sampling_per_scene_s"] == pytest.approx(last["sampling"] / 6)
+    assert times["pass_s"] == pytest.approx(sum(last.values()))
+    assert by_verdict["successful_paths"]["paths"] == 12
+    assert by_verdict["successful_paths"]["mean_check_s"] == pytest.approx(last["check"] / 12)
+    assert by_verdict["failed_paths"] == {"paths": 0, "mean_check_s": None}
+    # The times are those of the checks of the pass itself, by their verdict.
+    blocked_report = validator(blocked)
+    of_blocked = script.check_times(validator)
+    assert of_blocked["successful_paths"] == {"paths": 0, "mean_check_s": None}
+    assert of_blocked["failed_paths"]["paths"] == 6
+    assert of_blocked["failed_paths"]["mean_check_s"] == pytest.approx(
+        validator.last_pass_times["check"] / 6
+    )
+    # A path outside the joint limits is failed without the judge: it is a path of the
+    # pass, but not a judged one, and it is in neither mean.
+    far = FarOut(blocked)
+    far_report = validator(far)
+    far_times = script.pass_times(validator, far_report)
+    assert (far_times["paths"], far_times["judged_paths"]) == (6, 0)
+    assert far_times["check_per_path_s"] is None
+    assert script.check_times(validator) == {
+        "successful_paths": {"paths": 0, "mean_check_s": None},
+        "failed_paths": {"paths": 0, "mean_check_s": None},
+    }
+    assert len(blocked_report.scenes) == 6
+
+
+def test_what_is_not_a_run_of_the_training_script_is_refused_without_a_folder(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    cases = {
+        "analysis": ("script: analyze_model.py\ntraining: {}\nrobot: {}\ncollision: {}\n", "{}"),
+        "no_collision": ("script: train.py\ntraining: {}\nrobot: {}\n", '{"selected": {}}'),
+        "no_selected": ("script: train.py\ntraining: {}\nrobot: {}\ncollision: {}\n", "{}"),
+        "empty": ("", '{"selected": {}}'),
+        "broken": ("script: [train.py\n", '{"selected": {}}'),
+    }
+    for name, (config, metrics) in cases.items():
+        run = tmp_path / name
+        run.mkdir()
+        (run / "config.yaml").write_text(config, encoding="utf-8")
+        (run / "metrics.json").write_text(metrics, encoding="utf-8")
+
+        code = script.main(
+            ["--run", str(run), "--name", "analysis", "--runs-dir", str(tmp_path / "runs")]
+        )
+
+        assert code == 1, name
+    assert not (tmp_path / "runs").exists()

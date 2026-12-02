@@ -1,6 +1,7 @@
 """Shared collision checker on a separate MjData, and the reachability search built on it."""
 
 from movefree.collision.checker import (
+    Clearances,
     CollisionChecker,
     ConfigCheck,
     SegmentCheck,
@@ -14,6 +15,7 @@ from movefree.collision.reachability import (
 )
 
 __all__ = [
+    "Clearances",
     "CollisionChecker",
     "ConfigCheck",
     "PrefixReachability",
