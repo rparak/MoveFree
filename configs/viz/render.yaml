@@ -1,0 +1,140 @@
+# Rendering of scenes and motions: scripts/replay.py and movefree.viz.
+# Schema: movefree.config.RenderConfig. Units: rad, m, s; colours as "#rrggbb".
+# Everything that decides the look of a rendered scene is in this file: a dark
+# scene with a muted blue-grey floor, in which the box and the path are the
+# only saturated colours. Plots stay light; their colours are at the end.
+
+image:
+  # 16:9, the format of the README pictures.
+  width: 1280
+  height: 720
+  # Multisample anti-aliasing of the offscreen buffer, samples per pixel.
+  antialiasing_samples: 8
+  # The scene is drawn twice as large in each direction and averaged down, which
+  # smooths the edges of shadows.
+  supersampling: 2
+  shadow_map_size: 8192
+
+camera:
+  # Frame every scene on what it shows: the robot at the start, the ghost at
+  # the goal, the box and the path. The direction of view and the field of view
+  # below stay; the point the camera looks at and its distance are chosen.
+  auto_frame: true
+  # Free space around the framed content: 1 would just fit it.
+  margin: 1.1
+  # Used instead when auto_frame is false: a fixed camera for every scene.
+  lookat: [0.0, 0.0, 0.35]
+  distance: 2.2
+  # The view from the front right and from above: in the picture the world
+  # x-axis points toward the viewer and to the left, the y-axis away from the
+  # viewer and to the left.
+  azimuth: 2.356194490192345 # 135 deg
+  elevation: -0.3839724354387525 # -22 deg, looking down
+  field_of_view: 0.7853981633974483 # 45 deg
+
+# A dim fill light at the camera, and one spot light from above that lights the
+# area around the robot, leaves the floor further out darker and casts the
+# shadows.
+lighting:
+  # Much ambient light against the spot: shadows are lighter than black.
+  ambient: 0.42
+  fill: 0.20
+  key: 0.52
+  key_specular: 0.20
+  key_position: [0.6, -0.6, 3.2]
+  key_target: [0.0, 0.0, 0.2]
+  key_cutoff: 0.8726646259971648 # 50 deg
+  key_exponent: 6.0
+  # The spot casts shadows within half of its cone, about 1.4 m around the point
+  # it shines at: the shadow map covers the scene and no more.
+  shadow_cone: 0.5
+
+palette:
+  # Blue-black above the horizon; the floor fades into it.
+  background: "#0b0f17"
+  # Two close, muted blue-grey tones.
+  floor: "#55667a"
+  floor_alternate: "#4a5a6d"
+  # The box: a muted coral. Opaque, so that it hides what is behind it.
+  obstacle: "#e0766b"
+  obstacle_opacity: 1.0
+  # A lighter coral along the edges of the box that the camera sees, which shows
+  # its depth.
+  obstacle_edge: "#f3aaa1"
+  # The robot at the goal configuration: one light tint, see-through. The robot
+  # at the start keeps the colours of its model.
+  ghost: "#e4edfb"
+  ghost_opacity: 0.34
+  # A planned path: one pastel green for every homotopy class, clearly lighter
+  # than the coral of the box. Its markers are a deeper green of the same family.
+  path: "#8fe3a0"
+  waypoint: "#55cc85"
+  raw_path: "#8a96a8"
+  # Only with scripts/replay.py --direct-path, a diagnostic of the scene
+  # generator: the straight joint-space motion from the start to the goal as a
+  # dashed line, the mark on it where the box was placed, and a faint robot at
+  # that configuration, all in one muted yellow.
+  direct_path: "#e6c86e"
+  direct_ghost_opacity: 0.22
+  # The mark lies inside the box, so the box is see-through in this mode.
+  direct_obstacle_opacity: 0.45
+  # Only with overlay.color_path_by_class: the path in the colour of its
+  # homotopy label. The four colours pass the checks for neighbours in this
+  # order on a dark surface (lightness band, chroma, separation under simulated
+  # protanopia and deuteranopia, separation in normal vision).
+  passages:
+    left: "#338ced"
+    right: "#e76624"
+    over: "#00a888"
+    under: "#d28e05"
+
+floor:
+  # A matte floor: it mirrors nothing.
+  tile_size: 0.5
+  # The floor is drawn up to this distance from the camera and fades into the
+  # background over the last part of it, this share: a long, even fade with no
+  # edge at the horizon.
+  view_distance: 14.0
+  haze: 0.8
+
+overlay:
+  # For checks of a dataset: colour a path by its homotopy class. Also
+  # scripts/replay.py --class-colors.
+  color_path_by_class: false
+  # A path and its marks glow in their own colour, so that they do not go dark
+  # where a shadow falls on them.
+  emission: 0.3
+  path_radius: 0.006
+  raw_path_radius: 0.0025
+  waypoint_radius: 0.02
+  # The direction of motion: a ring around the start of the path, a filled
+  # marker at its goal, and an arrow in the longest stretch between two waypoints.
+  start_ring_radius: 0.06
+  goal_marker_radius: 0.026
+  arrow_length: 0.16
+  arrow_radius: 0.016
+  obstacle_edge_radius: 0.0035
+  direct_path_radius: 0.003
+  direct_path_dash: 0.03
+
+# A timed trajectory is played in real time. A path without one (its
+# post-processing failed) is played back at a constant speed along its straight
+# joint-space segments, joint_speed [rad/s]. hold_time [s] is the rest at the
+# start and at the goal.
+playback:
+  joint_speed: 1.5
+  frames_per_second: 30
+  hold_time: 0.5
+
+# Plots are drawn on white (src/movefree/viz/movefree.mplstyle).
+plots:
+  # Homotopy labels, in this fixed order. The four colours pass the checks for
+  # neighbours in this order on white; orange, aqua and yellow have less than
+  # 3:1 contrast on white, so a plot labels its marks.
+  passages:
+    left: "#257de0"
+    right: "#f47230"
+    over: "#00b894"
+    under: "#f2a600"
+  neutral: "#5f6368"
+  neutral_light: "#9aa0a6"

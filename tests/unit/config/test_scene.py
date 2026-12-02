@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from movefree.config import (
-    MAX_OBSTACLES,
     CollisionConfig,
     ConfigError,
     Interval,
@@ -22,19 +21,18 @@ from movefree.config import (
 
 def valid_scene() -> dict:
     return {
-        "obstacle_count": {"min": 1, "max": 3},
         "obstacle": {
             "thickness": [{"min": 0.02, "max": 0.10}],
             "width": [{"min": 0.2, "max": 0.5}],
             "height": [{"min": 0.2, "max": 0.5}],
-            "distance_from_base": [{"min": 0.25, "max": 0.35}, {"min": 0.6, "max": 0.7}],
-            "azimuth": [{"min": -math.pi, "max": math.pi}],
             "yaw": [{"min": -0.5, "max": 0.5}],
+            "path_fraction": [{"min": 0.2, "max": 0.35}, {"min": 0.65, "max": 0.8}],
+            "max_center_offset": 0.5,
         },
-        "direct_path": "blocked",
-        "max_tool_angle_from_obstacle": 1.5,
-        "max_layout_attempts": 10,
-        "max_start_goal_attempts": 100,
+        "endpoint_clearance": 0.02,
+        "reject_unreachable_goal": True,
+        "max_pair_attempts": 100,
+        "max_size_attempts": 5,
     }
 
 
@@ -50,41 +48,35 @@ def with_value(path: tuple[str | int, ...], value: object) -> dict:
 def test_valid_scene_config_is_loaded() -> None:
     config = from_dict(SceneConfig, valid_scene())
 
-    assert (config.obstacle_count.min, config.obstacle_count.max) == (1, 3)
-    assert config.obstacle.distance_from_base == (Interval(0.25, 0.35), Interval(0.6, 0.7))
-    assert config.obstacle.distance_from_base[0].length == pytest.approx(0.1)
-    assert config.direct_path == "blocked"
-    assert config.max_tool_angle_from_obstacle == 1.5
-
-
-@pytest.mark.parametrize("direct_path", ["blocked", "free", "any"])
-def test_every_direct_path_filter_is_accepted(direct_path: str) -> None:
-    assert from_dict(SceneConfig, with_value(("direct_path",), direct_path)).direct_path == (
-        direct_path
-    )
+    assert config.obstacle.path_fraction == (Interval(0.2, 0.35), Interval(0.65, 0.8))
+    assert config.obstacle.path_fraction[0].length == pytest.approx(0.15)
+    assert config.obstacle.max_center_offset == 0.5
+    assert config.reject_unreachable_goal is True
+    assert config.endpoint_clearance == 0.02
+    assert (config.max_pair_attempts, config.max_size_attempts) == (100, 5)
 
 
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
-        (("obstacle_count", "min"), 0, "expected 1 <= min <= max <= 3"),
-        (("obstacle_count", "max"), MAX_OBSTACLES + 1, "expected 1 <= min <= max <= 3"),
-        (("obstacle_count",), {"min": 3, "max": 2}, "expected 1 <= min <= max <= 3"),
-        (("obstacle", "width"), [], "width must list at least one interval"),
-        (("obstacle", "yaw"), [], "yaw must list at least one interval"),
-        (("obstacle", "width", 0), {"min": 0.5, "max": 0.2}, "must not be larger than max"),
-        (("obstacle", "thickness", 0, "min"), 0.0, "thickness must be positive"),
+        (("obstacle", "thickness"), [], "thickness must list at least one interval"),
+        (("obstacle", "width", 0, "min"), 0.0, "width must be positive"),
         (("obstacle", "height", 0, "min"), -0.1, "height must be positive"),
-        (("obstacle", "distance_from_base", 0, "min"), 0.0, "distance_from_base must be positive"),
-        (("obstacle", "azimuth", 0, "max"), 4.0, r"azimuth must lie within \[-pi, pi\]"),
-        (("obstacle", "yaw", 0, "min"), -4.0, r"yaw must lie within \[-pi, pi\]"),
-        (("direct_path",), "easy", "expected one of 'blocked', 'free', 'any'"),
-        (("direct_path",), True, "expected one of 'blocked', 'free', 'any'"),
-        (("max_tool_angle_from_obstacle",), 0.0, r"must lie within \(0, pi\]"),
-        (("max_tool_angle_from_obstacle",), -1.0, r"must lie within \(0, pi\]"),
-        (("max_tool_angle_from_obstacle",), 3.2, r"must lie within \(0, pi\]"),
-        (("max_layout_attempts",), 0, "max_layout_attempts must be at least 1"),
-        (("max_start_goal_attempts",), 0, "max_start_goal_attempts must be at least 1"),
+        (("obstacle", "height", 0), {"min": 0.5, "max": 0.2}, r"min \(0.5\) must not be larger"),
+        (("obstacle", "yaw", 0, "max"), 4.0, r"yaw must lie within \[-pi, pi\]"),
+        (("obstacle", "path_fraction", 0, "min"), 0.0, "path_fraction must lie strictly between"),
+        (("obstacle", "path_fraction", 1, "max"), 1.0, "path_fraction must lie strictly between"),
+        (("obstacle", "path_fraction"), [], "path_fraction must list at least one interval"),
+        (("obstacle", "max_center_offset"), 1.0, r"max_center_offset must lie within \[0, 1\)"),
+        (("obstacle", "max_center_offset"), -0.1, r"max_center_offset must lie within \[0, 1\)"),
+        (("obstacle", "distance_from_base"), [{"min": 0.3, "max": 0.6}], "unknown key"),
+        (("reject_unreachable_goal",), "yes", "expected bool, got str"),
+        (("max_pair_attempts",), 0, "max_pair_attempts must be at least 1"),
+        (("max_size_attempts",), 0, "max_size_attempts must be at least 1"),
+        (("endpoint_clearance",), -0.01, "endpoint_clearance must be finite and not negative"),
+        (("endpoint_clearance",), float("inf"), "expected a finite number"),
+        (("max_size_attempts",), 2.5, "expected int, got float"),
+        (("obstacle_count",), {"min": 1, "max": 3}, "unknown key"),
     ],
 )
 def test_invalid_scene_value_is_rejected(
@@ -94,10 +86,10 @@ def test_invalid_scene_value_is_rejected(
         from_dict(SceneConfig, with_value(path, value))
 
 
-def test_tool_angle_of_half_a_turn_allows_any_direction() -> None:
-    config = from_dict(SceneConfig, with_value(("max_tool_angle_from_obstacle",), math.pi))
+def test_box_may_be_centered_on_the_tool_position() -> None:
+    config = from_dict(SceneConfig, with_value(("obstacle", "max_center_offset"), 0.0))
 
-    assert config.max_tool_angle_from_obstacle == math.pi
+    assert config.obstacle.max_center_offset == 0.0
 
 
 def test_interval_may_fix_a_value() -> None:
@@ -144,34 +136,41 @@ def intervals_deg(intervals: tuple[Interval, ...]) -> list[tuple[float, float]]:
 def test_shipped_train_config_matches_the_documented_ranges(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "scenes" / "train.yaml", SceneConfig)
 
+    # docs/PROJECT.md, "In-distribution vs. OOD scenes".
     assert config.obstacle.thickness == (Interval(0.02, 0.10),)
     assert config.obstacle.width == (Interval(0.20, 0.50),)
     assert config.obstacle.height == (Interval(0.20, 0.50),)
-    assert config.obstacle.distance_from_base == (Interval(0.35, 0.60),)
     assert intervals_deg(config.obstacle.yaw) == [pytest.approx((-30.0, 30.0))]
-    assert intervals_deg(config.obstacle.azimuth) == [pytest.approx((-180.0, 180.0))]
-    assert config.direct_path == "blocked"
-    assert config.max_tool_angle_from_obstacle == pytest.approx(math.radians(90.0))
+    assert config.obstacle.path_fraction == (Interval(0.5, 0.5),)
+    assert config.obstacle.max_center_offset == 0.5
+    assert config.reject_unreachable_goal is True
 
 
 def test_shipped_ood_config_matches_the_documented_ranges(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "scenes" / "ood.yaml", SceneConfig)
 
+    assert config.obstacle.thickness == (Interval(0.10, 0.20),)
     assert config.obstacle.width == (Interval(0.50, 0.70),)
     assert config.obstacle.height == (Interval(0.50, 0.70),)
-    assert config.obstacle.distance_from_base == (Interval(0.25, 0.35), Interval(0.60, 0.70))
     assert intervals_deg(config.obstacle.yaw) == [
         pytest.approx((-60.0, -30.0)),
         pytest.approx((30.0, 60.0)),
     ]
-    assert config.direct_path == "blocked"
+    assert config.obstacle.path_fraction == (Interval(0.20, 0.35), Interval(0.65, 0.80))
+    assert config.reject_unreachable_goal is True
 
 
-def test_ood_differs_from_training_only_in_the_obstacle_parameters(repo_root: Path) -> None:
+def test_ood_boxes_lie_outside_the_training_ranges(repo_root: Path) -> None:
     train = load_config(repo_root / "configs" / "scenes" / "train.yaml", SceneConfig)
     ood = load_config(repo_root / "configs" / "scenes" / "ood.yaml", SceneConfig)
 
-    assert ood.obstacle != train.obstacle
+    for extent in ("thickness", "width", "height"):
+        largest_in_training = max(interval.max for interval in getattr(train.obstacle, extent))
+        smallest_out = min(interval.min for interval in getattr(ood.obstacle, extent))
+        assert smallest_out >= largest_in_training
+    # Away from the middle of the motion, where the training boxes are.
+    assert all(interval.max < 0.5 or interval.min > 0.5 for interval in ood.obstacle.path_fraction)
+    # Everything else is sampled alike.
     assert dataclasses.replace(ood, obstacle=train.obstacle) == train
 
 

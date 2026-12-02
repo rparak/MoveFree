@@ -173,6 +173,7 @@ def cylinder_arm(root: Path, *, cylinders_as_capsules: bool) -> RobotConfig:
             "base_body": "base",
             "mount_bodies": [],
             "collision": {"cylinders_as_capsules": cylinders_as_capsules},
+            "reachability": {"joint_count": 1, "max_cell_size": 0.02},
             "end_effector_site": "tcp",
             "joints": [
                 {

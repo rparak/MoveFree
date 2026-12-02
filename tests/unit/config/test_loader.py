@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 import pytest
+import yaml
 
-from movefree.config import ConfigError, from_dict, load_config, load_yaml
+from movefree.config import (
+    CollisionConfig,
+    ConfigError,
+    RobotConfig,
+    RRTConnectPlannerConfig,
+    SceneConfig,
+    from_dict,
+    load_config,
+    load_yaml,
+    to_data,
+)
 
 
 @dataclass(frozen=True)
@@ -333,3 +345,59 @@ def test_load_yaml_rejects_a_file_that_is_not_utf8(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match="cannot read file"):
         load_yaml(path)
+
+
+def test_config_is_converted_back_to_plain_data() -> None:
+    config = from_dict(Outer, valid_data() | {"seed": 7, "tags": ["x", "y"]})
+
+    data = to_data(config)
+
+    assert data == {
+        "count": 3,
+        "enabled": True,
+        "ratio": 0.5,
+        "path": "some/file.xml",
+        "mode": "fast",
+        "inner": {"label": "a", "gain": 1.0},
+        "items": [{"label": "b", "gain": 2.0}, {"label": "c", "gain": 3.0}],
+        "span": [0.0, 1.0],
+        "seed": 7,
+        "tags": ["x", "y"],
+    }
+    assert from_dict(Outer, data) == config
+    # Plain data: both storage formats take it as it is.
+    assert yaml.safe_load(yaml.safe_dump(data)) == data
+    assert json.loads(json.dumps(data)) == data
+
+
+def test_plain_data_keeps_an_absent_optional_value() -> None:
+    config = from_dict(Outer, valid_data())
+
+    assert to_data(config)["seed"] is None
+    assert from_dict(Outer, to_data(config)) == config
+
+
+def test_value_that_no_schema_supports_cannot_become_data() -> None:
+    with pytest.raises(TypeError, match="cannot convert set to config data"):
+        to_data({1, 2})
+
+
+@pytest.mark.parametrize(
+    ("file", "schema"),
+    [
+        ("robots/ur5e.yaml", RobotConfig),
+        ("scenes/train.yaml", SceneConfig),
+        ("scenes/ood.yaml", SceneConfig),
+        ("collision/checker.yaml", CollisionConfig),
+        ("planners/rrt_connect.yaml", RRTConnectPlannerConfig),
+    ],
+)
+def test_shipped_configs_survive_the_way_to_a_stored_run_and_back(
+    repo_root: Path, tmp_path: Path, file: str, schema: type
+) -> None:
+    config = load_config(repo_root / "configs" / file, schema)
+    stored = tmp_path / "config.yaml"
+
+    stored.write_text(yaml.safe_dump(to_data(config), sort_keys=False), encoding="utf-8")
+
+    assert load_config(stored, schema) == config

@@ -1,4 +1,4 @@
-"""Shared collision checker running on a separate MjData."""
+"""Shared collision checker on a separate MjData, and the reachability search built on it."""
 
 from movefree.collision.checker import (
     CollisionChecker,
@@ -7,11 +7,19 @@ from movefree.collision.checker import (
     UnsupportedGeometryError,
 )
 from movefree.collision.geometry import segments_cross_boxes
+from movefree.collision.reachability import (
+    PrefixReachability,
+    PrefixRegions,
+    prefix_reachability,
+)
 
 __all__ = [
     "CollisionChecker",
     "ConfigCheck",
+    "PrefixReachability",
+    "PrefixRegions",
     "SegmentCheck",
     "UnsupportedGeometryError",
+    "prefix_reachability",
     "segments_cross_boxes",
 ]

@@ -235,3 +235,20 @@ def test_repository_documents_produce_a_summary(support_chat: ModuleType, repo_r
 
     assert "UR5e" in text
     assert "Imitation learning instead of reinforcement learning" in text
+
+
+def test_committed_summary_matches_the_script_output(
+    support_chat: ModuleType, repo_root: Path
+) -> None:
+    docs = repo_root / "docs"
+
+    expected = support_chat.build_support_chat(
+        project=(docs / "PROJECT.md").read_text(encoding="utf-8"),
+        progress=(docs / "PROGRESS.md").read_text(encoding="utf-8"),
+        decisions=(docs / "DECISIONS.md").read_text(encoding="utf-8"),
+    )
+
+    committed = (docs / "support-chat.md").read_text(encoding="utf-8")
+    assert committed == expected, (
+        "docs/support-chat.md is out of date; run `python scripts/make_support_chat.py`"
+    )

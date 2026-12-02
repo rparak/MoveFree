@@ -1,0 +1,114 @@
+---
+name: experiments
+description: Procedure for every MoveFree run whose result is kept or reported - scene surveys, dataset generation, training, evaluation, ablations, timing measurements and the figures made from them. Use before starting such a run, when choosing which dataset or scene set to use, when a result is entered in docs/PROGRESS.md, and whenever a number is about to be quoted that should come from a stored run.
+---
+
+# Experiments
+
+How to make a result that can be cited: a stored run from known code, on the right scenes, with the right margins, measured in a way that means what the report says. Conventions for code are in `CLAUDE.md`; scope, criteria C1-C5 and the evaluation protocol are in `docs/PROJECT.md`; decisions are in `docs/DECISIONS.md`. This skill is the procedure.
+
+## 1. What counts as a result
+
+A number may be reported only if it comes from a **stored run** or a **dataset manifest**. Anything else is a throwaway measurement: it may guide a decision, and it is called "throwaway" wherever it is written down.
+
+- Experiments run only through `scripts/`; outputs go only to `runs/`, `data/` and `docs/assets/`.
+- A run or a dataset is never overwritten. A new attempt gets a new folder.
+- Every source of randomness has an explicit seed, which the run records.
+
+## 2. Stored runs
+
+A script creates its run folder itself (`movefree.bench.runs.create_run`): `runs/<YYYY-MM-DD_HHMM>_<name>/` with `config.yaml` (the resolved configs, not their paths), `git_commit.txt` (the commit, and whether the work tree differed from it), `environment.json`, the outputs of the script and, written last, `metrics.json`.
+
+- A folder without `metrics.json` is unfinished. It is not cited; scripts that can resume say so (`--resume`), the others are started again under a new name.
+- A run that is cited comes from a **clean work tree**. Check `git_commit.txt`: its second line must read `work tree clean`.
+- A script that builds on another run (a resumed survey or dataset, a long search on the unsolved scenes of a survey) refuses to run from other code than that run was made with. Run it from that commit.
+
+To make a stored run while the main tree is being edited, use a clean checkout of the commit:
+
+```bash
+git worktree add --detach <dir> <commit>
+cp -R third_party <dir>/            # the robot model is not in git
+cd <dir> && PYTHONPATH=<dir>/src python scripts/<script>.py ... --runs-dir <repo>/runs
+git worktree remove --force <dir>   # afterwards
+```
+
+`<dir>` lies outside the repository. Dataset generation takes `--data-dir <repo>/data` the same way.
+
+## 3. Scenes, margins and seed ranges
+
+| What | Value | Where |
+|---|---|---|
+| Clearance of a scene at start and goal (box, floor, robot itself) | 0.02 m | `endpoint_clearance`, `configs/scenes/*.yaml` |
+| Safety margin of evaluation, of the RRT-Connect baseline, of IL-Hybrid repair and fallback, and of scene surveys | 0.01 m | `configs/collision/checker.yaml` |
+| Safety margin of the expert that plans a dataset | 0.02 m, dataset generation only | `expert_safety_margin`, `configs/datasets/*.yaml` |
+| Development scenes | seeds 0-999 of `configs/scenes/train.yaml` | |
+| Development split, by scene | train 0-699, validation 700-799, test 800-999; 5 planner seeds per scene | `configs/datasets/development.yaml` |
+| Development test set of the benchmark | the 200 scenes 800-999, planner seed 0 | `configs/evaluation/development.yaml` |
+| Final training, validation and test sets, and the final OOD set | scene seeds from 100,000 on | not generated yet |
+
+- Develop on the development dataset and the 200-scene test set. The final sets are used for final results only, and they are generated once, on the owner's word.
+- A scene is a pure function of its seed, the scene config, the robot config and the collision config. Changing any of them changes the scenes: surveys, datasets and evaluation sets are then made again, and the old ones are marked superseded, not deleted.
+- Scenes that RRT-Connect does not solve and that are not proven unsolvable stay in the sets and count as failures of every method. Their number caps the success rate; report the cap with the result.
+
+## 4. Scene surveys
+
+```bash
+python scripts/survey_scenes.py --name survey_train --scene-count 1000 --planner-seeds 5
+python scripts/survey_scenes.py --name survey_ood --scenes configs/scenes/ood.yaml --scene-count 1000 --planner-seeds 5
+python scripts/analyze_survey.py --run runs/<survey> --name analysis_<set> --distance-edges ... --reachability unsolved
+python scripts/survey_scenes.py --name long_search_<set>_unsolved --unsolved-scenes-of runs/<survey> --planner-seeds 5 --max-iterations 200000
+python scripts/replay.py --mode image --survey-run runs/<survey> --scene-seeds ... --planner-seed 0 --raw-path
+```
+
+A survey counts the homotopy classes of the **raw** search paths, planned at the evaluation margin. The classes of the expert's paths after shortcut and prune are reported with the dataset. Run a survey before a dataset whenever the scenes changed.
+
+## 5. Datasets
+
+```bash
+python scripts/generate_dataset.py --config configs/datasets/development.yaml --name development
+python scripts/generate_dataset.py --resume data/<folder>      # same commit as the start
+```
+
+- Datasets are made only by this script. The folder `data/<date>_<name>/` holds the query log, one file of arrays per split and `manifest.json`, which is written last: content hash of the arrays, config, git commit, both margins, statistics.
+- A dataset stores every solved path with its waypoints, its homotopy label and its seeds. The targets of K waypoints are made at load time: `load_split(folder, split, waypoints=K, selection="all" | "one_per_class")`; K and the selection belong to the training config.
+- Every run that uses a dataset records its folder name and its content hash.
+- Read the manifest before using a dataset: queries solved, scenes without a path, class shares, the share of targets that pass the evaluation check.
+
+## 6. Evaluation
+
+```bash
+python scripts/evaluate.py --config configs/evaluation/development.yaml --name evaluation_development_<method>
+```
+
+- Evaluation runs only through this script. Methods are compared by their runs on the **same** evaluation config; only the method and its planner config differ.
+- The evaluation judges every result itself, with its own checker at the evaluation margin. A query succeeds if its path is valid and its planning time is within the 5 s limit. A valid path after the limit is a failure and is counted apart. A planner that raises an exception fails that query only; the exception is logged with its traceback and counted apart. State both counts prominently in any report, also when they are zero.
+- Planning time is the time to the geometric path, reported by step. Post-processing time (spline, TOPP-RA) is reported apart from it. The first queries of a run are warm-up and are left out of the timing statistics.
+
+## 7. Timing runs need a quiet machine
+
+A time that is reported for a criterion (C2) or as a baseline comes from a run on a machine that does nothing else.
+
+1. Nothing else runs: no agent, no test suite, no survey or dataset generation, no rendering. Close what can be closed.
+2. Look at the load before the start (`uptime`) and write it into `docs/PROGRESS.md` with the result. Above about 1 on this machine, wait or say so.
+3. One process, one query at a time, as `scripts/evaluate.py` and `scripts/measure_shortcut.py` do. Times taken by parallel workers (surveys, dataset generation) are never benchmark timings.
+4. One run on one machine is said to be that. A time that decides a criterion is repeated.
+
+## 8. Agents and background work
+
+- Agents run **one at a time**, never in parallel.
+- No agent runs while a timing run runs.
+- A long job that is not a timing run (survey, dataset, rendering) may run in the background from a clean checkout while one agent reviews or while the main tree is edited.
+- Work that an agent has not reviewed is committed apart as `WIP: pending review`, with the open points in `docs/PROGRESS.md`.
+
+## 9. Training (from phase 3)
+
+- Train on the development dataset first; select models by the validation success rate, not by the loss.
+- CVAE: watch for posterior collapse (the variance of samples for one scene, the homotopy classes they cover).
+- The device, K, the path selection and every seed are values of the training config, and the run records them with the dataset version.
+
+## 10. Reporting
+
+- A measured result enters `docs/PROGRESS.md` by its criterion ID, with the run folder it came from. A result that belongs to no criterion (a baseline, a survey) gets its own section, with its run.
+- Say over which queries a statistic is taken (all, or all but the warm-up queries), and say what a run did not measure.
+- Figures of the README are made only by `scripts/make_readme_assets.py` from the stored runs that `configs/viz/readme_assets.yaml` names; `docs/assets/assets.json` records the runs and their commits.
+- Then follow the session end of the project-manager skill.

@@ -21,31 +21,31 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | Item | Choice |
 | --- | --- |
 | Robot | UR5e (6 DOF), model from MuJoCo Menagerie |
-| Simulator | MuJoCo 4.x |
-| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges |
-| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation), standing on the floor around the robot base; development starts with 1 obstacle |
+| Simulator | MuJoCo 4.0.1 |
+| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges, such that the straight joint-space motion between them is collision-free without the obstacle |
+| Obstacles | one random box placed on the direct path: on the tool position of the straight joint-space motion from A to B, so that every scene needs a way around it (size, orientation and place on the path are random); the box may float |
 | Floor | the plane z = 0 under the robot base, a collision object in every scene |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
 | Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits); elbow limited to ±180°, see `docs/DECISIONS.md` |
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
-## Status (updated 2026-11-30)
+## Status (updated 2026-12-02)
 
 ### Current phase
 
-Phase 1 – Scene and collision checker (delivered on the branch `phase-1-scene-collision`; waiting for the owner's pull request)
+Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** The work is on the branch `phase-2-expert-dataset`; pull request #2 is open. Its first CI run failed on Linux for two causes; with the fixes pushed (`0051f3e`) every Linux job passes, but no macOS job has been given a runner (see "Open points"). The macOS job is moved to `macos-15` on the branch; the owner pushes that and merges after CI is green. Phase 3 (IL models) starts after that. The final dataset is not generated.
 
 ### Phases
 
 | Phase | Status | Note |
 |---|---|---|
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
-| 1. Scene and collision checker | done | on the branch `phase-1-scene-collision`, not yet merged; solvability of the scenes is measured in phase 2 |
-| 2. Expert, dataset and benchmark | pending | (1) measure the homotopy class distribution (left / right / over) as soon as RRT-Connect runs, and adjust the obstacle ranges if one class is strongly underrepresented; (2) every timed trajectory is checked densely against the velocity and acceleration limits; TOPP-RA uses the interpolation constraint discretization, a configurable gridpoint count and an optional safety margin on the limits, all set in `configs/planners/`; a unit test fails if a timed trajectory exceeds a limit |
+| 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
+| 2. Expert, dataset and benchmark | done, pending the pull request | RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay with the spline and the timed trajectory, the plot style, the README assets with the animation and the direct-path figure, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments; the tests and Ruff are green locally |
 | 3. IL models | pending | |
 | 4. IL-Hybrid | pending | |
-| 5. Evaluation | pending | |
+| 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
 ### Latest results (criteria in docs/PROJECT.md)
 
@@ -55,20 +55,31 @@ Phase 1 – Scene and collision checker (delivered on the branch `phase-1-scene-
 | C2 | – | |
 | C3 | – | |
 | C4 | – | |
+| C5 | – | |
 
 ### Next step
 
-- Owner: push `phase-1-scene-collision`, open the pull request and merge it after CI is green.
-- Phase 2 on the branch `phase-2-expert-dataset-benchmark`: RRT-Connect on the shared collision checker with `configs/planners/rrt_connect.yaml`, then shortcut and prune, then the solvability measurement of the scene ranges, homotopy labels and their distribution, dataset generation with manifest, spline + TOPP-RA with the limit check, and the benchmark script.
+- Owner: push the change of the macOS runner to `phase-2-expert-dataset` (pull request #2) and merge after CI is green.
+- Then phase 3: on the owner's word the final dataset and the final test and OOD sets from scene seed 100,000 on (not generated yet), a repeat of the baseline evaluation on a quiet machine, the MSE baseline and the CVAE on the development dataset first. Procedures: `.claude/skills/experiments/SKILL.md`.
 
 ### Known issues
 
-- Whether most scenes are solvable by RRT-Connect is unknown until the planner exists. The scene ranges, the start and goal ranges and the safety margin of 0.01 m are starting values.
-- `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The verification covers capsules against boxes, the floor plane and other capsules, and boxes against boxes for the obstacle layout; the checker refuses any other collision shape, which needs independent geometry first. Reporting the issue upstream is in `docs/BACKLOG.md`, with `scripts/repro_mujoco_box_capsule.py` as the reproduction.
-- One collision check of a UR5e configuration costs about 35 µs with one obstacle (15 µs in an empty scene); to be measured against the planning time limit in phase 2.
-- Ad-hoc TOPP-RA runs (toppra 0.6.3, default settings, 3-waypoint paths, UR5e limits) exceeded the acceleration limit by several percent, and the velocity limit slightly, between grid points. These were throwaway checks without a stored script; in toppra 0.6.3 the acceleration constraint already uses the interpolation discretization by default, so the gridpoint count and the margin are the settings to look at. The resulting requirement is in the phase 2 row of the phase table.
-- The numbers on obstacle counts and start–goal distance in this file come from throwaway runs of 1,000 seeds (0–999) with the shipped configs and the final collision model (fixed checker, capsule wrist), not from a stored run; they can be regenerated with the scene generator.
-- `configs/scenes/train.yaml` and `configs/scenes/ood.yaml` still use 1 obstacle; the generator is tested with 1–3.
+- 8 of 1,000 OOD scenes (seeds 0–999) are unsolved by RRT-Connect, also with 200,000 samples (`runs/2026-12-01_1805_long_search_ood_unsolved`), without a proof that they cannot be solved; they stay in the set and count as failures of every method, which caps the OOD success rate on these seeds at 99.2 % (`docs/DECISIONS.md`, 2026-12-01).
+- Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
+- "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths.
+- The classic renderer has no soft shadows; shadows are lightened and the picture is averaged down from twice its size. In the viewer window an edge of the box shows through a ghost in front of it. The Filament renderer stays out (`docs/BACKLOG.md`).
+- CI and rendering: the rendering tests need a graphics context and are skipped on the Linux runners (16 integration tests in the run of pull request #2: 7 of `tests/integration/test_replay.py` and 9 of `tests/integration/test_scene_rendering.py`), so the pictures, the three-pass composite, the frames of a motion and the images of survey scenes are tested on macOS only, and only locally, since the macOS runner runs the unit tests alone. `toppra` 0.6.3 has no wheel for either runner and is built from source; the Linux jobs of these runs took a wheel built on a runner earlier from the pip cache, and it imported. Locally the integration tests take 4.5 minutes with the rendering tests and the unit tests 1 minute; on the Linux runners the unit tests took 1.3 to 2.7 minutes and the integration tests 5.2 to 6.8, against limits of 20 and 30 minutes. The tests that compare a number that depends on the platform to a tight tolerance, the limit share of a slowed trajectory to 1e-4 and the colours of the GIF palette, passed on Linux.
+- The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
+- The first image that a renderer draws differs from later ones; it is dropped, and images are compared with a small tolerance.
+- A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (17 OOD scenes in `runs/2026-12-01_1510_survey_ood`; the slowest scene took 9.8 s to generate); a reachable goal costs a few hundredths of a second.
+- Shortcut and prune costs about three times the search at 50 iterations, so its iteration count moves C2; the owner keeps 50 (`docs/DECISIONS.md`, 2026-12-01).
+- The times of the first evaluation run (`runs/2026-12-01_1723_evaluation_development_rrt_connect`) come from one run on a machine that was loaded (a load average of about 2.7 at its start, read once and not stored with the run); they are a first baseline, not the numbers for C2, which need a run on a quiet machine.
+- C2 asks for a median planning time of IL-Hybrid at least 5 times lower than that of RRT-Connect. With the median of that run, 0.289 s, IL-Hybrid has a median budget of about 0.058 s for sampling, check, repair and fallback together; the search of RRT-Connect alone takes 0.072 s at the median.
+- The planning and generation times stored in the survey runs and in the dataset were taken under parallel load and are not benchmark timings; the shortcut measurement ran one query at a time on an otherwise quiet machine, but is one run on one machine.
+- `mj_geomDistance` is wrong for a capsule whose axis passes through a box; the checker has its own test for this pair of shapes (`docs/DECISIONS.md`, 2026-11-30). The checker refuses any other collision shape. Reporting the issue upstream is in `docs/BACKLOG.md`.
+- TOPP-RA (toppra 0.6.3) holds the limits at its gridpoints only; the post-processing plans for 98 % of the limits, checks every trajectory densely and slows one down that still exceeds a limit. A slowed trajectory is not time-optimal along its path.
+- `runs/2026-11-30_1543_survey_ood_1_to_3_obstacles` is an unfinished run that was stopped by hand (marked `FAILED`). The stored runs of the earlier scene design cannot be read by the scripts of today; they are reproducible through the commits named in them.
+- `mujoco.rendering.filament.renderer` of MuJoCo 4.0.1 does not import on Python 3.11, which the project supports; nothing in the library uses it.
 
 ## Decisions
 
@@ -104,3 +115,44 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-11-29 – Start and goal sampling narrowed to the avoidance task
 - 2026-11-30 – Explicit test for a link that passes through an obstacle
 - 2026-11-30 – Collision cylinders of the robot are checked as capsules
+- 2026-11-30 – Reviews in small increments
+- 2026-11-30 – Integration tests in CI on pull requests to main
+- 2026-11-30 – RRT-Connect samples the joint limits and has an iteration limit
+- 2026-11-30 – Homotopy labels from the tool path seen from above
+- 2026-11-30 – Scene surveys and run folders
+- 2026-11-30 – Shortcut and prune: prune, 50 random shortcuts, prune
+- 2026-11-30 – Surveys write every query at once and can be resumed
+- 2026-11-30 – Unsolved scenes are tested for a proof that the goal cannot be reached
+- 2026-11-30 – The scene generator rejects goals that are proven unreachable
+- 2026-11-30 – Integration tests also on pushes to main
+- 2026-11-30 – The reachability test searches lazily
+- 2026-11-30 – Scenes are generated query first, with one box on the direct path
+- 2026-11-30 – Homotopy label "under" for a box that floats
+- 2026-11-30 – Box ranges of the scene configs confirmed
+- 2026-11-30 – Minimal visualization brought forward into phase 2
+- 2026-11-30 – Plots in LaTeX style without a TeX installation
+- 2026-11-30 – README assets are generated from stored runs
+- 2026-11-30 – Scenes confirmed for the dataset; the size skew is negligible
+- 2026-11-30 – Render look: a dark scene, one path colour, marks of the direction, automatic framing
+- 2026-11-30 – The planner takes the seed as an argument of every query
+- 2026-11-30 – A dataset stores every solved path; which paths are used is chosen at load time
+- 2026-11-30 – A target keeps the waypoints of its path
+- 2026-11-30 – Splits are disjoint ranges of scene seeds
+- 2026-12-01 – Targets are made when a dataset is loaded; the dataset stores the waypoints
+- 2026-12-01 – The seed of a query is a required keyword argument
+- 2026-12-01 – Shortcut iterations stay at 50
+- 2026-12-01 – Split confirmed; the final sets start at scene seed 100,000
+- 2026-12-01 – The 12 unsolved OOD scenes stay in the set
+- 2026-12-01 – The safety margin of the expert is set apart from that of the evaluation
+- 2026-12-01 – Agents run one at a time; work without a review is committed as WIP
+- 2026-12-01 – Planning time is the time to the geometric path
+- 2026-12-01 – The benchmark judges every result itself
+- 2026-12-01 – Render look confirmed: matte floor, only the box edges that the camera sees
+- 2026-12-01 – The expert plans datasets with a margin of 0.02 m; scenes keep 0.02 m at start and goal
+- 2026-12-01 – The README animation is written with Pillow, with one palette built from the scene
+- 2026-12-01 – The 8 unsolved OOD scenes of the scenes with option A stay in the set
+- 2026-12-01 – Confirmed by the owner: benchmark rules, survey margin, Pillow, viewer window
+- 2026-12-01 – The palette of the README animation covers small things; every pixel gets its nearest entry
+- 2026-12-01 – The palette of the README animation is refined; a patch measure is recorded
+- 2026-12-01 – MuJoCo is pinned to 4.0.1
+- 2026-12-02 – The macOS job of CI runs on macos-15

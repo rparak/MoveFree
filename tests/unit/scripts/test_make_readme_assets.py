@@ -1,0 +1,974 @@
+"""Tests of scripts/make_readme_assets.py on hand-made survey runs."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pytest
+import yaml
+from matplotlib import image as mpl_image
+from PIL import Image
+
+from movefree.config import MotionGifConfig
+
+TRAIN_COMMIT = "1" * 40
+OOD_COMMIT = "2" * 40
+
+
+@pytest.fixture(scope="module")
+def script(load_script: Callable[[str], ModuleType]) -> ModuleType:
+    return load_script("make_readme_assets")
+
+
+def survey_metrics(counts: dict[str, int], distinct: dict[str, int]) -> dict:
+    total = sum(counts.values())
+    shares = {label: {"count": count, "fraction": count / total} for label, count in counts.items()}
+    # For scenes with several obstacles the two differ; the plots show the nearest one.
+    every_obstacle = {label: {"count": 1, "fraction": 0.25} for label in counts}
+    return {
+        "passages": {"all_obstacles": every_obstacle, "nearest_obstacle": shares},
+        "distinct_classes_per_scene": distinct,
+    }
+
+
+def write_run(runs_dir: Path, name: str, commit: str, metrics: dict | None) -> None:
+    run_dir = runs_dir / name
+    run_dir.mkdir(parents=True)
+    (run_dir / "config.yaml").write_text("script: survey_scenes.py\n", encoding="utf-8")
+    (run_dir / "git_commit.txt").write_text(f"{commit}\nwork tree clean\n", encoding="utf-8")
+    if metrics is not None:
+        (run_dir / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+
+
+@pytest.fixture
+def arguments(tmp_path: Path, render_config_data: Callable[[], dict]) -> list[str]:
+    """Arguments that point the script at runs, configs and assets under ``tmp_path``."""
+    runs_dir = tmp_path / "runs"
+    write_run(
+        runs_dir,
+        "2026-01-01_0000_survey_train",
+        TRAIN_COMMIT,
+        survey_metrics({"left": 30, "right": 40, "over": 20, "under": 10}, {"1": 4, "2": 16}),
+    )
+    write_run(
+        runs_dir,
+        "2026-01-01_0001_survey_ood",
+        OOD_COMMIT,
+        survey_metrics({"left": 5, "right": 5, "over": 8, "under": 2}, {"0": 1, "1": 2, "3": 1}),
+    )
+    config = tmp_path / "readme_assets.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "survey_plots": {
+                    "train_run": "2026-01-01_0000_survey_train",
+                    "ood_run": "2026-01-01_0001_survey_ood",
+                },
+                "motion": None,
+                "direct_path": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    render = tmp_path / "render.yaml"
+    render.write_text(yaml.safe_dump(render_config_data()), encoding="utf-8")
+    return [
+        *("--config", str(config), "--render", str(render)),
+        *("--runs-dir", str(runs_dir), "--assets-dir", str(tmp_path / "assets")),
+    ]
+
+
+def test_assets_are_made_from_the_runs_and_say_where_they_came_from(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    assert script.main(arguments) == 0
+
+    assets_dir = tmp_path / "assets"
+    assert sorted(path.name for path in assets_dir.iterdir()) == [
+        "assets.json",
+        "survey_distinct_classes.pdf",
+        "survey_distinct_classes.png",
+        "survey_passage_shares.pdf",
+        "survey_passage_shares.png",
+    ]
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    runs = [
+        {
+            "run": "2026-01-01_0000_survey_train",
+            "git_commit": TRAIN_COMMIT,
+            "work_tree_modified": False,
+        },
+        {
+            "run": "2026-01-01_0001_survey_ood",
+            "git_commit": OOD_COMMIT,
+            "work_tree_modified": False,
+        },
+    ]
+    assert recorded["survey_passage_shares"] == {
+        "files": ["survey_passage_shares.pdf", "survey_passage_shares.png"],
+        "runs": runs,
+        "data": {
+            "Training scenes": {"left": 0.3, "right": 0.4, "over": 0.2, "under": 0.1},
+            "OOD scenes": {"left": 0.25, "right": 0.25, "over": 0.4, "under": 0.1},
+        },
+    }
+    assert recorded["survey_distinct_classes"]["runs"] == runs
+    assert recorded["survey_distinct_classes"]["data"] == {
+        "Training scenes": {"1": 4, "2": 16},
+        "OOD scenes": {"0": 1, "1": 2, "3": 1},
+    }
+
+
+def test_regenerating_replaces_the_assets_with_the_same_files(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    assert script.main(arguments) == 0
+    first = {path.name: path.read_bytes() for path in (tmp_path / "assets").iterdir()}
+
+    assert script.main(arguments) == 0
+
+    assert {path.name: path.read_bytes() for path in (tmp_path / "assets").iterdir()} == first
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        ("no_run", "is not a finished run: config.yaml is missing"),
+        ("no_metrics", "is not a finished run: metrics.json is missing"),
+        ("other_script", "is not a run of survey_scenes.py"),
+        ("no_commit", "cannot read the git commit of the run"),
+    ],
+)
+def test_run_that_is_not_a_finished_survey_gives_no_assets(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    damage: str,
+    message: str,
+) -> None:
+    run_dir = tmp_path / "runs" / "2026-01-01_0001_survey_ood"
+    if damage == "no_run":
+        for path in run_dir.iterdir():
+            path.unlink()
+        run_dir.rmdir()
+    elif damage == "no_metrics":
+        (run_dir / "metrics.json").unlink()
+    elif damage == "other_script":
+        (run_dir / "config.yaml").write_text("script: analyze_survey.py\n", encoding="utf-8")
+    else:
+        (run_dir / "git_commit.txt").unlink()
+
+    assert script.main(arguments) == 1
+
+    assert message in caplog.text
+    assert not (tmp_path / "assets" / "assets.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("metrics", "message"),
+    [
+        ({"distinct_classes_per_scene": {"1": 2}}, "KeyError: 'passages'"),
+        ({"passages": {"nearest_obstacle": None}, "distinct_classes_per_scene": {}}, "TypeError"),
+        (
+            survey_metrics({"left": 1, "right": 1, "over": 1, "under": 1}, {"two": 4}),
+            "ValueError",
+        ),
+        (survey_metrics({"left": 1, "right": 1, "over": 1}, {"1": 3}), "KeyError: 'under'"),
+        ([], "TypeError"),
+    ],
+)
+def test_metrics_that_are_not_those_of_a_survey_name_their_run(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    metrics: object,
+    message: str,
+) -> None:
+    run_dir = tmp_path / "runs" / "2026-01-01_0000_survey_train"
+    (run_dir / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+
+    assert script.main(arguments) == 1
+
+    assert "2026-01-01_0000_survey_train: metrics.json does not hold" in caplog.text
+    assert message in caplog.text
+    assert not (tmp_path / "assets").exists()
+
+
+def test_number_that_cannot_be_recorded_leaves_the_existing_assets_alone(
+    script: ModuleType, arguments: list[str], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert script.main(arguments) == 0
+    before = {path.name: path.read_bytes() for path in (tmp_path / "assets").iterdir()}
+    damaged = survey_metrics({"left": 30, "right": 40, "over": 20, "under": 10}, {"1": 4})
+    damaged["passages"]["nearest_obstacle"]["left"]["fraction"] = float("nan")
+    (tmp_path / "runs" / "2026-01-01_0000_survey_train" / "metrics.json").write_text(
+        json.dumps(damaged), encoding="utf-8"
+    )
+
+    assert script.main(arguments) == 1
+
+    assert "error:" in caplog.text
+    # Neither a figure nor the record was replaced.
+    assert {path.name: path.read_bytes() for path in (tmp_path / "assets").iterdir()} == before
+
+
+FRAMES_RUN = "2026-01-01_0002_readme_motion"
+FRAMES_COMMIT = "3" * 40
+MOTION = {
+    "frames_run": FRAMES_RUN,
+    "scene_seed": 8,
+    "width": 32,
+    "frame_step": 2,
+    "final_hold": 0.5,
+    "max_megabytes": 1.0,
+    "dither_strength": 0.0,
+    "palette_frames": 10,
+    "palette_count_exponent": 0.5,
+    "palette_outlier_colors": 64,
+    "palette_refinements": 10,
+}
+
+
+def write_frames_run(
+    runs_dir: Path,
+    *,
+    frames: int = 7,
+    rate: int = 20,
+    mode: str = "frames",
+    seed: int = 8,
+    line: str | None = "spline",
+    missing: int | None = None,
+) -> None:
+    """A hand-made frames run of replay: a bright bar that moves across a dark picture."""
+    run_dir = runs_dir / FRAMES_RUN
+    directory = run_dir / "frames" / f"scene_{seed:04d}"
+    directory.mkdir(parents=True)
+    for index in range(frames):
+        image = np.full((36, 64, 3), 0.1)
+        image[:, 8 * index : 8 * index + 8] = (0.2, 0.9, 0.4)
+        if index != missing:
+            mpl_image.imsave(directory / f"frame_{index:04d}.png", image)
+    config = {
+        "script": "replay.py",
+        "mode": mode,
+        "render": {"playback": {"frames_per_second": rate}},
+    }
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    (run_dir / "git_commit.txt").write_text(f"{FRAMES_COMMIT}\nwork tree clean\n", encoding="utf-8")
+    scene = {
+        "scene_seed": seed,
+        "planner_seed": 0,
+        "line": line,
+        "motion": "timed trajectory along the spline, played in real time",
+        "trajectory_duration": 0.3,
+        "frames": {"directory": f"frames/scene_{seed:04d}", "count": frames},
+    }
+    (run_dir / "metrics.json").write_text(json.dumps({"scenes": [scene]}), encoding="utf-8")
+
+
+def with_motion(arguments: list[str], **changes: object) -> list[str]:
+    """The arguments with a config that also asks for the animation."""
+    config = Path(arguments[arguments.index("--config") + 1])
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["motion"] = MOTION | changes
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return arguments
+
+
+def test_motion_is_an_animation_of_the_frames_that_loops_and_holds_its_end(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs")
+
+    assert script.main(with_motion(arguments)) == 0
+
+    assets_dir = tmp_path / "assets"
+    assert "motion.gif" in {path.name for path in assets_dir.iterdir()}
+    assert not any("draft" in path.name for path in assets_dir.iterdir())
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert recorded["motion"]["files"] == ["motion.gif"]
+    assert recorded["motion"]["runs"] == [
+        {"run": FRAMES_RUN, "git_commit": FRAMES_COMMIT, "work_tree_modified": False}
+    ]
+    data = recorded["motion"]["data"]
+    # Every second of the seven frames at 20 frames per second: frames 0, 2, 4 and 6 at
+    # 10 frames per second, and the last one for half a second longer.
+    color_errors = [data.pop(f"{name}_color_error") for name in ("mean", "p99", "max")]
+    assert data.pop("max_patch_color_error") == 0.0
+    assert data == {
+        "scene_seed": 8,
+        "planner_seed": 0,
+        "frames_per_second": 10.0,
+        "motion": "timed trajectory along the spline, played in real time",
+        "trajectory_duration_s": 0.3,
+        "width": 32,
+        "height": 18,
+        "frames": 4,
+        "stored_frames": 4,
+        "duration_s": 0.9,
+        "final_hold_s": 0.5,
+        "palette_colors": data["palette_colors"],
+        "bytes": (assets_dir / "motion.gif").stat().st_size,
+    }
+    # Two colours in the frames, a dark grey and a green, and the few between them where
+    # the smaller picture blurs the rim of the bar: the palette holds them all, so the
+    # animation shows the frames as they are.
+    assert color_errors == [0.0, 0.0, 0]
+    assert 2 <= data["palette_colors"] <= 256
+    with Image.open(assets_dir / "motion.gif") as animation:
+        assert animation.size == (32, 18)
+        assert animation.info["loop"] == 0
+        durations, bars, colors = [], [], []
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            durations.append(animation.info["duration"])
+            picture = np.asarray(animation.convert("RGB")).astype(int)
+            bars.append(int(np.argmax(picture[..., 1].mean(axis=0))))
+            colors.append(
+                (picture[9, bars[-1]].tolist(), picture[9, (bars[-1] + 16) % 32].tolist())
+            )
+    # A tenth of a second per frame, and the last one for half a second longer.
+    assert durations == [100, 100, 100, 600]
+    # The bar moves to the right from frame to frame and ends where the last frame has it.
+    assert bars == sorted(bars) and bars[0] < bars[3]
+    assert bars[3] >= 24
+    # The colours are those of the frames in every frame of the animation: the green of
+    # the bar (51, 230, 102) and the dark grey beside it (26, 26, 26).
+    for bar, beside in colors:
+        assert np.abs(np.array(bar) - [51, 230, 102]).max() <= 6
+        assert np.abs(np.array(beside) - [26, 26, 26]).max() <= 6
+
+
+def test_last_frame_of_the_run_is_shown_also_when_the_step_skips_it(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs", frames=6)
+
+    assert script.main(with_motion(arguments, final_hold=0.0)) == 0
+
+    data = json.loads((tmp_path / "assets" / "assets.json").read_text(encoding="utf-8"))
+    # Frames 0, 2 and 4, and frame 5, which shows the goal.
+    assert data["assets"]["motion"]["data"]["frames"] == 4
+    assert data["assets"]["motion"]["data"]["final_hold_s"] == 0.0
+    with Image.open(tmp_path / "assets" / "motion.gif") as animation:
+        animation.seek(animation.n_frames - 1)
+        green = np.asarray(animation.convert("RGB"))[..., 1]
+    # The bar of frame 5 of the run, which lies at columns 40 to 47 of 64: at 20 to 23
+    # of the 32 columns of the animation, and not where frame 4 or 6 would have it.
+    assert 20 <= int(np.argmax(green.mean(axis=0))) <= 23
+
+
+def test_hold_is_recorded_as_it_is_played(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs", rate=25)
+
+    # Every second frame of a run at 25 per second: 12.5 frames per second, 80 ms each.
+    assert script.main(with_motion(arguments, final_hold=1.0)) == 0
+
+    data = json.loads((tmp_path / "assets" / "assets.json").read_text(encoding="utf-8"))
+    motion = data["assets"]["motion"]["data"]
+    # Four frames of 80 ms, and the last one for a whole second longer.
+    assert motion["frames_per_second"] == 12.5
+    assert (motion["final_hold_s"], motion["duration_s"]) == (1.0, pytest.approx(1.32))
+    with Image.open(tmp_path / "assets" / "motion.gif") as animation:
+        durations = []
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            durations.append(animation.info["duration"])
+    assert durations == [80, 80, 80, 1080]
+
+
+def test_frame_time_of_a_whole_number_of_hundredths_is_written_exactly(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs", rate=25)
+
+    # Every third frame of a run at 25 per second: 120 ms.
+    assert script.main(with_motion(arguments, frame_step=3, final_hold=0.0)) == 0
+
+    with Image.open(tmp_path / "assets" / "motion.gif") as animation:
+        durations = []
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            durations.append(animation.info["duration"])
+    assert durations == [120, 120, 120]
+
+
+def gradient_frames(
+    tmp_path: Path, last_patch: tuple[int, int, int] | None = None, count: int = 4
+) -> list[Path]:
+    """Frames of a dark gradient with thousands of shades, like the floor of a scene.
+
+    Three small patches have the colours of the robot, the path and the box.
+    A bar moves across the top from frame to frame; below it nothing moves.
+    """
+    rows, columns = np.mgrid[0:90, 0:160]
+    base = 20 + 0.8 * rows + 0.3 * columns
+    frames = []
+    for index in range(count):
+        image = np.stack([base, base + columns % 16, base + 10 + rows % 16], axis=2)
+        image[0:6, 30 * index : 30 * index + 20] = (230, 230, 230)
+        image[10:13, 20:23] = (99, 127, 149)
+        image[30:33, 60:63] = (125, 221, 157)
+        image[50:53, 100:103] = (184, 101, 91)
+        if last_patch is not None and index == count - 1:
+            # A patch of many shades of one colour, which only the last frame has.
+            shades = 3 * (rows[60:90, 100:160] - 60) + (columns[60:90, 100:160] - 100)
+            image[60:90, 100:160] = np.clip(np.array(last_patch) - shades[..., None], 0, 255)
+        file = tmp_path / f"frame_{index:04d}.png"
+        mpl_image.imsave(file, image.astype(np.uint8))
+        frames.append(file)
+    return frames
+
+
+def settings(**changes: object) -> MotionGifConfig:
+    return MotionGifConfig(**(MOTION | {"width": 160, "final_hold": 0.0} | changes))
+
+
+def frames_of(file: Path) -> list[np.ndarray]:
+    """Every stored frame of an animation as RGB."""
+    pictures = []
+    with Image.open(file) as animation:
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            pictures.append(np.asarray(animation.convert("RGB")).astype(int))
+    return pictures
+
+
+def sources_of(frames: list[Path]) -> list[np.ndarray]:
+    return [np.asarray(Image.open(frame).convert("RGB")).astype(int) for frame in frames]
+
+
+def test_small_things_of_a_dark_scene_keep_their_colours(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path)
+
+    data = script.write_motion(frames, tmp_path / "motion.gif", settings(), 0.05)
+    by_counts = script.write_motion(
+        frames,
+        tmp_path / "counts.gif",
+        settings(palette_count_exponent=1.0, palette_outlier_colors=0, palette_refinements=0),
+        0.05,
+    )
+
+    # The three patches of nine pixels each are in the animation in their own colours,
+    # although the gradient around them has thousands of shades.
+    picture = frames_of(tmp_path / "motion.gif")[0]
+    for (row, column), color in (
+        ((11, 21), (99, 127, 149)),
+        ((31, 61), (125, 221, 157)),
+        ((51, 101), (184, 101, 91)),
+    ):
+        assert np.abs(picture[row, column] - color).max() <= 2
+    # No colour of the frames is far from the palette; a palette that follows the pixel
+    # counts alone leaves the rare colours far away.
+    assert data["max_color_error"] <= 8
+    assert by_counts["max_color_error"] > 2 * data["max_color_error"]
+    assert data["palette_colors"] == 256
+    assert (data["width"], data["height"], data["frames"]) == (160, 90, 4)
+    assert data["duration_s"] == pytest.approx(0.2)
+
+
+def test_colour_errors_are_those_of_the_animation_against_its_frames(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path)
+
+    # With a pattern on it, so that the picture that is mapped is not the frame itself.
+    data = script.write_motion(
+        frames, tmp_path / "motion.gif", settings(dither_strength=12.0), 0.05
+    )
+
+    errors = np.concatenate(
+        [
+            np.abs(shown - source).max(axis=2).ravel()
+            for shown, source in zip(
+                frames_of(tmp_path / "motion.gif"), sources_of(frames), strict=True
+            )
+        ]
+    )
+    assert data["mean_color_error"] == pytest.approx(errors.mean())
+    assert data["p99_color_error"] == pytest.approx(np.percentile(errors, 99))
+    assert data["max_color_error"] == errors.max()
+    # The pattern is in these numbers: without it they are smaller.
+    plain = script.write_motion(frames, tmp_path / "plain.gif", settings(), 0.05)
+    assert plain["mean_color_error"] < data["mean_color_error"]
+
+
+def test_refined_palette_leaves_no_tint_on_a_patch(script: ModuleType, tmp_path: Path) -> None:
+    # Two groups of blues, lighter and darker, as on a joint cap of the robot, next to a
+    # floor of many shades: a median cut puts an entry between the two groups, and a
+    # patch of one group is then drawn in a colour that it does not have.
+    rows, columns = np.mgrid[0:90, 0:160]
+    base = 20 + 0.8 * rows + 0.3 * columns
+    image = np.stack([base, base + columns % 16, base + 10 + rows % 16], axis=2)
+    image[10:25, 20:40] = np.array([84, 118, 139]) + (columns[10:25, 20:40] % 5)[..., None]
+    image[40:55, 20:40] = np.array([104, 138, 163]) + (rows[40:55, 20:40] % 5)[..., None]
+    image[60:75, 60:80] = 150 + (columns[60:75, 60:80] % 4)[..., None]
+    frame = tmp_path / "frame.png"
+    mpl_image.imsave(frame, image.astype(np.uint8))
+    few = {"palette_outlier_colors": 0, "palette_count_exponent": 0.5}
+
+    cut = script.write_motion(
+        [frame], tmp_path / "cut.gif", settings(palette_refinements=0, **few), 0.05
+    )
+    refined = script.write_motion([frame], tmp_path / "refined.gif", settings(**few), 0.05)
+
+    # Refining moves the entries onto the colours: every patch of 9 x 9 pixels keeps its
+    # mean colour, and the errors of single pixels get smaller on the whole.
+    assert refined["max_patch_color_error"] < cut["max_patch_color_error"]
+    assert refined["max_patch_color_error"] < 3.0
+    assert refined["mean_color_error"] < cut["mean_color_error"]
+    picture = frames_of(tmp_path / "refined.gif")[0]
+    source = sources_of([frame])[0]
+    # The grey patch stays grey: no channel leads another by more than its own steps.
+    grey = picture[62:73, 62:78]
+    assert np.abs(grey[..., 0] - grey[..., 2]).max() <= 3
+    for block in ((slice(12, 23), slice(22, 38)), (slice(42, 53), slice(22, 38))):
+        assert (
+            np.abs(picture[block].mean(axis=(0, 1)) - source[block].mean(axis=(0, 1))).max() < 1.5
+        )
+
+
+def test_patch_error_is_the_largest_shift_of_the_mean_colour_of_a_patch(script: ModuleType) -> None:
+    difference = np.zeros((30, 40, 3))
+    # Noise that cancels out over a patch, and one patch of 9 x 9 with a tint of -6 in blue.
+    difference[::2, :, 0], difference[1::2, :, 0] = 4.0, -4.0
+    difference[10:19, 20:29, 2] = -6.0
+
+    assert script._largest_patch_shift(difference) == pytest.approx(6.0)
+    assert script._largest_patch_shift(np.zeros((30, 40, 3))) == 0.0
+    # A picture smaller than a patch is one patch.
+    assert script._largest_patch_shift(np.full((4, 5, 3), 2.0)) == pytest.approx(2.0)
+
+
+def test_pattern_is_added_to_all_channels_alike_before_the_colours_are_reduced(
+    script: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames = gradient_frames(tmp_path)
+    handed_over = []
+    nearest = script.nearest_palette_indices
+
+    def recording(picture: np.ndarray, palette: np.ndarray) -> np.ndarray:
+        handed_over.append(picture.astype(int))
+        return nearest(picture, palette)
+
+    monkeypatch.setattr(script, "nearest_palette_indices", recording)
+
+    script.write_motion(frames, tmp_path / "motion.gif", settings(dither_strength=6.0), 0.05)
+
+    source = sources_of(frames)[0]
+    added = handed_over[0] - source
+    # The same offset in red, green and blue, so that the pattern changes brightness and
+    # not hue; six levels from its lowest to its highest; the same in every frame.
+    assert np.array_equal(added[..., 0], added[..., 1])
+    assert np.array_equal(added[..., 0], added[..., 2])
+    assert (added.min(), added.max()) == (-3, 3)
+    assert np.array_equal(handed_over[1][6:] - sources_of(frames)[1][6:], added[6:])
+    # Without a pattern the frame itself is handed over.
+    handed_over.clear()
+    script.write_motion(frames, tmp_path / "plain.gif", settings(), 0.05)
+    assert np.array_equal(handed_over[0], source)
+
+
+def test_frames_are_scaled_down_smoothly(script: ModuleType, tmp_path: Path) -> None:
+    # A frame of twice the size of the animation: white with a black line one pixel wide.
+    image = np.ones((180, 320, 3))
+    image[:, 101] = 0.0
+    frame = tmp_path / "large.png"
+    mpl_image.imsave(frame, image)
+
+    script.write_motion([frame], tmp_path / "motion.gif", settings(), 0.05)
+
+    picture = frames_of(tmp_path / "motion.gif")[0]
+    assert picture.shape == (90, 160, 3)
+    # The line is neither lost nor kept at full strength: it is a grey between the two.
+    line = picture[45].min(axis=1)
+    assert 60 < line.min() < 200
+    assert (line < 250).sum() <= 4
+
+
+def test_weight_of_the_pixel_counts_changes_the_palette(script: ModuleType) -> None:
+    # A dark gradient that fills nearly the whole picture, and a field of many colours
+    # that takes a twentieth of it.
+    rows, columns = np.mgrid[0:120, 0:160]
+    # Few hundred shades, each on many pixels; every colour of the field is on one pixel.
+    base = 20 + 2 * ((0.8 * rows + 0.3 * columns) // 2)
+    picture = np.stack([base, base + 2 * (columns % 8), base + 10 + 2 * (rows % 8)], axis=2)
+    field = (slice(40, 70), slice(60, 92))
+    picture[field] = np.stack(
+        [60 + 6 * (rows[field] - 40), 250 - 5 * (columns[field] - 60), 90 + 3 * (rows[field] - 40)],
+        axis=2,
+    )
+    picture = picture.astype(np.uint8)
+
+    def error_of_the_field(exponent: float) -> float:
+        palette = script.motion_palette(
+            [picture],
+            settings(
+                palette_count_exponent=exponent, palette_outlier_colors=0, palette_refinements=0
+            ),
+        )
+        shown = palette[script.nearest_palette_indices(picture, palette)].astype(int)
+        return float(np.abs(shown[field] - picture[field]).mean())
+
+    # By pixel counts the gradient takes nearly the whole palette; with the counts damped
+    # the field gets more entries and is drawn closer to its colours.
+    by_counts, damped, once = (error_of_the_field(exponent) for exponent in (1.0, 0.5, 0.0))
+    assert once < damped < by_counts
+
+
+def test_all_frames_of_an_animation_share_one_palette(script: ModuleType, tmp_path: Path) -> None:
+    # A magenta patch of many shades that only the last frame has.
+    frames = gradient_frames(tmp_path, last_patch=(230, 40, 200))
+
+    data = script.write_motion(frames, tmp_path / "motion.gif", settings(), 0.05)
+
+    pictures = frames_of(tmp_path / "motion.gif")
+    assert len(pictures) == data["stored_frames"] == 4
+    # All frames together show no more colours than one palette holds, although the
+    # last frame needs colours that the others do not: a palette per frame would give
+    # each frame up to 256 colours of its own.
+    colors = np.unique(np.concatenate([picture.reshape(-1, 3) for picture in pictures]), axis=0)
+    assert len(colors) <= 256
+    magenta = (colors[:, 0] > 150) & (colors[:, 1] < 60) & (colors[:, 2] > 120)
+    assert magenta.sum() >= 4
+    assert np.abs(pictures[3][60, 100] - (230, 40, 200)).max() <= 8
+    # The patches that every frame has keep one colour through the whole animation.
+    for row, column in ((11, 21), (31, 61), (51, 101)):
+        assert len({tuple(picture[row, column]) for picture in pictures}) == 1
+
+
+def test_palette_is_built_from_frames_spread_over_the_animation(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path, last_patch=(230, 40, 200), count=6)
+    pictures = [picture.astype(np.uint8) for picture in sources_of(frames)]
+
+    every_frame = script.motion_palette(pictures, settings(palette_frames=6))
+    one_frame = script.motion_palette(pictures, settings(palette_frames=1))
+    # Two frames are the first and the fourth of the six, not the first two: a patch
+    # that only the fourth frame has is known to the palette.
+    with_fourth = [picture.copy() for picture in pictures[:6]]
+    with_fourth[3][60:90, 0:60] = (40, 200, 230)
+    spread = script.motion_palette(with_fourth, settings(palette_frames=2))
+    assert int(((spread[:, 0] < 80) & (spread[:, 1] > 170) & (spread[:, 2] > 200)).sum()) >= 1
+
+    def magenta(palette: np.ndarray) -> int:
+        return int(((palette[:, 0] > 150) & (palette[:, 1] < 60) & (palette[:, 2] > 120)).sum())
+
+    # From every frame the palette knows the patch of the last one; from one frame, the
+    # first, it does not.
+    assert magenta(every_frame) >= 4 and magenta(one_frame) == 0
+    assert every_frame.shape == (256, 3) and every_frame.dtype == np.uint8
+
+    # Entries for the furthest colours bring the worst-covered colour closer.
+    def worst(palette: np.ndarray) -> int:
+        colors = np.unique(np.concatenate([p.reshape(-1, 3) for p in pictures]), axis=0)
+        return int(script._squared_distances(colors, palette).min(axis=1).max())
+
+    without = script.motion_palette(pictures, settings(palette_frames=6, palette_outlier_colors=0))
+    assert worst(every_frame) < worst(without)
+
+
+def test_every_pixel_gets_the_palette_entry_that_is_nearest(script: ModuleType) -> None:
+    rng = np.random.default_rng(0)
+    # Entries that lie a level or two apart, which a coarse lookup would mix up.
+    base = rng.integers(0, 250, size=(64, 3))
+    palette = np.concatenate([base, base + [1, 0, 2], base + [3, 2, 0], base + [0, 4, 1]]).astype(
+        np.uint8
+    )
+    picture = rng.integers(0, 256, size=(40, 50, 3)).astype(np.uint8)
+    picture[0, :20] = palette[:20]
+
+    indices = script.nearest_palette_indices(picture, palette)
+
+    assert indices.shape == (40, 50) and indices.dtype == np.uint8
+    distances = ((picture[:, :, None, :].astype(int) - palette[None, None].astype(int)) ** 2).sum(
+        axis=3
+    )
+    chosen = np.take_along_axis(distances, indices[..., None].astype(int), axis=2)[..., 0]
+    assert np.array_equal(chosen, distances.min(axis=2))
+    # A colour that is in the palette is shown as itself.
+    assert np.array_equal(palette[indices[0, :20]], palette[:20])
+
+
+def test_dither_pattern_is_fixed_zero_mean_and_the_same_for_every_channel(
+    script: ModuleType,
+) -> None:
+    pattern = script.dither_pattern(20, 37)
+
+    assert pattern.shape == (20, 37, 1)
+    cell = pattern[:8, :8, 0]
+    # A cell of 8 x 8 with 64 different offsets within (-0.5, 0.5) and a mean of zero,
+    # repeated over the picture, also where the picture is not a whole number of cells.
+    assert len(np.unique(cell)) == 64
+    assert cell.min() > -0.5 and cell.max() < 0.5
+    assert cell.mean() == pytest.approx(0.0, abs=1e-12)
+    assert np.array_equal(pattern[8:16, 8:16, 0], cell)
+    assert np.array_equal(pattern[16:20, 32:37, 0], cell[:4, :5])
+    # Neighbours differ: it is a pattern across the picture, not a slope.
+    assert np.abs(np.diff(cell, axis=1)).min() > 0.0
+    assert np.array_equal(script.dither_pattern(20, 37), pattern)
+
+
+def test_dither_hides_the_steps_of_a_gradient_and_does_not_flicker(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path)
+    # Few colours, so that the gradient has steps to hide.
+    few = {"palette_outlier_colors": 0, "palette_count_exponent": 1.0}
+    rows, columns = np.mgrid[0:90, 0:160]
+    for index, frame in enumerate(frames):
+        shade = 60 + columns // 2
+        image = np.stack([shade, shade, shade], axis=2)
+        image[:, :16] = 0
+        image[:, 144:] = 255
+        image[0:6, 30 * index : 30 * index + 20] = (230, 40, 40)
+        mpl_image.imsave(frame, image.astype(np.uint8))
+    source = sources_of(frames)[0]
+
+    script.write_motion(frames, tmp_path / "plain.gif", settings(**few), 0.05)
+    script.write_motion(
+        frames, tmp_path / "dithered.gif", settings(dither_strength=16.0, **few), 0.05
+    )
+
+    plain, dithered = frames_of(tmp_path / "plain.gif"), frames_of(tmp_path / "dithered.gif")
+    grey = (slice(20, 90), slice(16, 144))
+    # The pattern is a pattern of brightness: grey stays grey.
+    assert np.array_equal(dithered[0][grey][..., 0], dithered[0][grey][..., 1])
+    assert np.array_equal(dithered[0][grey][..., 0], dithered[0][grey][..., 2])
+    # It changes the picture, and leaves its brightness as it is on average.
+    assert not np.array_equal(dithered[0], plain[0])
+    assert abs(dithered[0][grey].mean() - source[grey].mean()) < 1.0
+    # Black stays black and white stays white up to the size of the pattern: nothing
+    # wraps around at the ends of the range.
+    assert dithered[0][20:, :16].max() <= 8 and dithered[0][20:, 144:].min() >= 247
+    # Only the bar at the top moves; everything below it is the same in every frame,
+    # with the pattern as without it: what stands still does not flicker.
+    for pictures in (plain, dithered):
+        for picture in pictures[1:]:
+            assert np.array_equal(picture[6:], pictures[0][6:])
+
+
+def test_frames_that_repeat_are_stored_once_and_shown_for_their_whole_time(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    frames = gradient_frames(tmp_path)
+    # The robot rests at the start: the first frame three times.
+    resting = [frames[0], frames[0], frames[0], *frames[1:]]
+
+    data = script.write_motion(resting, tmp_path / "motion.gif", settings(final_hold=0.2), 0.05)
+
+    assert (data["frames"], data["stored_frames"]) == (6, 4)
+    assert (data["duration_s"], data["final_hold_s"]) == (pytest.approx(0.5), 0.2)
+    with Image.open(tmp_path / "motion.gif") as animation:
+        durations = []
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            durations.append(animation.info["duration"])
+    assert durations == [150, 50, 50, 250]
+
+
+def test_animation_that_cannot_be_written_is_an_error(script: ModuleType, tmp_path: Path) -> None:
+    frames = gradient_frames(tmp_path)
+
+    with pytest.raises(ValueError, match="a GIF holds at most 655.35 s"):
+        script.write_motion(frames, tmp_path / "motion.gif", settings(final_hold=700.0), 0.05)
+    with pytest.raises(ValueError, match="at least one frame"):
+        script.write_motion([], tmp_path / "motion.gif", settings(), 0.05)
+    wide = tmp_path / "wide.png"
+    mpl_image.imsave(wide, np.zeros((2, 400, 3)))
+    with pytest.raises(ValueError, match="would have no height"):
+        script.write_motion([wide], tmp_path / "motion.gif", settings(width=3), 0.05)
+    mpl_image.imsave(frames[2], np.zeros((40, 50, 3)))
+    with pytest.raises(ValueError, match="frame_0002.png has the size"):
+        script.write_motion(frames, tmp_path / "motion.gif", settings(), 0.05)
+
+    assert not (tmp_path / "motion.gif").exists()
+
+
+def test_failed_animation_leaves_no_new_figure_of_the_direct_motion(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    # Assets with an animation and a figure exist. Then the figure comes from a run with
+    # another image, and the animation from a run that lacks a frame.
+    write_frames_run(tmp_path / "runs")
+    write_direct_run(tmp_path / "runs")
+    figure = {"run": DIRECT_RUN, "scene_seed": 8}
+    assert script.main(with_direct_path(with_motion(arguments), figure)) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    mpl_image.imsave(
+        tmp_path / "runs" / DIRECT_RUN / "figures" / "scene_0008.png", np.ones((9, 16, 3))
+    )
+    (tmp_path / "runs" / FRAMES_RUN / "frames" / "scene_0008" / "frame_0004.png").unlink()
+
+    assert script.main(arguments) == 1
+
+    # Nothing was replaced, although the new figure had been read already, and no draft
+    # of it is left.
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    ("run", "motion", "message"),
+    [
+        ({"mode": "image"}, {}, "is not a run of the frames mode"),
+        ({"seed": 9}, {}, "does not hold scene 8"),
+        ({"rate": 30}, {}, "not a whole number of hundredths of a second"),
+        ({"line": "path after shortcut and prune"}, {}, "has no timed trajectory"),
+        ({"line": None}, {}, "has no timed trajectory"),
+        ({"frames": 0}, {}, "has no frames of scene 8 to show"),
+        ({"missing": 4}, {}, "has no frame_0004.png"),
+        ({}, {"max_megabytes": 1e-5}, "more than the 1e-05 MB that the config allows"),
+    ],
+)
+def test_motion_that_cannot_be_made_leaves_the_assets_as_they_are(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    run: dict,
+    motion: dict,
+    message: str,
+) -> None:
+    # Assets with an animation exist already, made from a good run under another name.
+    write_frames_run(tmp_path / "runs")
+    good = tmp_path / "runs" / FRAMES_RUN
+    good.rename(tmp_path / "runs" / "2026-01-01_0003_readme_motion")
+    assert script.main(with_motion(arguments, frames_run="2026-01-01_0003_readme_motion")) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    assert "motion.gif" in before
+    write_frames_run(tmp_path / "runs", **run)
+
+    assert script.main(with_motion(arguments, **motion)) == 1
+
+    # The animation, the figures and their record are as they were, byte for byte, and
+    # no draft is left beside them.
+    assert message in caplog.text
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+def test_number_that_cannot_be_recorded_leaves_no_draft_of_the_animation(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs")
+    assert script.main(with_motion(arguments)) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    # The share of a class in the training survey is not a number.
+    metrics_file = tmp_path / "runs" / "2026-01-01_0000_survey_train" / "metrics.json"
+    metrics = json.loads(metrics_file.read_text(encoding="utf-8"))
+    metrics["passages"]["nearest_obstacle"]["left"]["fraction"] = float("nan")
+    metrics_file.write_text(json.dumps(metrics), encoding="utf-8")
+
+    assert script.main(arguments) == 1
+
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+DIRECT_RUN = "2026-01-01_0004_direct_path_train"
+DIRECT_COMMIT = "4" * 40
+DIRECT_REPORT = {
+    "s": 0.5,
+    "tool_position": [0.5, 0.0, 0.6],
+    "box_center_from_tool_position": [0.03, 0.05, 0.06],
+    "tool_position_in_box": [0.2, 0.4, -0.4],
+    "tool_position_inside_box": True,
+    "tool_position_within_center_offset": True,
+    "robot_to_box_distance": -0.04,
+    "robot_collides_with_box": True,
+}
+
+
+def write_direct_run(
+    runs_dir: Path, *, seed: int = 8, mode: str = "image", direct: bool = True, image: bool = True
+) -> bytes:
+    """A hand-made image run of replay with the direct motion drawn; returns its image."""
+    run_dir = runs_dir / DIRECT_RUN
+    (run_dir / "figures").mkdir(parents=True)
+    picture = np.zeros((9, 16, 3))
+    picture[2:5, 3:9] = (0.9, 0.8, 0.4)
+    file = run_dir / "figures" / f"scene_{seed:04d}.png"
+    if image:
+        mpl_image.imsave(file, picture)
+    config = {"script": "replay.py", "mode": mode, "direct_path": direct}
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    (run_dir / "git_commit.txt").write_text(f"{DIRECT_COMMIT}\nwork tree clean\n", encoding="utf-8")
+    scene = {"scene_seed": seed, "planner_seed": 0, "image": f"figures/scene_{seed:04d}.png"}
+    if direct:
+        scene["direct_path"] = DIRECT_REPORT
+    (run_dir / "metrics.json").write_text(json.dumps({"scenes": [scene]}), encoding="utf-8")
+    return file.read_bytes() if image else b""
+
+
+def with_direct_path(arguments: list[str], figure: dict | None) -> list[str]:
+    """The arguments with a config that also asks for the figure of the direct motion."""
+    config = Path(arguments[arguments.index("--config") + 1])
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["direct_path"] = figure
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return arguments
+
+
+def test_figure_of_the_direct_motion_is_the_image_of_its_run_with_what_it_measured(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    image = write_direct_run(tmp_path / "runs")
+    figure = {"run": DIRECT_RUN, "scene_seed": 8}
+
+    assert script.main(with_direct_path(arguments, figure)) == 0
+
+    assets_dir = tmp_path / "assets"
+    # The image as the run holds it, byte for byte, and no draft beside it.
+    assert (assets_dir / "direct_path.png").read_bytes() == image
+    assert not any("draft" in path.name for path in assets_dir.iterdir())
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert recorded["direct_path"] == {
+        "files": ["direct_path.png"],
+        "runs": [{"run": DIRECT_RUN, "git_commit": DIRECT_COMMIT, "work_tree_modified": False}],
+        "data": {"scene_seed": 8, "planner_seed": 0, **DIRECT_REPORT},
+    }
+    # A config that no longer asks for the figure removes it with its record.
+    assert script.main(with_direct_path(arguments, None)) == 0
+    assert not (assets_dir / "direct_path.png").exists()
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert "direct_path" not in recorded
+
+
+@pytest.mark.parametrize(
+    ("run", "message"),
+    [
+        ({"mode": "frames"}, "is not a run of the image mode with --direct-path"),
+        ({"direct": False}, "is not a run of the image mode with --direct-path"),
+        ({"seed": 9}, "does not hold scene 8"),
+        ({"image": False}, "has no figures/scene_0008.png"),
+    ],
+)
+def test_figure_of_the_direct_motion_that_cannot_be_made_leaves_the_assets_as_they_are(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    run: dict,
+    message: str,
+) -> None:
+    assert script.main(arguments) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    write_direct_run(tmp_path / "runs", **run)
+
+    assert script.main(with_direct_path(arguments, {"run": DIRECT_RUN, "scene_seed": 8})) == 1
+
+    assert message in caplog.text
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before

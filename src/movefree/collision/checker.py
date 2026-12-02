@@ -34,6 +34,9 @@ from movefree.config import CollisionConfig
 from movefree.robots import RobotModel
 
 _WORLD_BODY_ID = 0
+# A path is an array of waypoints with two ends.
+_PATH_NDIM = 2
+_PATH_MIN_WAYPOINTS = 2
 _ROBOT_GEOM = "robot geom"
 
 
@@ -176,12 +179,6 @@ class CollisionChecker:
             if not self._same_or_adjacent(first, second)
         ]
         self._all_pairs = self._obstacle_pairs + self._floor_pairs + self._self_pairs
-        self._mount_obstacle_pairs = [
-            index
-            for index, (robot_geom, _) in enumerate(self._obstacle_pairs)
-            if model.geom_bodyid[robot_geom] in robot.mount_body_ids
-        ]
-
         mujoco.mj_kinematics(model, self._data)
         self._capsule_box = _CapsuleBoxPairs(model, self._data, self._obstacle_pairs)
 
@@ -264,28 +261,6 @@ class CollisionChecker:
         cutoff = self._config.clearance_cutoff
         return min(self._obstacle_distances(cutoff), default=cutoff)
 
-    def layout_clearance(self) -> float:
-        """Measures how far the obstacles are from each other and from the robot mount.
-
-        The mount bodies occupy the same space in every configuration, so they
-        are measured at the reference configuration of the model.
-
-        Returns:
-            The smallest distance between two obstacles or between an obstacle
-            and a geom of a mount body [m], capped at the clearance cutoff.
-        """
-        self._data.qpos[:] = self._model.qpos0
-        mujoco.mj_kinematics(self._model, self._data)
-        cutoff = self._config.clearance_cutoff
-        obstacle_distances = self._obstacle_distances(cutoff)
-        distances = [obstacle_distances[index] for index in self._mount_obstacle_pairs]
-        distances += [
-            self._mujoco_distance((first, second), cutoff)
-            for index, first in enumerate(self._obstacle_geoms)
-            for second in self._obstacle_geoms[index + 1 :]
-        ]
-        return min(distances, default=cutoff)
-
     def segment_configurations(self, q_from: np.ndarray, q_to: np.ndarray) -> np.ndarray:
         """Samples a straight joint-space segment densely enough to check it.
 
@@ -303,6 +278,33 @@ class CollisionChecker:
         largest_change = float(np.max(np.abs(q_to - q_from)))
         steps = max(1, math.ceil(largest_change / self._config.max_joint_step))
         return np.linspace(q_from, q_to, steps + 1)
+
+    def path_configurations(self, waypoints: np.ndarray) -> np.ndarray:
+        """Samples a path of straight joint-space segments densely enough to check it.
+
+        Args:
+            waypoints: Waypoints of shape ``(n, dof)`` with ``n >= 2`` [rad].
+
+        Returns:
+            Configurations of shape ``(m, dof)`` along the path: every waypoint
+            once, and between two waypoints the samples of
+            ``segment_configurations``.
+
+        Raises:
+            ValueError: If the waypoints do not have the shape of a path.
+        """
+        waypoints = np.asarray(waypoints, dtype=float)
+        if waypoints.ndim != _PATH_NDIM or len(waypoints) < _PATH_MIN_WAYPOINTS:
+            raise ValueError(
+                f"expected a path of shape (n, {self._robot.dof}) with n >= "
+                f"{_PATH_MIN_WAYPOINTS}, got {waypoints.shape}"
+            )
+        pieces = [self._robot.as_configuration(waypoints[0])[None, :]]
+        pieces += [
+            self.segment_configurations(q_from, q_to)[1:]
+            for q_from, q_to in zip(waypoints[:-1], waypoints[1:], strict=True)
+        ]
+        return np.concatenate(pieces)
 
     def is_segment_free(self, q_from: np.ndarray, q_to: np.ndarray) -> bool:
         """Tells whether a straight joint-space segment is collision-free.

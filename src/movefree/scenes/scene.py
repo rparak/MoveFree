@@ -1,7 +1,8 @@
 """Scene description: a start and a goal configuration and static box obstacles.
 
 Units: angles in radians, lengths in meters. Positions are given in the world
-frame, whose z-axis points up and whose plane z = 0 is the floor.
+frame, whose z-axis points up and whose plane z = 0 is the floor. A box need
+not stand on the floor.
 """
 
 from __future__ import annotations
@@ -34,6 +35,56 @@ class Obstacle:
             raise ValueError(f"size must be positive and finite, got {self.size}")
         if not -math.pi <= self.yaw <= math.pi:
             raise ValueError(f"yaw must lie within [-pi, pi], got {self.yaw}")
+
+
+@dataclass(frozen=True)
+class SceneRejections:
+    """What the generator rejected on the way to one scene.
+
+    Attributes:
+        pairs_blocked_without_obstacle: Start and goal pairs whose direct
+            motion is not collision-free in the scene without the obstacle,
+            where only the floor and the robot itself can be in the way, or
+            whose start or goal is closer to them than the endpoint clearance.
+        obstacles_at_start_or_goal: Boxes that left the start or the goal
+            closer than the endpoint clearance to something; another size
+            was tried.
+        pairs_without_obstacle: Pairs that were given up because no box size
+            of the budget kept the start and the goal clear.
+        pairs_unreachable_goal: Pairs whose goal is proven unreachable.
+    """
+
+    pairs_blocked_without_obstacle: int
+    obstacles_at_start_or_goal: int
+    pairs_without_obstacle: int
+    pairs_unreachable_goal: int
+
+
+@dataclass(frozen=True)
+class ObstaclePlacement:
+    """What the generator drew to place the box of a scene on the direct motion.
+
+    The scene itself holds only the result, the box; these values tell where
+    on the motion it was put.
+
+    Attributes:
+        path_fraction: Fraction of the way from start (0) to goal (1) at which
+            the tool position was taken that the box is placed on.
+        center_offset: Offset of that tool position from the box center along
+            the thickness, width and height axes of the box as drawn, as
+            fractions of the half extents.
+        relative_yaw: Yaw of the box relative to facing the base from that
+            tool position, as drawn from the scene config [rad].
+
+    A box is the same turned by half a turn, and the obstacle stores the yaw in
+    a canonical form. Its yaw can therefore differ by half a turn from the yaw
+    as drawn, and its two horizontal axes then point the other way than those
+    that ``center_offset`` refers to.
+    """
+
+    path_fraction: float
+    center_offset: tuple[float, float, float]
+    relative_yaw: float
 
 
 @dataclass(frozen=True)

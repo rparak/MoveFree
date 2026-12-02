@@ -1,0 +1,57 @@
+# The stored runs that the figures of the README are made from.
+# Schema: movefree.config.ReadmeAssetsConfig. Read by scripts/make_readme_assets.py,
+# which writes the assets to docs/assets/ and records there, for every asset,
+# these runs and the git commit each was made with.
+# Runs are folders under runs/, which is not in git: to regenerate an asset on
+# another machine, make its runs again from the commit that docs/assets/assets.json
+# names, and enter their folder names here.
+
+# Scene surveys of the training and the OOD scenes (scripts/survey_scenes.py),
+# 1,000 scenes with 5 planner seeds each.
+survey_plots:
+  train_run: 2026-12-01_1510_survey_train
+  ood_run: 2026-12-01_1510_survey_ood
+
+# The animated picture of one planned motion: the frames of a run of
+# scripts/replay.py --mode frames --frames-per-second 20; null if there is none.
+# Training scene 8, in which the arm passes the box on the left. A GIF holds
+# frame times in hundredths of a second, so the run is made at 20 frames per
+# second, 50 ms a frame.
+motion:
+  frames_run: 2026-12-01_1727_readme_motion_frames
+  scene_seed: 8
+  # 16:9 like the frames: 800 x 450 px.
+  width: 800
+  # Every frame of the run.
+  frame_step: 1
+  # The goal is shown this much longer before the motion starts again [s].
+  final_hold: 1.0
+  # A larger file is not written [MB].
+  max_megabytes: 5.0
+  # A GIF has 256 colours. All frames share one palette, built from the colours
+  # of about palette_frames frames. A colour counts with its pixel count to the
+  # power of palette_count_exponent, so that the large floor does not take the
+  # whole palette, and palette_outlier_colors entries are filled with the colours
+  # that are furthest from the rest: the grey links of the robot, the box in a
+  # shadow. Every pixel gets the entry that is nearest to its colour.
+  palette_frames: 10
+  palette_count_exponent: 0.5
+  palette_outlier_colors: 64
+  # Then every entry is moved to the weighted mean of the colours nearest to it,
+  # this often: without it some entries lie between two groups of colours, and a
+  # blue joint cap of the robot gets a teal patch.
+  palette_refinements: 10
+  # A fixed pattern of offsets, 3 levels of 255 from its lowest to its highest,
+  # is added to every frame before its colours are reduced to the palette. It
+  # hides the steps in the gradient of the floor and depends on the place of a
+  # pixel only, so what stands still does not flicker.
+  dither_strength: 3.0
+
+# The figure of the direct motion of a scene: a still image of a run of
+# scripts/replay.py --mode image --direct-path; null if there is none. Training
+# scene 8, the scene of the animation: the straight joint-space motion from the
+# start to the goal as a dashed line, and the robot at the configuration on it
+# at which the generator placed the box.
+direct_path:
+  run: 2026-12-01_1728_direct_path_train
+  scene_seed: 8

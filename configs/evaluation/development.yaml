@@ -1,0 +1,40 @@
+# Benchmark on the development test set: 200 in-distribution scenes.
+# Schema: movefree.config.EvaluationConfig. Paths are relative to configs/.
+# Run by: python scripts/evaluate.py --config configs/evaluation/development.yaml
+#   --name evaluation_development_rrt_connect
+# One run measures one method on one scene set; every method is run with the
+# same file but for its method and planner entries.
+
+method: rrt_connect
+
+robot: robots/ur5e.yaml
+# The development test set: the scenes of the test split of
+# configs/datasets/development.yaml.
+scenes: scenes/train.yaml
+first_scene_seed: 800
+scene_count: 200
+
+# The evaluation margin: a path counts as collision-free if this checker
+# accepts it. The planner plans with the same checker config.
+collision: collision/checker.yaml
+
+# The planner of the method. Its time_limit is the limit of every query.
+planner: planners/rrt_connect.yaml
+# The same post-processing for every method.
+postprocessing: planners/postprocessing.yaml
+
+planner_seed: 0
+
+# Queries at the start of a run that are planned and counted, but left out of
+# the timing statistics (docs/PROJECT.md, timing protocol).
+warmup_queries: 5
+
+# A path reaches the goal if its last waypoint differs from the goal
+# configuration by no more than this in any joint.
+goal_tolerance: 1.0e-9
+
+# The evaluation checks every timed trajectory itself, at samples in time this
+# far apart: for collisions, and against the velocity and acceleration limits.
+# Not the step at which the post-processing checked it (1 ms) nor a multiple of
+# it, so that the two checks look at different samples.
+trajectory_check_time_step: 0.00037

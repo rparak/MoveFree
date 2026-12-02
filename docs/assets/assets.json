@@ -1,0 +1,135 @@
+{
+  "assets": {
+    "survey_passage_shares": {
+      "files": [
+        "survey_passage_shares.pdf",
+        "survey_passage_shares.png"
+      ],
+      "runs": [
+        {
+          "run": "2026-12-01_1510_survey_train",
+          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
+          "work_tree_modified": false
+        },
+        {
+          "run": "2026-12-01_1510_survey_ood",
+          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "Training scenes": {
+          "left": 0.336,
+          "right": 0.3614,
+          "over": 0.239,
+          "under": 0.0636
+        },
+        "OOD scenes": {
+          "left": 0.23225806451612904,
+          "right": 0.2725806451612903,
+          "over": 0.39798387096774196,
+          "under": 0.09717741935483871
+        }
+      }
+    },
+    "survey_distinct_classes": {
+      "files": [
+        "survey_distinct_classes.pdf",
+        "survey_distinct_classes.png"
+      ],
+      "runs": [
+        {
+          "run": "2026-12-01_1510_survey_train",
+          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
+          "work_tree_modified": false
+        },
+        {
+          "run": "2026-12-01_1510_survey_ood",
+          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "Training scenes": {
+          "1": 303,
+          "2": 559,
+          "3": 134,
+          "4": 4
+        },
+        "OOD scenes": {
+          "0": 8,
+          "1": 398,
+          "2": 554,
+          "3": 40
+        }
+      }
+    },
+    "direct_path": {
+      "files": [
+        "direct_path.png"
+      ],
+      "runs": [
+        {
+          "run": "2026-12-01_1728_direct_path_train",
+          "git_commit": "6f1ecf15ae468c2b006416442b7480c2a2764c49",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "scene_seed": 8,
+        "planner_seed": 0,
+        "s": 0.5,
+        "tool_position": [
+          -0.4067444149461392,
+          0.4004596677940599,
+          0.68436933753058
+        ],
+        "box_center_from_tool_position": [
+          0.03623750767921746,
+          0.05327892402929724,
+          0.06572538214953172
+        ],
+        "tool_position_in_box": [
+          0.21898864388951386,
+          0.36702486933541273,
+          -0.4481643474833257
+        ],
+        "tool_position_inside_box": true,
+        "tool_position_within_center_offset": true,
+        "robot_to_box_distance": -0.04,
+        "robot_collides_with_box": true
+      }
+    },
+    "motion": {
+      "files": [
+        "motion.gif"
+      ],
+      "runs": [
+        {
+          "run": "2026-12-01_1727_readme_motion_frames",
+          "git_commit": "6f1ecf15ae468c2b006416442b7480c2a2764c49",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "scene_seed": 8,
+        "planner_seed": 0,
+        "frames_per_second": 20.0,
+        "motion": "timed trajectory along the spline, played in real time",
+        "trajectory_duration_s": 1.8335232426282797,
+        "width": 800,
+        "height": 450,
+        "frames": 58,
+        "stored_frames": 38,
+        "duration_s": 3.9,
+        "final_hold_s": 1.0,
+        "palette_colors": 256,
+        "mean_color_error": 1.4949332375478928,
+        "p99_color_error": 6.0,
+        "max_color_error": 27,
+        "max_patch_color_error": 6.432098765432099,
+        "bytes": 789836
+      }
+    }
+  }
+}

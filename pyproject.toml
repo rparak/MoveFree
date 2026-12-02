@@ -23,13 +23,14 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "mujoco>=4.0,<5",
+    "mujoco==4.0.1",
     "numpy>=1.26,<3",
     "scipy>=1.11,<2",
     "pyyaml>=6.0,<7",
     "toppra==0.6.3",
     "torch>=2.2,<3",
     "matplotlib>=3.8,<4",
+    "pillow>=10,<14",
 ]
 
 [project.optional-dependencies]
@@ -40,6 +41,9 @@ Repository = "https://github.com/rparak/MoveFree"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+movefree = ["viz/*.mplstyle"]
 
 [tool.ruff]
 line-length = 100

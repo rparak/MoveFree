@@ -34,9 +34,9 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 | Item | Choice |
 | --- | --- |
 | Robot | UR5e (6 DOF), model from MuJoCo Menagerie |
-| Simulator | MuJoCo 4.x |
-| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges |
-| Obstacles | 1–3 random plates or boxes between A and B (position, size, orientation), standing on the floor around the robot base; development starts with 1 obstacle |
+| Simulator | MuJoCo 4.0.1 |
+| Task | motion from a random configuration A to B; both are sampled from restricted joint ranges, such that the straight joint-space motion between them is collision-free without the obstacle |
+| Obstacles | one random box placed on the direct path: on the tool position of the straight joint-space motion from A to B, so that every scene needs a way around it (size, orientation and place on the path are random); the box may float |
 | Floor | the plane z = 0 under the robot base, a collision object in every scene |
 | Scene state | read directly from MuJoCo (ground truth), no camera or perception |
 | Limits | joint position and velocity limits per the UR5e datasheet; acceleration limit 5.0 rad/s² from the official ur_moveit_config (UR does not publish acceleration limits); elbow limited to ±180°, see `docs/DECISIONS.md` |
@@ -55,6 +55,8 @@ All three methods are tested on the same scenes, with the same planning time lim
 
 **Planning time limit:** 5 s per query for every method. For IL-Hybrid the limit covers the whole pipeline (sampling, check, repair and fallback).
 
+**Planning time** is the wall-clock time from the query to the geometric path: for RRT-Connect the search and shortcut and prune; for IL the sampling of the candidates and their check; for IL-Hybrid sampling, check, local repair and fallback. The 5 s limit applies to this time. Post-processing time (spline with recheck and TOPP-RA) is measured and reported separately; it is the same step for every method and is not part of the planning time. Every method reports a breakdown of its planning time by step.
+
 IL generates the whole path at once (K waypoints in a single forward pass), not step by step in closed loop. This is simpler, fast, and directly comparable to RRT-Connect, which also returns a whole path.
 
 ## Expert Pipeline and Dataset
@@ -64,7 +66,7 @@ The expert is the same code as the RRT-Connect baseline. It is used in two modes
 - **Dataset generation** (fast): steps 1–3 only.
 - **Planning and evaluation** (full): steps 1–5, the same post-processing for all three methods.
 
-1. **Scene generator:** obstacles first, then A and B. Each obstacle is a box that stands on the floor at a random direction around the robot base, facing the base and turned by a random yaw. A and B are then sampled from restricted joint ranges so that their tool positions lie on opposite sides of the nearest obstacle and near it. The number of obstacles is drawn first, uniformly, and kept while layouts are retried. Scenes where A or B is in collision are discarded, and so are scenes whose straight joint-space motion from A to B is not blocked by an obstacle; a config option keeps such scenes for a small "easy" evaluation set.
+1. **Scene generator:** query first. A and B are sampled from restricted joint ranges; their straight joint-space motion must be collision-free in the scene without the obstacle, where only the floor and the robot itself can be in the way. One box is then placed on that motion: on the tool position of the configuration at a sampled fraction of the way from A to B, shifted by a small random offset that keeps this tool position inside the box, with a random size and yaw. At A and B the robot must keep the endpoint clearance of the scene config, 0.02 m, from the floor and between its own links, or another pair is drawn, and from the box; if the box is closer, another size is tried and, after a few sizes, another pair. The direct motion then collides with the box by construction, which is checked. A pair whose goal is proven unreachable is rejected: the links that the first joints move cannot get from A to B past the box, whatever the other joints do. A pair for which nothing is proven is kept; scenes are not selected by whether RRT-Connect solves them.
 2. **RRT-Connect** in joint space finds a collision-free path. It is seeded, so results are reproducible.
 3. **Shortcut and prune** remove detours and redundant waypoints; every segment is checked in steps of at most 0.5° per joint.
 4. **A cubic spline** is fitted through the waypoints and rechecked in steps of at most 0.5° per joint. Where it comes too close to an obstacle, a waypoint is inserted and the spline is refitted.
@@ -72,9 +74,11 @@ The expert is the same code as the RRT-Connect baseline. It is used in two modes
 
 The model learns waypoints after step 3, so splines and time parametrization are not needed for the dataset. This makes data generation several times faster.
 
+**Safety margins.** Evaluation, the RRT-Connect baseline of the benchmark, and the repair and fallback of IL-Hybrid use the safety margin of the collision config, 0.01 m. The expert plans the paths of a dataset with a margin of 0.02 m (dataset config, dataset generation only), so that a model that copies a path with a small error still passes the evaluation. The scene generator keeps at least that margin at A and B (the endpoint clearance), so that the expert can plan in every scene. Scene surveys plan with the 0.01 m of the collision config, like the evaluation: they tell which scenes the baseline solves; the classes of the paths of the expert at 0.02 m are reported with the dataset.
+
 **The collision checker** is a single shared component used by the expert, the spline recheck, IL and IL-Hybrid. It runs on a separate `MjData`, never on the data of the running simulation, checks configurations and the segments between them, and measures obstacle clearance (`mj_geomDistance`).
 
-**Model input.** The network needs a fixed-size input, while a scene has 1–3 obstacles. Each scene is encoded as:
+**Model input.** The network needs a fixed-size input. A scene has one obstacle; the encoding keeps three obstacle slots, so that it does not change if scenes with more obstacles are added later (`docs/BACKLOG.md`). Each scene is encoded as:
 
 - configuration A and configuration B (6 joint angles each),
 - exactly 3 obstacle slots, each with position (3), size (3), orientation (yaw, as sin/cos) and a presence flag,
@@ -82,7 +86,7 @@ The model learns waypoints after step 3, so splines and time parametrization are
 
 Obstacles are sorted in a fixed order (by distance from the robot base), so the same scene always gives the same input.
 
-**Homotopy class (operational definition).** For each obstacle, the path of the tool center point (TCP) is classified by how it passes the obstacle relative to the A → B direction: **left**, **right** or **over**. The homotopy class of a path is the tuple of these labels over all obstacles. It is used to measure the diversity of the dataset and the coverage of CVAE samples.
+**Homotopy class (operational definition).** For each obstacle, the path of the tool center point (TCP) is classified by how it passes the obstacle relative to the A → B direction: **left**, **right**, **over** or **under** (a box that floats can be passed below). The homotopy class of a path is the tuple of these labels over all obstacles. It is used to measure the diversity of the dataset and the coverage of CVAE samples.
 
 **Dataset:**
 
@@ -96,20 +100,19 @@ Obstacles are sorted in a fixed order (by distance from the robot base), so the 
 | Split | training, validation, test and OOD sets, split **by scene** |
 | Versioning | each dataset has a manifest (content hash, generator config, git commit); every run records the dataset version it used |
 
-**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`; the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the obstacle parameters. Starting values:
+**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`; the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the box: larger in every extent, turned further from facing the base, and placed away from the middle of the direct path. The ranges, confirmed by the owner (`docs/DECISIONS.md`, 2026-11-30):
 
 | Parameter | Training, validation, test | OOD |
 | --- | --- | --- |
-| Number of obstacles | 1–3 | 1–3 |
-| Plate size (width × height) | 0.20–0.50 m × 0.20–0.50 m | 0.50–0.70 m × 0.50–0.70 m |
-| Plate thickness | 0.02–0.10 m | 0.02–0.10 m |
-| Obstacle distance from base | 0.35–0.60 m | 0.25–0.35 m or 0.60–0.70 m |
-| Obstacle direction around the base | any | any |
-| Obstacle yaw (relative to facing the base) | ±30° | ±30°–60° |
+| Number of obstacles | 1 | 1 |
+| Box width × height | 0.20–0.50 m × 0.20–0.50 m | 0.50–0.70 m × 0.50–0.70 m |
+| Box thickness | 0.02–0.10 m | 0.10–0.20 m |
+| Box yaw (relative to facing the base from the tool position on the path) | ±30° | ±30°–60° |
+| Place on the direct path (0 = A, 1 = B) | 0.5 | 0.20–0.35 or 0.65–0.80 |
+| Box center from the tool position on the path | within half of each half extent | same |
 | Joint ranges for A and B | base any direction, shoulder lift −90° to 0°, elbow 0° to 150°, wrists ±90° | same |
-| Tool position of A and B | within ±90° of the direction to the nearest obstacle, seen from above | same |
 
-The values will be refined so that most scenes remain solvable by RRT-Connect; this can be measured once the planner exists in phase 2.
+Results of this project hold for scenes of this type, in which the obstacle is placed on the direct path between start and goal. Solvability and the spread over the homotopy classes are measured by scene surveys before a dataset is generated (`docs/PROGRESS.md`, "Scene surveys"); scenes that remain unsolved without a proof stay in the sets and count as failures of every method.
 
 ## IL Models
 
@@ -153,6 +156,8 @@ The benchmark script is written together with the expert in phase 2 and reused f
 | --- | --- | --- | --- |
 | Success rate (collision-free, goal reached) | ✓ | ✓ | ✓ |
 | Planning time (mean, median, 95th percentile) | ✓ | ✓ | ✓ |
+| Planning time by step | ✓ | ✓ | ✓ |
+| Post-processing time (spline, TOPP-RA), apart from the planning time | ✓ | ✓ | ✓ |
 | Path length in joint space | ✓ | ✓ | ✓ |
 | Trajectory duration after TOPP-RA | ✓ | ✓ | ✓ |
 | Minimum obstacle clearance | ✓ | ✓ | ✓ |
@@ -161,12 +166,16 @@ The benchmark script is written together with the expert in phase 2 and reused f
 | Frequency of local repairs and full fallbacks | | | ✓ |
 | Fraction of the path repaired | | | ✓ |
 
+Reported for information, not a criterion: the IL-Hybrid planning time against the RRT-Connect search time alone, without shortcut and prune. Shortcut and prune takes most of the planning time of RRT-Connect, so C2 compares IL-Hybrid largely with the shortening step.
+
 **Timing protocol:**
 
 - The CPU and GPU model, RAM, OS, and library versions are recorded with every evaluation run.
 - RRT-Connect and the collision checks run single-threaded.
 - IL inference is reported separately on CPU and on GPU; IL-Hybrid is reported on CPU, so it is directly comparable to RRT-Connect.
 - The first queries (warm-up) are excluded from timing; times are wall-clock per query.
+- A valid path that arrives after the time limit is a failure and is counted apart. A planner that raises an exception fails that query only; the exception is logged with its traceback, counted apart and stated prominently in the report.
+- A run whose times are reported is made on a machine that does nothing else; the load of the machine is noted with the result.
 
 **Ablations:**
 
@@ -183,32 +192,34 @@ The project has six phases, roughly 10–15 working days in total at full time w
 | Phase | Content | Output | Time |
 | --- | --- | --- | --- |
 | 0. Setup | repository, `LICENSE`, CI, YAML config loader, `CLAUDE.md`, `docs/`, project-manager, movefree-code-review, reviewer | working skeleton with green CI | 0.5–1 day |
-| 1. Scene and collision checker | UR5e from Menagerie, random scene generator (1 obstacle first, then 1–3), scene encoding, collision checker | valid scenes, configuration and segment checks | 1–2 days |
-| 2. Expert, dataset and benchmark | RRT-Connect, shortcut/prune, homotopy labels, parallel dataset generation with manifest, spline + TOPP-RA, benchmark script | versioned dataset, timed trajectories, baseline metrics | 2–3 days |
+| 1. Scene and collision checker | UR5e from Menagerie, random scene generator (one box per scene), scene encoding, collision checker | valid scenes, configuration and segment checks | 1–2 days |
+| 2. Expert, dataset and benchmark | RRT-Connect, shortcut/prune, homotopy labels, parallel dataset generation with manifest, spline + TOPP-RA, benchmark script; minimal visualization (scene rendering and replay, plot style, README assets) | versioned dataset, timed trajectories, baseline metrics, pictures of scenes and paths | 2–3 days |
 | 3. IL models | MSE baseline, CVAE, training and tuning (small dataset first, then full) | trained CVAE, visualization of the MSE problem | 3–4 days |
 | 4. IL-Hybrid | check, local RRT repair, full fallback | planner with the same interface as RRT | 2 days |
 | 5. Evaluation | final runs of the three methods, ablations, plots, video, pass/fail against C1–C5 | results and demonstration | 2–3 days |
 
 The main uncertainty is CVAE tuning (posterior collapse, coverage of homotopy classes), which can add 2–4 days. A buffer of about 20 % is recommended.
 
-**Status as of this document:** the environment is set up (MuJoCo 4.0.1; the UR5e model from MuJoCo Menagerie loads). The next step is phase 0.
+**Status:** see `docs/PROGRESS.md`.
 
 ## Tech Stack and Interface
 
-- **Simulation:** `mujoco` (pinned to `>=4.0,<5`), UR5e model from MuJoCo Menagerie
+- **Simulation:** `mujoco` (pinned to `==4.0.1`, the version that every stored result was made with), UR5e model from MuJoCo Menagerie
 - **Time parametrization:** `toppra`
 - **Learning:** PyTorch
 - **Configuration:** YAML (`PyYAML`) loaded into typed dataclasses
-- **Numerics and visualization:** NumPy, SciPy, matplotlib, MuJoCo viewer
+- **Numerics and visualization:** NumPy, SciPy, matplotlib, Pillow (the animation of the README), MuJoCo viewer
 - **Quality:** Ruff, pytest, GitHub Actions CI
 
 All three methods share the same interface:
 
 ```python
-result = planner.plan(q_start, q_goal, scene, time_budget=5.0)
-# result.trajectory, result.status, result.planning_time,
-# result.duration, result.min_clearance
+result = planner.plan(q_start, q_goal, scene, time_budget=5.0, seed=0)
+# result.path, result.trajectory, result.status, result.planning_time,
+# result.step_times, result.duration, result.min_clearance
 ```
+
+The seed is an argument of every query, because every method draws random numbers (`docs/DECISIONS.md`, 2026-11-30).
 
 ## Licensing
 

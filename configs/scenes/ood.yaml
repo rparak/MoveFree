@@ -1,29 +1,32 @@
 # Out-of-distribution scenes for the generalization test.
 # Schema: movefree.config.SceneConfig. Units: m, rad.
-# Ranges from docs/PROJECT.md, "In-distribution vs. OOD scenes": larger plates,
-# nearer or farther from the base, turned further away from facing it. Start and
-# goal are sampled exactly as for training (configs/robots/ur5e.yaml and the
-# tool-direction window below).
-
-obstacle_count: {min: 1, max: 1}
+# Generated like the in-distribution scenes (train.yaml), with other boxes:
+# larger in every extent, turned further away from facing the base, and placed
+# away from the middle of the direct motion. Start and goal come from the same
+# ranges of the robot config.
+#
+# The ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30).
 
 obstacle:
-  thickness: [{min: 0.02, max: 0.10}]
+  # Every extent outside its in-distribution range.
+  thickness: [{min: 0.10, max: 0.20}]
   width: [{min: 0.50, max: 0.70}]
   height: [{min: 0.50, max: 0.70}]
-  distance_from_base:
-    - {min: 0.25, max: 0.35}
-    - {min: 0.60, max: 0.70}
-  azimuth: [{min: -3.141592653589793, max: 3.141592653589793}]
   # 30-60 deg to either side.
   yaw:
     - {min: -1.0471975511965976, max: -0.5235987755982988}
     - {min: 0.5235987755982988, max: 1.0471975511965976}
+  # Nearer to the start or to the goal than to the middle of the motion.
+  path_fraction:
+    - {min: 0.20, max: 0.35}
+    - {min: 0.65, max: 0.80}
+  # Same as in train.yaml.
+  max_center_offset: 0.5
 
-direct_path: blocked
+# Same as in train.yaml.
+endpoint_clearance: 0.02
 
-# Same as in train.yaml: only the obstacle parameters differ from training.
-max_tool_angle_from_obstacle: 1.5707963267948966
+reject_unreachable_goal: true
 
-max_layout_attempts: 20
-max_start_goal_attempts: 2000
+max_pair_attempts: 200
+max_size_attempts: 5

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -36,6 +37,8 @@ def arm3_robot_data() -> dict:
         "base_body": "base",
         "mount_bodies": [],
         "collision": {"cylinders_as_capsules": False},
+        # joint_1 turns link_1 about the vertical axis; cells of about 1 degree.
+        "reachability": {"joint_count": 1, "max_cell_size": 0.02},
         "end_effector_site": "tcp",
         "joints": [
             {
@@ -63,6 +66,108 @@ def arm3_robot_data() -> dict:
                 **joint_defaults,
             },
         ],
+    }
+
+
+def arm3_scene_data() -> dict:
+    """A scene config for the test arm as plain data: small plates on the direct path.
+
+    The reachability test of the generator is off; tests switch it on where they need it.
+    """
+    return {
+        "obstacle": {
+            "thickness": [{"min": 0.02, "max": 0.08}],
+            "width": [{"min": 0.1, "max": 0.3}],
+            "height": [{"min": 0.1, "max": 0.3}],
+            "yaw": [{"min": -0.5, "max": 0.5}],
+            "path_fraction": [{"min": 0.5, "max": 0.5}],
+            "max_center_offset": 0.5,
+        },
+        "endpoint_clearance": 0.02,
+        "reject_unreachable_goal": False,
+        "max_pair_attempts": 200,
+        "max_size_attempts": 5,
+    }
+
+
+def render_data() -> dict:
+    """A small render config as plain data: quick to draw, with the shipped look."""
+    return {
+        "image": {
+            "width": 160,
+            "height": 120,
+            "antialiasing_samples": 0,
+            "supersampling": 1,
+            "shadow_map_size": 512,
+        },
+        "camera": {
+            "auto_frame": False,
+            "margin": 1.1,
+            "lookat": [0.0, 0.0, 0.35],
+            "distance": 2.2,
+            "azimuth": 2.35,
+            "elevation": -0.38,
+            "field_of_view": 0.785,
+        },
+        "lighting": {
+            "ambient": 0.3,
+            "fill": 0.22,
+            "key": 0.65,
+            "key_specular": 0.2,
+            "key_position": [0.6, -0.6, 3.2],
+            "key_target": [0.0, 0.0, 0.2],
+            "key_cutoff": 0.87,
+            "key_exponent": 6.0,
+            "shadow_cone": 0.5,
+        },
+        "palette": {
+            "background": "#0b0f17",
+            "floor": "#55667a",
+            "floor_alternate": "#4a5a6d",
+            "obstacle": "#e0766b",
+            "obstacle_opacity": 1.0,
+            "obstacle_edge": "#f3aaa1",
+            "ghost": "#dbe6f5",
+            "ghost_opacity": 0.34,
+            "path": "#8fe3a0",
+            "waypoint": "#55cc85",
+            "raw_path": "#8a96a8",
+            "direct_path": "#e6c86e",
+            "direct_ghost_opacity": 0.22,
+            "direct_obstacle_opacity": 0.45,
+            "passages": {
+                "left": "#338ced",
+                "right": "#e76624",
+                "over": "#00a888",
+                "under": "#d28e05",
+            },
+        },
+        "floor": {"tile_size": 0.5, "haze": 0.8, "view_distance": 14.0},
+        "overlay": {
+            "color_path_by_class": False,
+            "emission": 0.3,
+            "path_radius": 0.006,
+            "raw_path_radius": 0.0025,
+            "waypoint_radius": 0.02,
+            "start_ring_radius": 0.06,
+            "goal_marker_radius": 0.026,
+            "arrow_length": 0.16,
+            "arrow_radius": 0.016,
+            "obstacle_edge_radius": 0.0035,
+            "direct_path_radius": 0.003,
+            "direct_path_dash": 0.03,
+        },
+        "playback": {"joint_speed": 2.0, "frames_per_second": 10, "hold_time": 0.2},
+        "plots": {
+            "passages": {
+                "left": "#257de0",
+                "right": "#f47230",
+                "over": "#00b894",
+                "under": "#f2a600",
+            },
+            "neutral": "#5f6368",
+            "neutral_light": "#9aa0a6",
+        },
     }
 
 
@@ -253,6 +358,33 @@ def fixtures_root() -> Path:
 def arm3_data() -> Callable[[], dict]:
     """Returns a function that gives a fresh, editable copy of the test arm config data."""
     return arm3_robot_data
+
+
+@pytest.fixture(scope="session")
+def arm3_scenes() -> Callable[[], dict]:
+    """Returns a function that gives a fresh, editable copy of the test arm's scene config."""
+    return arm3_scene_data
+
+
+@pytest.fixture(scope="session")
+def offscreen_rendering() -> None:
+    """Skips a test on a machine that cannot render offscreen.
+
+    Asked in another process, because MuJoCo can end the process instead of raising
+    when no graphics context can be made (a Linux machine without EGL or OSMesa).
+    """
+    probe = (
+        "import mujoco; mujoco.Renderer(mujoco.MjModel.from_xml_string('<mujoco/>'), 8, 8).render()"
+    )
+    result = subprocess.run([sys.executable, "-c", probe], capture_output=True, check=False)
+    if result.returncode != 0:
+        pytest.skip("no graphics context for offscreen rendering on this machine")
+
+
+@pytest.fixture(scope="session")
+def render_config_data() -> Callable[[], dict]:
+    """Returns a function that gives a fresh, editable copy of a small render config."""
+    return render_data
 
 
 @pytest.fixture(scope="session")

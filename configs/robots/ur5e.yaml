@@ -46,12 +46,21 @@ collision:
   # (docs/DECISIONS.md).
   cylinders_as_capsules: true
 
+# Test whether a goal can be reached at all (docs/DECISIONS.md): the free space
+# of the first joints alone is searched on a grid, from the start toward the
+# goal. The base and the
+# shoulder joint move the shoulder and the upper arm, the links that a plate
+# near the base stops for good. Cells of at most 1 deg: 360 per full turn.
+reachability:
+  joint_count: 2
+  max_cell_size: 0.0175
+
 end_effector_site: attachment_site
 
 # start_goal_min/max: range from which start and goal configurations are sampled.
 # Narrow enough that a motion is about avoiding the obstacle, not about large
 # base or wrist turns or a change of arm posture (docs/DECISIONS.md):
-#   base        any direction; the scene config keeps the tool near the obstacle
+#   base        any direction
 #   shoulder    upper arm between level and upright, on the side of the tool
 #   elbow       one posture family, bent 0 to 150 deg
 #   wrists      +-90 deg
