@@ -13,7 +13,7 @@ import torch
 import yaml
 
 from movefree.config import RobotConfig
-from movefree.learning import load_checkpoint, load_split
+from movefree.learning import PASSAGE_NAMES, load_checkpoint, load_expert_paths, load_split
 
 # Eight training scenes and three validation scenes with two planner seeds each. The
 # expert plans at 0.02 m, as for the development dataset, so that every target passes
@@ -32,6 +32,7 @@ DATASET = {
     ],
 }
 EPOCHS = 4
+SAMPLES = 5
 
 
 def run_script(repo_root: Path, script: str, *arguments: str) -> subprocess.CompletedProcess:
@@ -76,6 +77,7 @@ def training_config(tmp_path: Path, dataset: str, **changes: object) -> Path:
         "device": "cpu",
         "network": {"hidden_sizes": [32, 32]},
         "optimization": {"learning_rate": 1.0e-3, "batch_size": 4, "epochs": EPOCHS},
+        "validation": {"samples": SAMPLES, "every_epochs": 3},
     } | changes
     path = tmp_path / "training.yaml"
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -130,37 +132,68 @@ def test_run_holds_the_model_the_dataset_version_and_the_losses(
     }
 
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    history = metrics["history"]
     assert metrics["epochs"] == EPOCHS
-    assert [record["epoch"] for record in metrics["history"]] == list(range(1, EPOCHS + 1))
-    assert metrics["stored_model"] == metrics["history"][-1]
-    assert metrics["lowest_validation_loss"] in metrics["history"]
-    assert metrics["history"][-1]["train_loss"] < metrics["history"][0]["train_loss"]
+    assert [record["epoch"] for record in history] == list(range(1, EPOCHS + 1))
+    assert history[-1]["train_loss"] < history[0]["train_loss"]
     assert metrics["parameters"] == (39 * 32 + 32) + (32 * 32 + 32) + (32 * 14 * 6 + 14 * 6)
     assert metrics["loading_time_s"] > 0.0
     assert metrics["training_time_s"] > 0.0
+    # A validation pass after every third epoch and after the last one.
+    assert [record["epoch"] for record in history if record["validation"]] == [3, EPOCHS]
+    assert metrics["validation_passes"]["count"] == 2
+    assert 0.0 < metrics["validation_passes"]["total_time_s"] < metrics["training_time_s"]
+    assert metrics["last_epoch"] == history[-1]
 
-    # The stored model is the one of the last epoch, and it plans a path for a scene.
+    # The selected epoch: the best any-of-N rate, then the best per-sample rate, then the
+    # earlier epoch. The baseline has one path per scene, so the two rates coincide.
+    selected = metrics["selected"]
+    passes = {record["epoch"]: record["validation"] for record in history if record["validation"]}
+    best = max(
+        passes,
+        key=lambda epoch: (
+            passes[epoch]["any_of_n_success"],
+            passes[epoch]["per_sample_success"],
+            -epoch,
+        ),
+    )
+    assert selected["epoch"] == best
+    validation_metrics = selected["validation"]
+    assert validation_metrics["requested_samples"] == SAMPLES
+    assert validation_metrics["scenes"] == 3
+    assert validation_metrics["returned_samples"] == 1.0
+    assert validation_metrics["any_of_n_success"] == validation_metrics["per_sample_success"]
+    assert validation_metrics["any_of_n_success"] == passes[best]["any_of_n_success"]
+    assert 0.0 <= validation_metrics["class_coverage"] <= validation_metrics["any_of_n_success"]
+    # Every validation scene once, with the classes that the expert found in it among all
+    # its stored paths.
+    everything = load_expert_paths(dataset_dir, "validation")
+    assert [scene["scene_seed"] for scene in selected["scenes"]] == [20, 21, 22]
+    for scene in selected["scenes"]:
+        rows = everything.scene_seeds == scene["scene_seed"]
+        found = sorted({PASSAGE_NAMES[code] for code in everything.passages[rows, 0]})
+        assert scene["expert_classes"] == found
+        assert len(scene["sample_success"]) == len(scene["sample_classes"]) == 1
+    assert sum(entry["expert_scenes"] for entry in validation_metrics["classes"].values()) == sum(
+        len(scene["expert_classes"]) for scene in selected["scenes"]
+    )
+
+    # The stored model is the selected one, with where it came from.
     checkpoint = load_checkpoint(run_dir / "checkpoint.pt", torch.device("cpu"))
-    assert checkpoint.epoch == EPOCHS
+    assert checkpoint.epoch == selected["epoch"]
+    assert checkpoint.validation == passes[best]
     assert checkpoint.dataset_version == manifest["content_hash"]
+    assert checkpoint.dataset_name == dataset_dir.name
     assert checkpoint.training_config == config["training"]
+    commit, state = (run_dir / "git_commit.txt").read_text(encoding="utf-8").split("\n")[:2]
+    assert checkpoint.git_commit == commit
+    assert checkpoint.work_tree_modified == (state != "work tree clean")
+    assert checkpoint.torch_version == str(torch.__version__)
     x = validation.inputs[0]
     paths = checkpoint.model.sample(x, 4, seed=0)
     assert paths.shape == (1, 16, 6)
     assert np.array_equal(paths[0, 0], x[:6])
     assert np.array_equal(paths[0, -1], x[6:12])
-    with torch.no_grad():
-        loss = checkpoint.model.loss(
-            torch.as_tensor(
-                checkpoint.model.normalization.normalize_inputs(validation.inputs),
-                dtype=torch.float32,
-            ),
-            torch.as_tensor(
-                checkpoint.model.normalization.normalize_joints(validation.targets[:, 1:-1]),
-                dtype=torch.float32,
-            ),
-        ).item()
-    assert loss == pytest.approx(metrics["stored_model"]["validation_loss"], rel=1e-5)
 
 
 def test_two_runs_of_one_config_give_the_same_model(
@@ -180,7 +213,10 @@ def test_two_runs_of_one_config_give_the_same_model(
         assert done.returncode == 0, done.stderr
         (run_dir,) = (tmp_path / name).iterdir()
         states.append(load_checkpoint(run_dir / "checkpoint.pt", torch.device("cpu")).model)
-        histories.append(json.loads((run_dir / "metrics.json").read_text())["history"])
+        stored = json.loads((run_dir / "metrics.json").read_text())
+        histories.append(
+            (stored["history"], stored["selected"]["epoch"], stored["selected"]["scenes"])
+        )
 
     for name, values in states[0].state_dict().items():
         assert torch.equal(values, states[1].state_dict()[name])

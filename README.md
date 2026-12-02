@@ -163,11 +163,13 @@ print(train.inputs.shape, train.targets.shape)  # (n, 39) (n, 16, 6)
 
 `scripts/train.py` trains the model of a training config on a dataset. So far the model is the MSE baseline, a regression network that predicts one path per scene; the CVAE joins later. A model predicts the inner waypoints of a path of K waypoints, and the start and the goal are copied from its input. When the data is loaded, every target is checked with the collision checker of the evaluation, and a target that fails ends the run before it starts.
 
+A model is selected by its paths, not by its loss. Every few epochs it is asked for N candidate paths in every validation scene, and every path is judged by the function with which the benchmark judges the path of a planner: within the joint limits and collision-free at the margin of the evaluation. The stored model is that of the epoch with the highest any-of-N success rate, the share of validation scenes with at least one successful path.
+
 ```bash
 python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
 ```
 
-The run folder under `runs/` holds the model after the last epoch in `checkpoint.pt`, with the normalization of its data, the dataset it was trained on in `dataset_version.txt` and the losses of every epoch in `metrics.json`. On the CPU, two runs of one config on one machine, with the same number of threads, give the same model. The losses are mean squared errors in normalized units, not what a model is judged by: that is the share of its paths that are collision-free, which is measured apart from the loss. Use a stored model in Python:
+The run folder under `runs/` holds the selected model in `checkpoint.pt`, with the normalization of its data and where it came from (training config, dataset, git commit, PyTorch version), the dataset it was trained on in `dataset_version.txt`, and in `metrics.json` the losses of every epoch, the rates of every validation pass and the validation of the selected model: per-sample and any-of-N success, the coverage of the homotopy classes that the expert found, per class, and the path length relative to the expert. On the CPU, two runs of one config on one machine, with the same number of threads, give the same model. The losses are mean squared errors in normalized units and are reported for information. Use a stored model in Python:
 
 ```python
 import torch
@@ -217,7 +219,7 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/planners/postprocessing.yaml` | the post-processing of every method: refits of the spline, TOPP-RA gridpoints and margin on the limits, time step of the limit check |
 | `configs/datasets/development.yaml` | development dataset: scene config, planner seeds per scene, safety margin of the expert, waypoints per target, splits by scene seed |
 | `configs/evaluation/development.yaml` | benchmark on the development test set: method, scene set, planner and post-processing configs, warm-up queries, tolerances of the judge |
-| `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device, network size, learning rate, batch size and epochs |
+| `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device, network size, learning rate, batch size and epochs, the samples per scene and the frequency of the validation |
 | `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, floor, path overlay, playback speed; the colours of plots |
 | `configs/viz/readme_assets.yaml` | the stored runs that the README figures and the animation are made from, and the size and palette of the animation |
 

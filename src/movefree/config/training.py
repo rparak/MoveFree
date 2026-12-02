@@ -121,6 +121,30 @@ class OptimizationConfig:
 
 
 @dataclass(frozen=True)
+class ValidationConfig:
+    """How a model is validated on its paths while it is trained.
+
+    Attributes:
+        samples: Number N of candidate paths that a model is asked for in
+            every validation scene. The any-of-N success rate, by which a
+            model is selected, is the share of scenes with at least one
+            successful path among them.
+        every_epochs: A validation pass runs after every this many epochs,
+            and after the last epoch. The model is selected among the epochs
+            with a pass.
+    """
+
+    samples: int
+    every_epochs: int
+
+    def __post_init__(self) -> None:
+        if self.samples < 1:
+            raise ValueError(f"samples must be at least 1, got {self.samples}")
+        if self.every_epochs < 1:
+            raise ValueError(f"every_epochs must be at least 1, got {self.every_epochs}")
+
+
+@dataclass(frozen=True)
 class TrainingConfig:
     """What a training run is made from.
 
@@ -140,6 +164,7 @@ class TrainingConfig:
             machine that does not have its device.
         network: Size of the network of the model.
         optimization: Learning rate, batch size and number of epochs.
+        validation: The validation passes on the paths of the model.
     """
 
     model: Model
@@ -150,6 +175,7 @@ class TrainingConfig:
     device: Device
     network: NetworkConfig
     optimization: OptimizationConfig
+    validation: ValidationConfig
 
     def __post_init__(self) -> None:
         if self.seed < 0:

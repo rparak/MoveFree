@@ -26,6 +26,7 @@ from movefree.config.training import (
     Selection,
     TrainingConfig,
     TrainingDataConfig,
+    ValidationConfig,
 )
 from movefree.config.viz import (
     CameraConfig,
@@ -88,6 +89,7 @@ __all__ = [
     "TimeParametrizationConfig",
     "TrainingConfig",
     "TrainingDataConfig",
+    "ValidationConfig",
     "from_dict",
     "hex_to_rgb",
     "load_config",

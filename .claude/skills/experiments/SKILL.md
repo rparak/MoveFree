@@ -107,9 +107,11 @@ A time that is reported for a criterion (C2) or as a baseline comes from a run o
 python scripts/train.py --config configs/training/mse.yaml --name train_mse_<what>
 ```
 
-- The run folder holds `checkpoint.pt` (the model after the last epoch, with its normalization, the dataset version and the training config), `dataset_version.txt` and, last, `metrics.json` with the losses of every epoch. Read a model back with `movefree.learning.load_checkpoint`.
+- The run folder holds `checkpoint.pt` (the selected model, with its normalization, validation rates, training config, dataset name and hash, git commit and PyTorch version), `dataset_version.txt` and, last, `metrics.json`: every epoch, the rates of every validation pass, the full validation of the selected model with the outcome of every scene, and the times. Read a model back with `movefree.learning.load_checkpoint`.
+- A model is validated on its paths (`movefree.learning.Validator`), judged by `movefree.bench.evaluation.path_is_valid`, the judge of the benchmark; do not write a second check. Every validation scene counts once. Report the any-of-N success rate (N from the config, 8), the per-sample success rate, the class coverage per class ("under" in particular) and the path length relative to the expert. For C4 report the MSE baseline against the CVAE at n = 1 and at n = N.
+- The model is selected by the any-of-N rate, then the per-sample rate, then the earlier epoch. The selected rate is the best of many passes on 100 validation scenes and is optimistic; a result is the rate on scenes that the selection did not see.
 - A loss is a mean squared error in normalized units. It is reported for information and never as the result of a model.
-- Train on the development dataset first; select models by the validation success rate, not by the loss.
+- Train on the development dataset first.
 - CVAE: watch for posterior collapse (the variance of samples for one scene, the homotopy classes they cover).
 - The device (`cpu` by default), K, the path selection, the share of the training scenes and the seed are values of the training config (`configs/training/<model>.yaml`), and the run records them with the dataset version. A source of randomness takes its seed from `movefree.learning.stream_seed(seed, name)`.
 - A model predicts the K − 2 inner waypoints; a path is built with `movefree.learning.paths_from_outputs`, which copies the start and the goal from the raw input.

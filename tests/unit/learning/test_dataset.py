@@ -31,6 +31,7 @@ from movefree.learning import (
     DatasetWorker,
     content_hash,
     discard_unfinished_arrays,
+    load_expert_paths,
     load_split,
     split_arrays,
     summarize_paths,
@@ -629,6 +630,28 @@ def test_shortest_path_per_class_can_be_selected_with_ties_to_the_lowest_seed(
     # The kept path of scene 0 on the left is the default one, not the tied one of seed 2.
     assert shortest.targets[0, -2].tolist() == [1.0, 0.5]
     assert len(shortest.inputs) == len(shortest.targets) == 4
+
+
+def test_every_stored_path_is_loaded_with_its_label_and_length_whatever_it_is_used_for(
+    dataset_dir: Path,
+) -> None:
+    expert = load_expert_paths(dataset_dir, "train")
+
+    # All four paths of the split, not one per class, and no number of waypoints.
+    everything = load_split(dataset_dir, "train", waypoints=5)
+    assert expert.scene_seeds.tolist() == [0, 0, 0, 1]
+    assert expert.planner_seeds.tolist() == [0, 1, 2, 0]
+    assert expert.passages[:, 0].tolist() == [0, 0, 2, 1]
+    assert np.array_equal(expert.inputs, everything.inputs)
+    assert expert.dataset_version == everything.dataset_version
+    # The length of a path in joint space: two segments of 1 rad each.
+    assert expert.lengths.tolist() == [2.0, 2.0, 2.0, 2.0]
+    assert load_expert_paths(dataset_dir, "test").lengths.tolist() == [2.0]
+    # A path that is too long for a target is still a path of the expert.
+    with pytest.raises(DatasetError, match="which a target of 2 cannot keep"):
+        load_split(dataset_dir, "train", waypoints=2)
+    with pytest.raises(DatasetError, match="has no split 'validation'"):
+        load_expert_paths(dataset_dir, "validation")
 
 
 def test_what_is_not_a_finished_dataset_is_not_loaded(dataset_dir: Path, tmp_path: Path) -> None:

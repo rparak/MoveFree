@@ -5,24 +5,33 @@ the validation split of its dataset, checks every target with the collision
 checker of the evaluation (``movefree.learning.load_training_data``), trains
 the model and stores it.
 
+A model is selected by its paths, not by its loss. Every few epochs, and after
+the last one, the model is asked for N candidate paths in every validation
+scene, and every path is judged as the benchmark judges the path of a planner
+(``movefree.learning.metrics``). The stored model is that of the epoch with
+the highest any-of-N success rate, the share of validation scenes with at
+least one successful path; a tie is broken by the per-sample success rate,
+then by the earlier epoch.
+
 The run folder under ``runs/`` holds the resolved configuration, the git
 commit, the environment, ``dataset_version.txt`` (the content hash and the
-folder name of the dataset), ``checkpoint.pt`` (the model after the last
-epoch, with its normalization) and, last, ``metrics.json`` with the losses of
-every epoch. An existing run is never overwritten. The data is loaded and
-checked before the folder is made, so a dataset that fails its check leaves
-no run behind.
+folder name of the dataset), ``checkpoint.pt`` (the selected model with its
+normalization and where it came from) and, last, ``metrics.json``: the losses
+of every epoch, the rates of every validation pass, the full validation of
+the selected model with the outcome of every scene, and the times. An existing
+run is never overwritten. The data is loaded and checked before the folder is
+made, so a dataset that fails its check leaves no run behind.
 
-A run on the CPU is deterministic: the initial weights and the order of the
-batches come from streams of the seed of the config, and PyTorch is asked for
-deterministic algorithms. Two runs of one config on one machine, with the same
-number of threads, give the same model; the number of threads is stored with
-the run. On ``cuda``, which is untested, PyTorch documents that deterministic
-algorithms need the environment variable ``CUBLAS_WORKSPACE_CONFIG``.
+A run on the CPU is deterministic: the initial weights, the order of the
+batches and the samples of the validation come from streams of the seed of
+the config, and PyTorch is asked for deterministic algorithms. Two runs of one
+config on one machine, with the same number of threads, give the same model;
+the number of threads is stored with the run. On ``cuda``, which is untested,
+PyTorch documents that deterministic algorithms need the environment variable
+``CUBLAS_WORKSPACE_CONFIG``.
 
-The losses are mean squared errors in normalized units. They are not what a
-model is judged by: the validation success rate, by which a model is selected,
-is measured on its paths with the collision checker.
+The losses are mean squared errors in normalized units and are reported for
+information.
 
 Usage:
     python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
@@ -36,17 +45,22 @@ import datetime
 import logging
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
+from movefree.bench.runs import METRICS_FILE, RunError, create_run, git_state, write_json
 from movefree.config import CollisionConfig, RobotConfig, TrainingConfig, load_config, to_data
 from movefree.learning import (
     DeviceError,
     EpochRecord,
+    MseModel,
     TrainingError,
+    TrainingResult,
+    ValidationReport,
+    Validator,
     build_mse_model,
     load_training_data,
     save_checkpoint,
@@ -65,29 +79,48 @@ logger = logging.getLogger("train")
 
 
 def summarize_training(
-    history: list[EpochRecord], *, parameters: int, loading_time: float, training_time: float
+    result: TrainingResult,
+    *,
+    parameters: int,
+    loading_time: float,
+    training_time: float,
+    validation_times: Sequence[float],
 ) -> dict:
-    """Condenses the epochs of a run into its metrics.
+    """Condenses a training into the metrics of its run.
 
     Args:
-        history: The record of every epoch, in their order; at least one.
+        result: The outcome of the training.
         parameters: Number of weights of the model.
         loading_time: Wall-clock time to load and check the data [s].
-        training_time: Wall-clock time of the training loop [s].
+        training_time: Wall-clock time of the training loop, with its
+            validation passes [s].
+        validation_times: Wall-clock time of every validation pass [s].
 
     Returns:
-        JSON-serializable metrics: the number of epochs and of weights, the
-        losses of the last epoch (the model that is stored), the epoch with
-        the lowest validation loss, for information, the two times, and the
-        losses of every epoch. Losses are in normalized units.
+        JSON-serializable metrics: the number of epochs and of weights;
+        ``selected``, the record of the selected epoch, whose model is
+        stored, with the full validation of that model
+        (``ValidationReport.summary``) and the outcome of every validation
+        scene; ``last_epoch``, the record of the last epoch, for information;
+        ``validation_passes`` with their number and their times; the loading
+        and training times; and the record of every epoch. Losses are in
+        normalized units.
     """
-    last = history[-1]
-    lowest = min(history, key=lambda record: record.validation_loss)
+    history = result.history
     return {
         "epochs": len(history),
         "parameters": parameters,
-        "stored_model": dataclasses.asdict(last),
-        "lowest_validation_loss": dataclasses.asdict(lowest),
+        "selected": {
+            **dataclasses.asdict(history[result.selected_epoch - 1]),
+            "validation": result.selected_report.summary(),
+            "scenes": result.selected_report.scene_records(),
+        },
+        "last_epoch": dataclasses.asdict(history[-1]),
+        "validation_passes": {
+            "count": len(validation_times),
+            "total_time_s": float(sum(validation_times)),
+            "mean_time_s": float(sum(validation_times) / len(validation_times)),
+        },
         "loading_time_s": loading_time,
         "training_time_s": training_time,
         "history": [dataclasses.asdict(record) for record in history],
@@ -143,6 +176,17 @@ def main(argv: list[str] | None = None) -> int:
             "paths": paths,
             "torch_threads": torch.get_num_threads(),
         }
+        # Before the run folder is made: the inputs of all stored validation paths are
+        # read here, and a dataset that fails leaves no run behind.
+        validator = Validator(
+            data.validation_expert,
+            robot,
+            collision,
+            REPO_ROOT,
+            training.validation.samples,
+            training.seed,
+        )
+        code = git_state(REPO_ROOT)
         run_dir = create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT)
     # Config, robot model and dataset errors are ValueErrors.
     except (OSError, RunError, DeviceError, ValueError) as err:
@@ -155,18 +199,42 @@ def main(argv: list[str] | None = None) -> int:
     model = build_mse_model(
         training.network, training.data.waypoints, data.normalization, training.seed, device
     )
+    validation_times: list[float] = []
+
+    def validate(candidate: MseModel) -> ValidationReport:
+        started = time.perf_counter()
+        report = validator(candidate)
+        validation_times.append(time.perf_counter() - started)
+        return report
 
     def log_epoch(record: EpochRecord) -> None:
+        rates = ""
+        if record.validation is not None:
+            rates = (
+                f", any-of-{training.validation.samples} success "
+                f"{record.validation['any_of_n_success']:.3f}, per-sample success "
+                f"{record.validation['per_sample_success']:.3f}, class coverage "
+                f"{record.validation['class_coverage']:.3f}"
+            )
         logger.info(
-            "epoch %d: train loss %.5f, validation loss %.5f",
+            "epoch %d: train loss %.5f, validation loss %.5f%s",
             record.epoch,
             record.train_loss,
             record.validation_loss,
+            rates,
         )
 
     started = time.perf_counter()
     try:
-        history = train(model, data, training.optimization, training.seed, log_epoch)
+        result = train(
+            model,
+            data,
+            training.optimization,
+            training.validation,
+            validate,
+            training.seed,
+            log_epoch,
+        )
     except TrainingError as err:
         # The folder stays without metrics.json: an unfinished run.
         logger.error("error: %s", err)
@@ -175,19 +243,31 @@ def main(argv: list[str] | None = None) -> int:
     save_checkpoint(
         run_dir / CHECKPOINT_FILE,
         model,
-        epoch=history[-1].epoch,
-        dataset_version=data.dataset_version,
+        epoch=result.selected_epoch,
+        validation=result.selected_report.rates(),
         training_config=to_data(training),
+        dataset_name=training.data.dataset,
+        dataset_version=data.dataset_version,
+        git_commit=code.commit,
+        work_tree_modified=code.modified,
     )
     metrics = summarize_training(
-        history,
+        result,
         parameters=sum(values.numel() for values in model.parameters()),
         loading_time=loading_time,
         training_time=training_time,
+        validation_times=validation_times,
     )
     write_json(run_dir / METRICS_FILE, metrics)
-    logger.info("stored model: %s", metrics["stored_model"])
-    logger.info("lowest validation loss: %s", metrics["lowest_validation_loss"])
+    selected = metrics["selected"]
+    logger.info(
+        "selected epoch %d of %d: %s",
+        selected["epoch"],
+        metrics["epochs"],
+        {key: value for key, value in selected["validation"].items() if key != "classes"},
+    )
+    logger.info("classes: %s", selected["validation"]["classes"])
+    logger.info("validation passes: %s", metrics["validation_passes"])
     logger.info("wrote %s", run_dir)
     return 0
 

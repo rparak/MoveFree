@@ -30,6 +30,7 @@ from movefree.learning import (
     Normalization,
     check_targets,
     first_scenes,
+    load_expert_paths,
     load_split,
     load_training_data,
     paths_from_outputs,
@@ -542,6 +543,11 @@ def test_training_data_holds_normalized_tensors_of_both_splits(
     train = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
     validation = load_split(data_dir / DATASET, "validation", waypoints=WAYPOINTS)
     assert data.dataset_version == train.dataset_version
+    # Every stored path of the validation split, for the validation of generated paths.
+    expert = load_expert_paths(data_dir / DATASET, "validation")
+    assert np.array_equal(data.validation_expert.inputs, expert.inputs)
+    assert np.array_equal(data.validation_expert.lengths, expert.lengths)
+    assert data.validation_expert.scene_seeds.tolist() == validation.scene_seeds.tolist()
     assert np.array_equal(data.train.paths.targets, train.targets)
     assert np.array_equal(data.validation.paths.inputs, validation.inputs)
     for split in (data.train, data.validation):
@@ -590,6 +596,9 @@ def test_training_data_follows_the_selection_the_share_and_the_number_of_waypoin
     assert not np.allclose(data.normalization.joint_mean, everything.normalization.joint_mean)
     assert len(data.train.targets) < len(everything.train.targets)
     assert data.train.targets.shape[1] == 18
+    # The expert paths of the validation scenes are all stored ones, whatever the selection.
+    assert len(data.validation_expert.scene_seeds) == len(everything.validation.paths.targets)
+    assert len(data.validation_expert.scene_seeds) >= len(data.validation.targets)
     # The validation split is selected the same way but used whole.
     assert sorted(set(data.validation.paths.scene_seeds.tolist())) == [6, 7]
     assert len(data.validation.targets) == len(

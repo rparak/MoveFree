@@ -8,12 +8,14 @@ import numpy as np
 import pytest
 import torch
 
-from movefree.config import NetworkConfig, OptimizationConfig
+from movefree.config import NetworkConfig, OptimizationConfig, ValidationConfig
 from movefree.learning import (
     CHECKPOINT_FORMAT,
     CheckpointError,
     MseModel,
+    SceneOutcome,
     TrainingData,
+    ValidationReport,
     build_mse_model,
     load_checkpoint,
     save_checkpoint,
@@ -22,7 +24,9 @@ from movefree.learning import (
 
 CPU = torch.device("cpu")
 WAYPOINTS = 10
+UNSOLVED = ValidationReport(1, (SceneOutcome(0, (False,), ("left",), ("left",), (), None, None),))
 TRAINING_CONFIG = {"model": "mse", "seed": 4, "data": {"waypoints": WAYPOINTS}}
+RATES = {"any_of_n_success": 0.25, "per_sample_success": 0.125, "class_coverage": 0.2}
 
 
 @pytest.fixture(scope="module")
@@ -30,12 +34,30 @@ def trained(arm3_training_data: TrainingData) -> MseModel:
     model = build_mse_model(
         NetworkConfig(hidden_sizes=(24, 12)), WAYPOINTS, arm3_training_data.normalization, 4, CPU
     )
-    train(model, arm3_training_data, OptimizationConfig(1e-3, 16, 3), seed=4)
+    train(
+        model,
+        arm3_training_data,
+        OptimizationConfig(1e-3, 16, 3),
+        ValidationConfig(samples=1, every_epochs=3),
+        lambda candidate: UNSOLVED,
+        seed=4,
+    )
     return model
 
 
+STORED = {
+    "epoch": 3,
+    "validation": RATES,
+    "training_config": TRAINING_CONFIG,
+    "dataset_name": "2026-12-01_1514_development",
+    "dataset_version": "abc123",
+    "git_commit": "0123456789abcdef0123456789abcdef01234567",
+    "work_tree_modified": False,
+}
+
+
 def save(path: Path, model: MseModel) -> None:
-    save_checkpoint(path, model, epoch=3, dataset_version="abc123", training_config=TRAINING_CONFIG)
+    save_checkpoint(path, model, **STORED)
 
 
 def test_stored_model_gives_the_same_paths_without_the_dataset(
@@ -46,8 +68,15 @@ def test_stored_model_gives_the_same_paths_without_the_dataset(
     checkpoint = load_checkpoint(tmp_path / "checkpoint.pt", CPU)
 
     model = checkpoint.model
-    assert (checkpoint.epoch, checkpoint.dataset_version) == (3, "abc123")
+    # Where the model came from: epoch and validation, config, dataset, code, PyTorch.
+    assert (checkpoint.epoch, checkpoint.validation) == (3, RATES)
     assert checkpoint.training_config == TRAINING_CONFIG
+    assert checkpoint.dataset_name == "2026-12-01_1514_development"
+    assert checkpoint.dataset_version == "abc123"
+    assert checkpoint.git_commit == "0123456789abcdef0123456789abcdef01234567"
+    assert checkpoint.work_tree_modified is False
+    assert checkpoint.torch_version == str(torch.__version__)
+    assert type(checkpoint.torch_version) is str
     assert not model.training
     assert model.network.hidden_sizes == (24, 12)
     assert (model.network.waypoints, model.network.dof) == (WAYPOINTS, 3)
@@ -78,15 +107,21 @@ def test_checkpoint_is_read_without_running_code_of_the_file(
         "dof": 3,
     }
     assert sorted(content) == [
+        "dataset_name",
         "dataset_version",
         "epoch",
         "format",
+        "git_commit",
         "model",
         "network",
         "normalization",
         "state",
+        "torch_version",
         "training_config",
+        "validation",
+        "work_tree_modified",
     ]
+    assert content["torch_version"] == str(torch.__version__)
 
 
 def test_checkpoint_is_never_overwritten(tmp_path: Path, trained: MseModel) -> None:
@@ -108,7 +143,7 @@ def test_what_is_not_a_checkpoint_of_this_format_is_refused(
     with pytest.raises(CheckpointError, match="cannot read .* as a checkpoint"):
         load_checkpoint(tmp_path / "text.pt", CPU)
     torch.save([1, 2, 3], tmp_path / "list.pt")
-    with pytest.raises(CheckpointError, match=r"list.pt: not a checkpoint of format 1"):
+    with pytest.raises(CheckpointError, match=r"list.pt: not a checkpoint of format 2"):
         load_checkpoint(tmp_path / "list.pt", CPU)
 
     save(tmp_path / "checkpoint.pt", trained)
@@ -116,7 +151,9 @@ def test_what_is_not_a_checkpoint_of_this_format_is_refused(
     not_finite = {name: values.clone() for name, values in content["state"].items()}
     next(iter(not_finite.values())).fill_(float("nan"))
     changes = {
-        "newer.pt": ({"format": CHECKPOINT_FORMAT + 1}, r"its format is 2"),
+        "newer.pt": ({"format": CHECKPOINT_FORMAT + 1}, r"its format is 3"),
+        # The format before this one, which lacked the commit and the PyTorch version.
+        "older.pt": ({"format": 1}, r"not a checkpoint of format 2 \(its format is 1\)"),
         "kind.pt": ({"model": "diffusion"}, "a model of the unknown kind 'diffusion'"),
         "sizes.pt": (
             {"network": content["network"] | {"hidden_sizes": [24, 13]}},
@@ -138,19 +175,38 @@ def test_what_is_not_a_checkpoint_of_this_format_is_refused(
             },
             "joint_std must be finite",
         ),
-        "epoch.pt": ({"epoch": "three"}, "the epoch must be an integer"),
-        "version.pt": ({"dataset_version": 7}, "the dataset version a string"),
-        "config.pt": ({"training_config": [1, 2]}, "the training config must be a mapping"),
+        "epoch.pt": ({"epoch": "three"}, "the value epoch must be of the type int"),
+        "true.pt": ({"epoch": True}, "the value epoch must be of the type int"),
+        "version.pt": ({"dataset_version": 7}, "dataset_version must be of the type str"),
+        "config.pt": ({"training_config": [1, 2]}, "training_config must be of the type dict"),
+        "commit.pt": ({"git_commit": None}, "git_commit must be of the type str"),
+        "modified.pt": ({"work_tree_modified": "no"}, "work_tree_modified must be of the type"),
+        "rates.pt": ({"validation": None}, "validation must be of the type dict"),
+        "no_rates.pt": ({"validation": {}}, "the validation must hold the rates"),
+        "nan_rate.pt": (
+            {"validation": RATES | {"any_of_n_success": float("nan")}},
+            "the validation must hold the rates",
+        ),
+        "large_rate.pt": (
+            {"validation": RATES | {"class_coverage": 1.5}},
+            "as numbers from 0 to 1",
+        ),
+        "other_rate.pt": (
+            {"validation": RATES | {"loss": 0.5}},
+            "the validation must hold the rates",
+        ),
+        "epoch_zero.pt": ({"epoch": 0}, "the epoch must be at least 1, got 0"),
         "weights.pt": ({"state": not_finite}, "the weights of the model are not all finite"),
     }
     for name, (change, message) in changes.items():
         torch.save(content | change, tmp_path / name)
         with pytest.raises(CheckpointError, match=message):
             load_checkpoint(tmp_path / name, CPU)
-    incomplete = {key: value for key, value in content.items() if key != "normalization"}
-    torch.save(incomplete, tmp_path / "incomplete.pt")
-    with pytest.raises(CheckpointError, match="the content is not what a checkpoint holds"):
-        load_checkpoint(tmp_path / "incomplete.pt", CPU)
+    for missing in ("normalization", "git_commit", "torch_version", "dataset_name"):
+        incomplete = {key: value for key, value in content.items() if key != missing}
+        torch.save(incomplete, tmp_path / f"without_{missing}.pt")
+        with pytest.raises(CheckpointError, match="the content is not what a checkpoint holds"):
+            load_checkpoint(tmp_path / f"without_{missing}.pt", CPU)
 
 
 @pytest.mark.parametrize(
@@ -160,15 +216,20 @@ def test_what_is_not_a_checkpoint_of_this_format_is_refused(
         {"training_config": {"robot": Path("robots/ur5e.yaml")}},
         {"training_config": {"learning_rate": np.float64(1e-3)}},
         {"epoch": np.int64(3)},
+        {"validation": {"any_of_n_success": np.float64(0.5)}},
         # Values that the checks of a checkpoint refuse.
         {"epoch": "three"},
         {"dataset_version": None},
+        {"git_commit": None},
+        {"epoch": 0},
+        {"validation": {}},
+        {"validation": RATES | {"per_sample_success": float("nan")}},
     ],
 )
 def test_content_that_could_not_be_loaded_again_is_not_written(
     tmp_path: Path, trained: MseModel, arguments: dict
 ) -> None:
-    stored = {"epoch": 3, "dataset_version": "abc123", "training_config": TRAINING_CONFIG}
+    stored = dict(STORED)
 
     with pytest.raises(CheckpointError, match="the content of a checkpoint cannot be stored"):
         save_checkpoint(tmp_path / "checkpoint.pt", trained, **(stored | arguments))
@@ -189,9 +250,7 @@ def test_plain_values_of_a_training_config_come_back_as_they_were(
         "deterministic": True,
     }
 
-    save_checkpoint(
-        tmp_path / "checkpoint.pt", trained, epoch=1, dataset_version="abc", training_config=config
-    )
+    save_checkpoint(tmp_path / "checkpoint.pt", trained, **(STORED | {"training_config": config}))
 
     assert load_checkpoint(tmp_path / "checkpoint.pt", CPU).training_config == config
 

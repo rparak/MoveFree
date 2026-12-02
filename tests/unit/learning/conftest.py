@@ -78,6 +78,10 @@ def arm3_training_data(
             for split in (data.train, data.validation)
             for name in ("inputs", "targets", "passages", "scene_seeds", "planner_seeds")
         ),
+        *(
+            getattr(data.validation_expert, name)
+            for name in ("inputs", "passages", "scene_seeds", "planner_seeds", "lengths")
+        ),
     ]
     for array in shared:
         array.flags.writeable = False

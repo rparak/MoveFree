@@ -35,6 +35,7 @@ def valid_training() -> dict:
         "device": "cpu",
         "network": {"hidden_sizes": [64, 32]},
         "optimization": {"learning_rate": 1.0e-3, "batch_size": 32, "epochs": 10},
+        "validation": {"samples": 8, "every_epochs": 5},
     }
 
 
@@ -57,6 +58,7 @@ def test_valid_training_config_is_loaded_and_survives_the_way_back() -> None:
     assert config.model == "mse"
     assert config.network.hidden_sizes == (64, 32)
     assert config.optimization == OptimizationConfig(learning_rate=1e-3, batch_size=32, epochs=10)
+    assert (config.validation.samples, config.validation.every_epochs) == (8, 5)
     assert from_dict(TrainingConfig, to_data(config)) == config
     for device in ("mps", "cuda"):
         assert from_dict(TrainingConfig, with_value(("device",), device)).device == device
@@ -89,6 +91,8 @@ def test_valid_training_config_is_loaded_and_survives_the_way_back() -> None:
         (("optimization", "learning_rate"), 0.0, "learning_rate must be positive"),
         (("optimization", "batch_size"), 0, "batch_size must be at least 1"),
         (("optimization", "epochs"), 0, "epochs must be at least 1"),
+        (("validation", "samples"), 0, "samples must be at least 1"),
+        (("validation", "every_epochs"), 0, "every_epochs must be at least 1"),
         (("device",), "gpu", "expected one of 'cpu', 'mps', 'cuda'"),
     ],
 )
@@ -109,7 +113,13 @@ def test_shipped_mse_config_holds_the_decided_defaults(repo_root: Path) -> None:
     assert config.data.train_scene_fraction == 1.0
     assert config.device == "cpu"
     assert config.model == "mse"
-    assert len(config.network.hidden_sizes) >= 1
+    # Three hidden layers of 512, learning rate 1e-3, batches of 128, 300 epochs: the
+    # starting values that the owner confirmed.
+    assert config.network.hidden_sizes == (512, 512, 512)
+    assert config.optimization == OptimizationConfig(1e-3, 128, 300)
+    # N = 8 for the any-of-N success rate, and a validation pass at least every 10 epochs.
+    assert config.validation.samples == 8
+    assert config.validation.every_epochs <= 10
     # The targets are checked with the margin of the evaluation.
     assert (configs / config.robot).is_file()
     assert load_config(configs / config.collision, CollisionConfig).safety_margin == 0.01

@@ -46,10 +46,16 @@ device: cpu
 network:
   hidden_sizes: [512, 512, 512]
 
-# Adam on minibatches. Starting values, tuned later. The model of the last
-# epoch is stored; the selection by validation success joins with the
-# validation metrics.
+# Adam on minibatches. Starting values, confirmed by the owner and tuned later.
 optimization:
   learning_rate: 1.0e-3
   batch_size: 128
   epochs: 300
+
+# Validation on the paths of the model, with the collision checker above. In
+# every validation scene the model is asked for `samples` candidate paths (N);
+# the model with the highest any-of-N success rate is stored. A pass runs after
+# every `every_epochs` epochs and after the last one.
+validation:
+  samples: 8
+  every_epochs: 10

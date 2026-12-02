@@ -4,18 +4,23 @@ A model is a ``torch.nn.Module`` with a ``loss(inputs, targets)`` in
 normalized units. The loop is plain minibatch training with Adam: every epoch
 visits every training path once, in an order drawn from the batch-order
 stream of the seed of the run, and ends with the loss on the validation paths.
+Every few epochs the paths of the model are validated
+(``movefree.learning.metrics``), and the model of the best of these epochs is
+the one that the training returns.
 """
 
 from __future__ import annotations
 
+import copy
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import torch
 
-from movefree.config import NetworkConfig, OptimizationConfig
+from movefree.config import NetworkConfig, OptimizationConfig, ValidationConfig
 from movefree.learning.data import Normalization, TrainingData
+from movefree.learning.metrics import ValidationReport, selection_key
 from movefree.learning.models import MseModel, PathNetwork
 from movefree.learning.runtime import stream_seed
 from movefree.scenes import encoding_size
@@ -33,18 +38,38 @@ class TrainingError(RuntimeError):
 
 @dataclass(frozen=True)
 class EpochRecord:
-    """The losses of one epoch, in normalized units.
+    """What one epoch gave.
 
     Attributes:
         epoch: Number of the epoch, from 1.
         train_loss: Mean of the loss over the training paths during the
-            epoch, while the weights were changing.
-        validation_loss: Loss on the validation paths after the epoch.
+            epoch, while the weights were changing, in normalized units.
+        validation_loss: Loss on the validation paths after the epoch, in
+            normalized units.
+        validation: The rates of the validation pass after the epoch
+            (``ValidationReport.rates``), or ``None`` for an epoch without one.
     """
 
     epoch: int
     train_loss: float
     validation_loss: float
+    validation: Mapping[str, float] | None
+
+
+@dataclass(frozen=True, eq=False)
+class TrainingResult:
+    """The outcome of a training.
+
+    Attributes:
+        history: One record per epoch.
+        selected_epoch: The epoch whose model was selected; the model holds
+            its weights when the training returns.
+        selected_report: The validation pass of that epoch.
+    """
+
+    history: list[EpochRecord]
+    selected_epoch: int
+    selected_report: ValidationReport
 
 
 def build_mse_model(
@@ -84,22 +109,34 @@ def train(
     model: MseModel,
     data: TrainingData,
     optimization: OptimizationConfig,
+    validation: ValidationConfig,
+    validate: Callable[[MseModel], ValidationReport],
     seed: int,
     on_epoch: Callable[[EpochRecord], None] | None = None,
-) -> list[EpochRecord]:
-    """Trains a model on the training paths and measures it on the validation paths.
+) -> TrainingResult:
+    """Trains a model and selects the epoch whose paths do best on the validation scenes.
+
+    A validation pass runs after every ``validation.every_epochs`` epochs and
+    after the last one. The selected epoch is the one with the highest
+    any-of-N success rate; a tie is broken by the per-sample success rate and
+    then by the earlier epoch (``movefree.learning.selection_key``). The loss
+    selects nothing.
 
     Args:
-        model: The model, on the device of the data. It is trained in place
-            and left in evaluation mode.
+        model: The model, on the device of the data. It is trained in place;
+            when the training returns it holds the weights of the selected
+            epoch and is in evaluation mode.
         data: The data of the run.
         optimization: Learning rate, batch size and number of epochs.
+        validation: How often a validation pass runs.
+        validate: Runs one validation pass of the model, for example a
+            ``movefree.learning.Validator``.
         seed: Seed of the run; the order of the batches comes from its
             batch-order stream.
         on_epoch: Called with the record of every epoch as soon as it is done.
 
     Returns:
-        One record per epoch.
+        The records of the epochs, the selected epoch and its validation pass.
 
     Raises:
         TrainingError: If the training or the validation loss of an epoch is
@@ -110,7 +147,8 @@ def train(
     generator = torch.Generator().manual_seed(stream_seed(seed, BATCH_ORDER_STREAM))
     inputs, targets = data.train.inputs, data.train.targets
     count = len(inputs)
-    records = []
+    history = []
+    selected: tuple[int, ValidationReport, dict[str, torch.Tensor]] | None = None
     for epoch in range(1, optimization.epochs + 1):
         model.train()
         order = torch.randperm(count, generator=generator).to(inputs.device)
@@ -125,13 +163,25 @@ def train(
         model.eval()
         with torch.no_grad():
             validation_loss = model.loss(data.validation.inputs, data.validation.targets).item()
-        record = EpochRecord(epoch, summed / count, validation_loss)
-        if not (math.isfinite(record.train_loss) and math.isfinite(record.validation_loss)):
+        train_loss = summed / count
+        if not (math.isfinite(train_loss) and math.isfinite(validation_loss)):
             raise TrainingError(
-                f"the training diverged in epoch {epoch}: train loss {record.train_loss}, "
-                f"validation loss {record.validation_loss}"
+                f"the training diverged in epoch {epoch}: train loss {train_loss}, "
+                f"validation loss {validation_loss}"
             )
-        records.append(record)
+        rates = None
+        if epoch % validation.every_epochs == 0 or epoch == optimization.epochs:
+            report = validate(model)
+            rates = report.rates()
+            # Strictly better only: of two equal epochs the earlier one is kept.
+            if selected is None or selection_key(report) > selection_key(selected[1]):
+                selected = (epoch, report, copy.deepcopy(model.state_dict()))
+        record = EpochRecord(epoch, train_loss, validation_loss, rates)
+        history.append(record)
         if on_epoch is not None:
             on_epoch(record)
-    return records
+    # The last epoch always has a pass, so an epoch is selected.
+    selected_epoch, selected_report, selected_state = selected
+    model.load_state_dict(selected_state)
+    model.eval()
+    return TrainingResult(history, selected_epoch, selected_report)

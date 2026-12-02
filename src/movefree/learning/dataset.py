@@ -738,36 +738,13 @@ def load_split(
             that the manifest records, or a selected path has more than
             ``waypoints`` waypoints.
     """
-    dataset_dir = Path(dataset_dir)
     if selection not in SELECTIONS:
         raise DatasetError(f"selection must be one of {', '.join(SELECTIONS)}, got {selection!r}")
     if isinstance(waypoints, bool) or not isinstance(waypoints, int) or waypoints < _MIN_WAYPOINTS:
         raise DatasetError(
             f"waypoints must be an integer of at least {_MIN_WAYPOINTS}, got {waypoints!r}"
         )
-    try:
-        manifest = json.loads((dataset_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
-    except FileNotFoundError as err:
-        raise DatasetError(
-            f"{dataset_dir} is not a finished dataset: {MANIFEST_FILE} is missing"
-        ) from err
-    except (OSError, ValueError) as err:
-        raise DatasetError(f"cannot read the manifest of {dataset_dir}: {err}") from err
-    try:
-        entries, version = manifest["splits"], manifest["content_hash"]
-        if split not in entries:
-            raise DatasetError(f"{dataset_dir} has no split {split!r}; it has {', '.join(entries)}")
-        entry = entries[split]
-        split_file, split_hash = dataset_dir / entry["file"], entry["content_hash"]
-    except (KeyError, TypeError) as err:
-        raise DatasetError(f"the manifest of {dataset_dir} is not that of a dataset") from err
-    try:
-        with np.load(split_file) as stored:
-            arrays = {name: stored[name] for name in stored.files}
-    except (OSError, ValueError) as err:
-        raise DatasetError(f"cannot read {split_file}: {err}") from err
-    if content_hash(arrays) != split_hash:
-        raise DatasetError(f"{split_file} does not have the content that the manifest records")
+    arrays, version = _read_split(dataset_dir, split)
     offsets = arrays["waypoint_offsets"]
     keep = np.ones(len(arrays["scene_seeds"]), dtype=bool)
     if selection != "all":
@@ -812,6 +789,104 @@ def load_split(
         passages=arrays["passages"][keep],
         scene_seeds=arrays["scene_seeds"][keep],
         planner_seeds=arrays["planner_seeds"][keep],
+        dataset_version=version,
+    )
+
+
+def _read_split(dataset_dir: Path, split: str) -> tuple[dict[str, np.ndarray], str]:
+    """Reads the arrays of one split of a finished dataset and checks them against the manifest.
+
+    Returns:
+        The arrays by name, and the content hash of the dataset.
+
+    Raises:
+        DatasetError: If the folder is not a finished dataset, it has no such
+            split, or the file of the split does not have the content that the
+            manifest records.
+    """
+    dataset_dir = Path(dataset_dir)
+    try:
+        manifest = json.loads((dataset_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError as err:
+        raise DatasetError(
+            f"{dataset_dir} is not a finished dataset: {MANIFEST_FILE} is missing"
+        ) from err
+    except (OSError, ValueError) as err:
+        raise DatasetError(f"cannot read the manifest of {dataset_dir}: {err}") from err
+    try:
+        entries, version = manifest["splits"], manifest["content_hash"]
+        if split not in entries:
+            raise DatasetError(f"{dataset_dir} has no split {split!r}; it has {', '.join(entries)}")
+        entry = entries[split]
+        split_file, split_hash = dataset_dir / entry["file"], entry["content_hash"]
+    except (KeyError, TypeError) as err:
+        raise DatasetError(f"the manifest of {dataset_dir} is not that of a dataset") from err
+    try:
+        with np.load(split_file) as stored:
+            arrays = {name: stored[name] for name in stored.files}
+    except (OSError, ValueError) as err:
+        raise DatasetError(f"cannot read {split_file}: {err}") from err
+    if content_hash(arrays) != split_hash:
+        raise DatasetError(f"{split_file} does not have the content that the manifest records")
+    return arrays, version
+
+
+@dataclass(frozen=True, eq=False)
+class ExpertPaths:
+    """Every stored path of one split, without targets: what the expert found in each scene.
+
+    Attributes:
+        inputs: Scene encodings, shape ``(n, 39)``; the rows of one scene are equal.
+        passages: Homotopy labels as indices into ``PASSAGE_NAMES``, shape
+            ``(n, 3)``; ``EMPTY_SLOT`` for an obstacle slot without an obstacle.
+        scene_seeds: Scene seed of every path, shape ``(n,)``.
+        planner_seeds: Planner seed of every path, shape ``(n,)``.
+        lengths: Length of every path in joint space, shape ``(n,)`` [rad].
+        dataset_version: Content hash of the dataset the split belongs to.
+    """
+
+    inputs: np.ndarray
+    passages: np.ndarray
+    scene_seeds: np.ndarray
+    planner_seeds: np.ndarray
+    lengths: np.ndarray
+    dataset_version: str
+
+
+def load_expert_paths(dataset_dir: Path, split: str) -> ExpertPaths:
+    """Loads every stored path of one split of a finished dataset, with its label and length.
+
+    Nothing is selected and no target is made, so the result does not depend
+    on a number of waypoints: it is what the paths of a model are compared
+    with, the homotopy classes that the expert found in each scene and the
+    lengths of its paths.
+
+    Args:
+        dataset_dir: Folder of the dataset.
+        split: Name of the split.
+
+    Returns:
+        The paths, ordered by scene seed and planner seed.
+
+    Raises:
+        DatasetError: If the folder is not a finished dataset, it has no such
+            split, or the file of the split does not have the content that the
+            manifest records.
+    """
+    arrays, version = _read_split(dataset_dir, split)
+    offsets = arrays["waypoint_offsets"]
+    lengths = np.array(
+        [
+            path_length(arrays["waypoints"][offsets[row] : offsets[row + 1]])
+            for row in range(len(offsets) - 1)
+        ]
+    )
+    return ExpertPaths(
+        inputs=arrays["inputs"],
+        passages=arrays["passages"],
+        scene_seeds=arrays["scene_seeds"],
+        planner_seeds=arrays["planner_seeds"],
+        lengths=lengths,
         dataset_version=version,
     )
 

@@ -1,9 +1,24 @@
 """The checkpoint of a trained model: one file format for every kind of model.
 
-A checkpoint holds the kind of the model, the sizes of its network, its
-weights, the normalization of the data it was trained on, and where it came
-from: the version of the dataset, the training config and the epoch. With it a
-model can be built again without the dataset.
+A checkpoint holds everything that is needed to build a model again without
+its dataset, and to tell where it came from:
+
+* ``format``: the version of this file format;
+* ``model``: the kind of the model;
+* ``network``: the sizes of its network, among them the number K of waypoints
+  of a path and the number of joints;
+* ``state``: the weights;
+* ``normalization``: the normalization of the data the model was trained on,
+  in float64;
+* ``epoch``: the epoch after which the model was stored, the selected one;
+* ``validation``: the rates of the validation pass of that epoch;
+* ``training_config``: the whole training config of the run as plain data,
+  among it the seed, the path selection, the share of the training scenes,
+  the network size and the optimization;
+* ``dataset_name`` and ``dataset_version``: the folder of the dataset and its
+  content hash;
+* ``git_commit`` and ``work_tree_modified``: the code of the run;
+* ``torch_version``: the version of PyTorch that wrote the file.
 
 The file is written with ``torch.save`` and holds tensors and plain values
 only, so it is read with ``weights_only=True``, which runs no code of the file.
@@ -22,13 +37,29 @@ import numpy as np
 import torch
 
 from movefree.learning.data import Normalization
+from movefree.learning.metrics import RATE_NAMES
 from movefree.learning.models import MseModel, PathNetwork
 from movefree.scenes import SLOT_GEOMETRY
 
-CHECKPOINT_FORMAT = 1
-"""Version of the checkpoint file; another version is refused."""
+CHECKPOINT_FORMAT = 2
+"""Version of the checkpoint file; another version is refused.
+
+Format 1 lacked the git commit, the PyTorch version, the name of the dataset
+and the validation rates.
+"""
 
 _NORMALIZATION_FIELDS = ("joint_mean", "joint_std", "obstacle_mean", "obstacle_std")
+# What a checkpoint says about where its model came from, with the type of every value.
+_PROVENANCE_TYPES: dict[str, type] = {
+    "epoch": int,
+    "validation": dict,
+    "training_config": dict,
+    "dataset_name": str,
+    "dataset_version": str,
+    "git_commit": str,
+    "work_tree_modified": bool,
+    "torch_version": str,
+}
 # Number of lengths of an obstacle that are normalized: its position and its size.
 _OBSTACLE_VALUES = SLOT_GEOMETRY.stop - SLOT_GEOMETRY.start
 
@@ -44,14 +75,24 @@ class Checkpoint:
     Attributes:
         model: The model, in evaluation mode.
         epoch: Number of the epoch after which the model was stored.
-        dataset_version: Content hash of the dataset the model was trained on.
+        validation: The rates of the validation pass of that epoch.
         training_config: The training config of the run as plain data.
+        dataset_name: Folder name of the dataset the model was trained on.
+        dataset_version: Content hash of that dataset.
+        git_commit: Commit of the code that trained the model.
+        work_tree_modified: Whether the work tree differed from that commit.
+        torch_version: Version of PyTorch that wrote the checkpoint.
     """
 
     model: MseModel
     epoch: int
-    dataset_version: str
+    validation: Mapping[str, float]
     training_config: Mapping[str, Any]
+    dataset_name: str
+    dataset_version: str
+    git_commit: str
+    work_tree_modified: bool
+    torch_version: str
 
 
 def save_checkpoint(
@@ -59,8 +100,12 @@ def save_checkpoint(
     model: MseModel,
     *,
     epoch: int,
-    dataset_version: str,
+    validation: Mapping[str, float],
     training_config: Mapping[str, Any],
+    dataset_name: str,
+    dataset_version: str,
+    git_commit: str,
+    work_tree_modified: bool,
 ) -> None:
     """Writes a model to a new file.
 
@@ -71,9 +116,13 @@ def save_checkpoint(
         path: The file; it must not exist.
         model: The model.
         epoch: Number of the epoch after which the model is stored.
-        dataset_version: Content hash of the dataset the model was trained on.
+        validation: The rates of the validation pass of that epoch.
         training_config: The training config of the run as plain data
             (``movefree.config.to_data``).
+        dataset_name: Folder name of the dataset the model was trained on.
+        dataset_version: Content hash of that dataset.
+        git_commit: Commit of the code of the run.
+        work_tree_modified: Whether the work tree differed from that commit.
 
     Raises:
         CheckpointError: If the file exists already, or the content holds a
@@ -98,8 +147,14 @@ def save_checkpoint(
             for field in _NORMALIZATION_FIELDS
         },
         "epoch": epoch,
-        "dataset_version": dataset_version,
+        "validation": dict(validation),
         "training_config": dict(training_config),
+        "dataset_name": dataset_name,
+        "dataset_version": dataset_version,
+        "git_commit": git_commit,
+        "work_tree_modified": work_tree_modified,
+        # A plain string: torch.__version__ is an object that is not read back without pickle.
+        "torch_version": str(torch.__version__),
     }
     buffer = io.BytesIO()
     try:
@@ -145,9 +200,7 @@ def load_checkpoint(path: Path, device: torch.device) -> Checkpoint:
     # Outside the checks above: an error of the device is not an error of the file.
     return Checkpoint(
         model=model.to(device).eval(),
-        epoch=content["epoch"],
-        dataset_version=content["dataset_version"],
-        training_config=content["training_config"],
+        **{field: content[field] for field in _PROVENANCE_TYPES},
     )
 
 
@@ -165,14 +218,23 @@ def _model_of(content: object) -> MseModel:
     if content.get("model") != MseModel.kind:
         raise CheckpointError(f"a model of the unknown kind {content.get('model')!r}")
     try:
-        epoch, version = content["epoch"], content["dataset_version"]
-        if isinstance(epoch, bool) or not isinstance(epoch, int) or not isinstance(version, str):
+        for field, expected in _PROVENANCE_TYPES.items():
+            value = content[field]
+            # A boolean is an integer for Python; an epoch is not a boolean.
+            if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
+                raise CheckpointError(
+                    f"the value {field} must be of the type {expected.__name__}, got {value!r}"
+                )
+        if content["epoch"] < 1:
+            raise CheckpointError(f"the epoch must be at least 1, got {content['epoch']}")
+        rates = content["validation"]
+        if sorted(rates) != sorted(RATE_NAMES) or not all(
+            isinstance(rate, float) and 0.0 <= rate <= 1.0 for rate in rates.values()
+        ):
             raise CheckpointError(
-                f"the epoch must be an integer and the dataset version a string, "
-                f"got {epoch!r} and {version!r}"
+                f"the validation must hold the rates {', '.join(RATE_NAMES)} as numbers "
+                f"from 0 to 1, got {rates!r}"
             )
-        if not isinstance(content["training_config"], dict):
-            raise CheckpointError("the training config must be a mapping")
         sizes = content["network"]
         # The weights that are drawn here are replaced by the stored ones.
         network = PathNetwork(

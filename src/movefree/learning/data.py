@@ -40,12 +40,19 @@ import torch
 
 from movefree.collision import CollisionChecker
 from movefree.config import MAX_OBSTACLES, CollisionConfig, RobotConfig, TrainingDataConfig
-from movefree.learning.dataset import DatasetError, DatasetSplit, load_split
+from movefree.learning.dataset import (
+    DatasetError,
+    DatasetSplit,
+    ExpertPaths,
+    load_expert_paths,
+    load_split,
+)
 from movefree.robots import RobotModel
 from movefree.scenes import (
     SLOT_FLAG,
     SLOT_GEOMETRY,
     SLOT_SIZE,
+    Scene,
     build_scene_model,
     decode_scene,
     encoding_size,
@@ -189,15 +196,83 @@ class TrainingData:
 
     Attributes:
         train: The paths the model is fitted to.
-        validation: The paths the model is validated on.
+        validation: The paths of the validation split that are selected like
+            the training paths; the validation loss is measured on them.
+        validation_expert: Every stored path of the validation split, whatever
+            the selection: the scenes that the validation metrics are measured
+            on, with the homotopy classes that the expert found in each and
+            the lengths of its paths.
         normalization: The normalization, fitted to the training paths.
         dataset_version: Content hash of the dataset.
     """
 
     train: TensorSplit
     validation: TensorSplit
+    validation_expert: ExpertPaths
     normalization: Normalization
     dataset_version: str
+
+
+@dataclass(frozen=True, eq=False)
+class RebuiltScene:
+    """A scene that is rebuilt from its encoding, with what is needed to check paths in it.
+
+    Attributes:
+        scene: The scene: start, goal and obstacles, in the order of the slots.
+        model: The collision model of the scene.
+        robot: Binding of the robot to that model.
+        checker: Collision checker of the evaluation for the scene.
+    """
+
+    scene: Scene
+    model: mujoco.MjModel
+    robot: RobotModel
+    checker: CollisionChecker
+
+
+def base_position_of(robot: RobotConfig, root: Path) -> np.ndarray:
+    """Origin of the base of a robot in the world frame [m], which encodings are relative to.
+
+    Args:
+        robot: Robot config.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+
+    Returns:
+        The position, shape ``(3,)``.
+    """
+    empty = build_scene_model(robot, (), root)
+    data = mujoco.MjData(empty)
+    mujoco.mj_kinematics(empty, data)
+    return data.xpos[RobotModel.from_model(empty, robot).base_body_id].copy()
+
+
+def rebuild_scene(
+    scene_input: np.ndarray,
+    base_position: np.ndarray,
+    robot: RobotConfig,
+    collision: CollisionConfig,
+    root: Path,
+) -> RebuiltScene:
+    """Rebuilds the scene of an encoding, the scene that a model is given.
+
+    Args:
+        scene_input: Raw scene encoding, shape ``(encoding size,)``.
+        base_position: Origin of the robot base in the world frame [m]
+            (``base_position_of``).
+        robot: Robot config.
+        collision: Parameters of the collision checker of the evaluation.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+
+    Returns:
+        The scene with its collision model and checker.
+
+    Raises:
+        ValueError: If the array is not the encoding of a scene.
+    """
+    scene = decode_scene(scene_input, base_position)
+    model = build_scene_model(robot, scene.obstacles, root)
+    binding = RobotModel.from_model(model, robot)
+    return RebuiltScene(scene, model, binding, CollisionChecker(model, binding, collision))
 
 
 def paths_from_outputs(
@@ -303,10 +378,7 @@ def check_targets(
             f"the targets of the split {name!r} have {split.targets.shape[-1]} joints, "
             f"the robot {robot.name!r} has {dof}"
         )
-    empty = build_scene_model(robot, (), root)
-    data = mujoco.MjData(empty)
-    mujoco.mj_kinematics(empty, data)
-    base_position = data.xpos[RobotModel.from_model(empty, robot).base_body_id].copy()
+    base_position = base_position_of(robot, root)
 
     failures = []
     checked_input = checker = None
@@ -321,14 +393,12 @@ def check_targets(
         # The rows of a scene follow one another: its checker is built once.
         if checker is None or not np.array_equal(scene_input, checked_input):
             try:
-                scene = decode_scene(scene_input, base_position)
+                checker = rebuild_scene(scene_input, base_position, robot, collision, root).checker
             except ValueError as err:
                 raise DatasetError(
                     f"the input of a path of the split {name!r} is not the encoding of a "
                     f"scene ({seeds}): {err}"
                 ) from err
-            model = build_scene_model(robot, scene.obstacles, root)
-            checker = CollisionChecker(model, RobotModel.from_model(model, robot), collision)
             checked_input = scene_input
         if not np.all(np.isfinite(target)):
             reason = "has values that are not finite"
@@ -400,6 +470,7 @@ def load_training_data(
     return TrainingData(
         train=_tensors(train, normalization, device),
         validation=_tensors(validation, normalization, device),
+        validation_expert=load_expert_paths(dataset_dir, config.validation_split),
         normalization=normalization,
         dataset_version=train.dataset_version,
     )
