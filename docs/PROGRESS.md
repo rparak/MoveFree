@@ -2,7 +2,7 @@
 Updated: 2026-12-02
 
 ## Current phase
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. No model code is written yet: the plan of the phase and four questions are with the owner (see "Next step"). Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02); one point of the answers is open, the representative of a homotopy class (see "Open points"). No model code is written yet; step 1 is next. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ## Phases
 | Phase | Status | Note |
@@ -10,7 +10,7 @@ Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on th
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
-| 3. IL models | in progress | branch `phase-3-il-models`; the CI workflow is changed and has not run yet; no model code |
+| 3. IL models | in progress | branch `phase-3-il-models`; the decisions and the plan of the phase are recorded; step 1 of 7 is next; no model code; the changed CI workflow runs when the owner pushes the branch |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
@@ -280,20 +280,37 @@ Times are UTC on 2 December 2026; a run is named by its number in the workflow "
 - The earlier runs of the branch, #6 to #9 on 1 December: on ubuntu-latest two unit tests and one integration test failed in runs #6 and #7 (commit `6384199`), for two causes. The runners installed MuJoCo 4.1.0, which no longer shows the distance issue that two tests pin (fixed by the pin `mujoco==4.0.1`, `0051f3e`), and a camera fit of a degenerate scene came out on the other side of zero by rounding (fixed in `7f49546`). With both fixes every Linux job of runs #8 and #9 passed; their macOS jobs never got a runner.
 
 ## Done in the last session
-- Phase 2 closed: merged by the owner as `4f06258`; the status of its CI runs read from the runs and their logs and recorded above.
-- The branch `phase-3-il-models` made from `main` at `4f06258`.
-- CI workflow (`.github/workflows/ci.yml`): a run on `main` is not cancelled in progress, and the concurrency group names the event; the pip cache is an explicit cache step whose key names the OS version. Both are recorded in `docs/DECISIONS.md` (2026-12-02). Neither has run on GitHub yet, see "Open points".
-- A plan of phase 3 and its open questions given to the owner; no model code.
+- The owner's decisions on phase 3 recorded in `docs/DECISIONS.md` (five entries of 2026-12-02): the development dataset first, with a learning curve before tuning; K = 16 with a check of every target at load time; one path per homotopy class per scene as the default; one data module, training loop, metrics module and checkpoint format for both models, with `sample(x, n, seed)`; the K − 2 inner waypoints as the output of a model, and path length relative to the expert in place of the distance to the goal.
+- `docs/PROJECT.md` ("IL Models", the Training paragraph) says the same as the last of these.
+- The event name in the CI concurrency group is confirmed by the owner; "to be confirmed" is gone from the entry of 2026-12-02.
+- `docs/BACKLOG.md`: data augmentation by rotating a scene about the base axis.
 
 ## Open points
-- The changed workflow has not run: a workflow cannot be run locally, and the branch is not pushed. Checked locally: the file parses as YAML, and the shell step that reads the OS version gives `26` on the development machine. Not checked: that GitHub accepts the file, that the cache steps restore and save as intended, and that `toppra` builds from source on `macos-15`, which the first run with the new key has to do, since no cache has the new key. The first push of this branch shows all three. `toppra` is then built once more in the first run of the pull request and in the first run on `main`, on each system: a cache is visible only on the ref that saved it and on refs based on it, and `main` has no cache with the new key until this workflow is merged.
-- The event name in the concurrency group was added on a question of the owner and is to be confirmed (`docs/DECISIONS.md`, 2026-12-02).
+- **The representative of a homotopy class (decision 3 of the owner on phase 3).** The owner named the shortest path in joint space, ties broken by the lowest seed. "A dataset stores every solved path; which paths are used is chosen at load time" (`docs/DECISIONS.md`, 2026-11-30) and `movefree.learning.load_split` take the path with the lowest planner seed, and the tests of `load_split` pin that. The two rules pick different paths in 871 of the 1,751 classes of the development dataset (throwaway count, not a stored run). Nothing is changed: the rule of 2026-11-30 stands until the owner confirms that the new rule replaces it. The change is then one decision entry, the selection in `load_split` and its tests; the stored dataset does not change, since paths are selected at load time. What a run computes from the selected paths changes with the rule: the normalization, the targets that are checked at load time, and the smallest K that can be loaded (8 with the lowest seed; 9 with the shortest path, counted by the review).
+- The changed CI workflow has not run as far as this repository knows: a workflow cannot be run locally. The owner pushes `phase-3-il-models` before step 1, and the work does not wait for the result. Checked locally: the file parses as YAML, and the shell step that reads the OS version gives `26` on the development machine. Not checked: that GitHub accepts the file, that the cache steps restore and save as intended, and that `toppra` builds from source on `macos-15`, which the first run with the new key has to do, since no cache has the new key. `toppra` is then built once more in the first run of the pull request and in the first run on `main`, on each system: a cache is visible only on the ref that saved it and on refs based on it, and `main` has no cache with the new key until this workflow is merged.
 - The owner has not seen the last version of the README animation, and its last step, the refinement of the palette, was checked by measurements and tests but not by another review (`docs/DECISIONS.md`, 2026-12-01, the last entry on the palette). A light blue cast on the grey links is left.
 - A throwaway measurement of a review, not stored as a run and not acted on: a trajectory of a noisy path with many waypoints can need more than the 2 % reserve of TOPP-RA and is then slowed down as a whole, which is no longer time-optimal (40 waypoints with 2 mrad of jitter: 6 of 60 on the UR5e limits). None of the 200 trajectories of the evaluation run was slowed down. This matters for paths of a learned model.
 
 ## Next step
-- Owner: answer the open questions of phase 3: the size of the first training dataset, the value of K, training on all paths or on one path per class per scene, and how the MSE baseline and the CVAE share code. Push `phase-3-il-models` when convenient; the first push shows whether the changed workflow runs.
-- Then phase 3, in this order unless the owner decides otherwise: the model input and target as tensors with their normalization, the MSE baseline and its training script on the development dataset, the validation metrics (collision-free share, distance to the goal, coverage of the classes), the CVAE, tuning. On the owner's word the final dataset and the final test and OOD sets from scene seed 100,000 on (not generated yet), and a repeat of the baseline evaluation on a quiet machine. Procedures: `.claude/skills/experiments/SKILL.md`.
+The plan of phase 3, set by the owner on 2026-12-02: seven steps, each reviewed by the reviewer agent and committed on its own. Decisions: `docs/DECISIONS.md` (2026-12-02); procedures: `.claude/skills/experiments/SKILL.md`. The steps are the owner's; what the notes below the list name was placed or carried over by the session.
+
+1. **Training config and data tensors** (next): `configs/training/*.yaml` with typed dataclasses, one file per model; normalization of the inputs and of the joint angles; seeds; the device, CPU by default for deterministic runs, with MPS as an option of the config; The torch version is pinned. In CI the CPU-only wheel is installed on Linux, and its effect on the pip cache is checked.
+2. **MSE baseline and `scripts/train.py`**, with run folders that record the dataset version.
+3. **Validation metrics** with the shared checker at 0.01 m. The validation success rate is defined explicitly and recorded as a decision: the per-sample success rate and the any-of-N success rate for a fixed N from the config are both reported; the model is selected by any-of-N, not by the loss; for C4 the MSE baseline is reported against the CVAE at n = 1 and at n = N. Every metric is computed per scene, each validation scene counted once, whatever the number of its paths in the dataset. Success and class coverage are reported per homotopy class, "under" in particular.
+4. **Picture of the MSE problem:** an averaged path through the box.
+5. **CVAE:** encoder, decoder, β · KL, sampling from the prior, a check for posterior collapse.
+6. **Tuning on the development dataset**, after the learning curve on 25 / 50 / 100 % of the training scenes, on which the owner decides whether a larger set is generated first. With one config switch for the parametrization of the target: offsets from the straight joint-space line from start to goal instead of absolute joint angles; not the default, compared once.
+7. **Final dataset and full training:** only on the owner's word.
+
+Notes of the session, not part of the owner's plan:
+
+- Step 1 also holds the check of every target at load time for the configured K (decision 2 of the owner, which names no step).
+- The CPU-only wheel is already installed in CI on Linux, in both jobs, since phase 0 (`.github/workflows/ci.yml`: `pip install torch --index-url https://download.pytorch.org/whl/cpu`, without a version). What step 1 adds is that this install follows the pin of `pyproject.toml`, without which the install of MoveFree would replace a CPU wheel of another version by the default wheel, and the check of the pip cache.
+- The comparison of training on all paths (decision 3 of the owner, which names no step) fits into step 6 for both models, and again into step 7 on the final dataset.
+- Carried over from the status before this plan: the final test and OOD sets start at scene seed 100,000 and are not generated yet, and the baseline evaluation is to be repeated on a quiet machine before its times are used for C2.
+- `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`) and no place for the shared metrics module; it is updated with the steps that add the files.
+
+- Owner: confirm or change the representative of a homotopy class (see "Open points"); push `phase-3-il-models`.
 
 ## Known issues
 - 8 of 1,000 OOD scenes (seeds 0–999) are unsolved by RRT-Connect, also with 200,000 samples (`runs/2026-12-01_1805_long_search_ood_unsolved`), without a proof that they cannot be solved; they stay in the set and count as failures of every method, which caps the OOD success rate on these seeds at 99.2 % (`docs/DECISIONS.md`, 2026-12-01).

@@ -126,7 +126,7 @@ The main model is a CVAE; MSE regression serves as a baseline that exposes the p
 - **Inference:** the encoder is discarded, `z` is sampled from a standard normal distribution, and the decoder returns a path. Different `z` values yield different homotopy classes.
 - **Risk:** posterior collapse (the decoder ignores `z` and all samples are identical). Mitigated by tuning β.
 
-**Training:** PyTorch, Adam, normalized joint angles, fixed number of waypoints K. Validation tracks not only the loss but, above all, the fraction of collision-free paths, distance to the goal, and coverage of homotopy classes. The model is selected by validation success rate, not by loss.
+**Training:** PyTorch, Adam, normalized joint angles, fixed number of waypoints K. A model predicts the K − 2 inner waypoints of a path; its first and last waypoint are the start and the goal, copied from the input, so every path reaches the goal by construction. Validation tracks not only the loss but, above all, the fraction of collision-free paths, the path length relative to the expert path, and coverage of homotopy classes. The model is selected by validation success rate, not by loss.
 
 **Tuning:** network size, learning rate, batch size, number of waypoints K, dimension of `z`, weight β, dataset size.
 
