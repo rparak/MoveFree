@@ -340,7 +340,7 @@ def test_analysis_of_a_run_reports_rates_with_intervals_failure_reasons_and_time
         assert measured["smallest_distance_m"]["max"] < 0.01
     # One validation pass by step, and the check by its verdict.
     times = metrics["validation_pass_time"]
-    assert (times["scenes"], times["paths"], times["judged_paths"]) == (3, 3, 3)
+    assert (times["scenes"], times["paths"]) == (3, 3)
     for step in ("rebuilding_the_scenes_s", "sampling_s", "check_s", "labelling_s"):
         assert times[step] > 0.0
     assert times["pass_s"] == pytest.approx(

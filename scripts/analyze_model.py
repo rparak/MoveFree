@@ -136,16 +136,16 @@ def recorded_rates(metrics_of_run: dict[str, Any], record: str, epoch: int) -> d
 def check_times(validator: Validator) -> dict[str, Any]:
     """The time of one check of the judge in the last pass of a validator, by its verdict.
 
-    The judge stops at the first configuration that is not free, so a path
-    that fails costs less than one that is checked from start to goal.
+    The judge checks the waypoints first and stops at the first configuration
+    that is not free, so a path that fails costs less than one that is checked
+    from start to goal, and least when one of its waypoints is not free.
 
     Args:
         validator: The validator, after a pass.
 
     Returns:
-        For the successful and for the failed paths that the judge was given:
-        their number and the mean time of one check [s], ``None`` without
-        such a path.
+        For the successful and for the failed paths: their number and the
+        mean time of one check [s], ``None`` without such a path.
     """
     times: dict[bool, list[float]] = {True: [], False: []}
     for success, seconds in validator.last_pass_checks:
@@ -167,19 +167,16 @@ def pass_times(validator: Validator, report: ValidationReport) -> dict[str, Any]
         report: That pass.
 
     Returns:
-        The number of scenes and of paths; the number of paths that were
-        given to the judge (a path with a waypoint that is not finite or
-        outside the joint limits fails without it); the time to rebuild the
-        scenes with their checkers; the time of every step of the pass; and
-        each of them per scene or per judged path [s].
+        The number of scenes and of paths, each of which the judge checks
+        once; the time to rebuild the scenes with their checkers; the time of
+        every step of the pass; and each of them per scene or per path [s].
     """
     scenes = len(report.scenes)
-    paths = len(validator.last_pass_checks)
+    paths = sum(len(scene.sample_success) for scene in report.scenes)
     times = validator.last_pass_times
     return {
         "scenes": scenes,
-        "paths": sum(len(scene.sample_success) for scene in report.scenes),
-        "judged_paths": paths,
+        "paths": paths,
         "rebuilding_the_scenes_s": validator.build_time,
         "rebuilding_per_scene_s": validator.build_time / scenes,
         **{f"{step}_s": times[step] for step in PASS_STEPS},

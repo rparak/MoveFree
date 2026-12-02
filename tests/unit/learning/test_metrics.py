@@ -410,19 +410,27 @@ def test_path_far_outside_the_joint_limits_fails_at_once_without_being_sampled(
     arm3_training_data: TrainingData, validator: Validator, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A training that blows up but stays finite gives waypoints of many thousand radians.
-    # Sampled every 0.01 rad, one such path would take minutes; it fails in any case, since
-    # a waypoint is one of the configurations that the judge checks.
+    # Sampled every 0.01 rad, one such path would take minutes. The judge refuses it at
+    # its waypoint, and the validation does not sample its tool path for a label.
     judged = []
+
+    def record(*arguments: object) -> bool:
+        judged.append(arguments)
+        return path_is_valid(*arguments)
+
+    labelled = []
+    monkeypatch.setattr(metrics_module, "path_is_valid", record)
     monkeypatch.setattr(
-        metrics_module, "path_is_valid", lambda *arguments: judged.append(arguments) or True
+        metrics_module, "tool_path", lambda *arguments: labelled.append(arguments) or None
     )
     started = time.perf_counter()
 
     report = validator(Changed(arm3_training_data, 4, 1e7))
 
     assert time.perf_counter() - started < 5.0
-    # Not even given to the judge, and not labelled.
-    assert judged == []
+    # Every path is given to the judge, the one judge of every method, and none is labelled.
+    assert len(judged) == len(report.scenes)
+    assert labelled == []
     assert report.rates() == NO_RATE
     for scene in report.scenes:
         assert scene.sample_success == (False,)
@@ -765,10 +773,11 @@ def test_time_of_a_pass_is_measured_by_step(
     # The times are those of the last pass, not a sum over passes: no sleep in the model.
     assert slowed["sampling"] < times["sampling"]
     monkeypatch.undo()
-    # Paths that are failed without the judge cost neither a check nor a label.
+    # A path outside the joint limits is refused by the judge at once and is not labelled.
     validator(Changed(arm3_training_data, 4, 1e7))
-    assert validator.last_pass_times["check"] == validator.last_pass_times["labelling"] == 0.0
-    assert validator.last_pass_checks == ()
+    assert validator.last_pass_times["labelling"] == 0.0
+    assert validator.last_pass_times["check"] > 0.0
+    assert [success for success, _ in validator.last_pass_checks] == [False] * scenes
     # A failed path that the judge was given has an entry with its verdict.
     validator(StraightLines(arm3_training_data))
     assert [success for success, _ in validator.last_pass_checks] == [False] * scenes

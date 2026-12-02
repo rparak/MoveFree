@@ -163,7 +163,7 @@ def test_times_of_a_pass_are_reported_per_scene_and_per_path(
     times = script.pass_times(validator, report)
     by_verdict = script.check_times(validator)
 
-    assert (times["scenes"], times["paths"], times["judged_paths"]) == (6, 12, 12)
+    assert (times["scenes"], times["paths"]) == (6, 12)
     assert times["rebuilding_the_scenes_s"] == validator.build_time
     assert times["rebuilding_per_scene_s"] == pytest.approx(validator.build_time / 6)
     last = validator.last_pass_times
@@ -183,17 +183,15 @@ def test_times_of_a_pass_are_reported_per_scene_and_per_path(
     assert of_blocked["failed_paths"]["mean_check_s"] == pytest.approx(
         validator.last_pass_times["check"] / 6
     )
-    # A path outside the joint limits is failed without the judge: it is a path of the
-    # pass, but not a judged one, and it is in neither mean.
+    # A path outside the joint limits is refused by the judge like any other, only sooner.
     far = FarOut(blocked)
     far_report = validator(far)
     far_times = script.pass_times(validator, far_report)
-    assert (far_times["paths"], far_times["judged_paths"]) == (6, 0)
-    assert far_times["check_per_path_s"] is None
-    assert script.check_times(validator) == {
-        "successful_paths": {"paths": 0, "mean_check_s": None},
-        "failed_paths": {"paths": 0, "mean_check_s": None},
-    }
+    assert far_times["paths"] == len(validator.last_pass_checks) == 6
+    assert far_times["labelling_s"] == 0.0
+    assert far_times["check_per_path_s"] > 0.0
+    assert script.check_times(validator)["failed_paths"]["paths"] == 6
+    assert script.check_times(validator)["successful_paths"]["paths"] == 0
     assert len(blocked_report.scenes) == 6
 
 

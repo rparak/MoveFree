@@ -97,8 +97,8 @@ class SceneOutcome:
         sample_classes: Homotopy class of every sample, successful or not,
             as the names of its labels joined by commas (one label per
             obstacle); ``NOT_LABELLED`` for a sample with a waypoint that is
-            not finite or outside the joint position limits, which fails
-            without being sampled densely.
+            not finite or outside the joint position limits, which the judge
+            refuses and whose tool path is not sampled.
         expert_classes: The classes that the expert found in the scene, in
             any of its stored paths, sorted.
         covered_classes: Those of them for which a successful sample exists.
@@ -350,11 +350,10 @@ class Validator:
     def last_pass_checks(self) -> tuple[tuple[bool, float], ...]:
         """The verdict and the wall-clock time [s] of every check of the judge in the last pass.
 
-        One entry per path that was given to the judge, in the order of the
-        pass. A path that is failed without the judge, because a waypoint is
-        not finite or outside the joint position limits, has no entry. The
-        judge stops at the first configuration that is not free, so a failed
-        check is shorter than a successful one.
+        One entry per path, in the order of the pass. The judge stops at the
+        first configuration that is not free, so a failed check is shorter
+        than a successful one, and a path with a waypoint outside the joint
+        position limits is refused at once.
         """
         return self._pass_checks
 
@@ -438,25 +437,23 @@ class Validator:
         same_class = []
         shortest = []
         for path in paths:
-            success = False
+            started = time.perf_counter()
+            success = path_is_valid(path, q_start, q_goal, rebuilt.checker, END_TOLERANCE)
+            checked = time.perf_counter()
+            times["check"] += checked - started
+            checks.append((success, checked - started))
             name = NOT_LABELLED
-            # A waypoint is one of the configurations that the judge checks, so a path with
-            # a waypoint that is not finite or outside the position limits fails it in any
-            # case. Such a path is neither sampled densely nor labelled: the number of its
-            # samples grows with the distance of the waypoint, without a bound.
+            # A path with a waypoint that is not finite or outside the position limits is
+            # refused by the judge at once. It is not labelled: its tool path would have to
+            # be sampled all the way to that waypoint, a number of samples without a bound.
             if np.all(np.isfinite(path)) and all(rebuilt.robot.within_limits(q) for q in path):
-                started = time.perf_counter()
-                success = path_is_valid(path, q_start, q_goal, rebuilt.checker, END_TOLERANCE)
-                checked = time.perf_counter()
                 tool = tool_path(
                     rebuilt.model, rebuilt.robot, rebuilt.checker.path_configurations(path)
                 )
                 name = _class_name(
                     passage.value for passage in homotopy_class(tool, rebuilt.scene.obstacles)
                 )
-                times["check"] += checked - started
                 times["labelling"] += time.perf_counter() - checked
-                checks.append((success, checked - started))
             successes.append(success)
             classes.append(name)
             if success:
