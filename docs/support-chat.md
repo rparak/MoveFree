@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 and 2 of the plan are done: the training config and the data tensors, and the MSE baseline with `scripts/train.py`. Step 3, the validation metrics, is next. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 and 2 of the plan are done: the training config and the data tensors, and the MSE baseline with `scripts/train.py`, with a first stored training run (`runs/2026-12-02_2051_train_mse_development`). Step 3, the validation metrics, is next and waits for the owner's go-ahead. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ### Phases
 

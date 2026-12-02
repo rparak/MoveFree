@@ -2,7 +2,7 @@
 Updated: 2026-12-02
 
 ## Current phase
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 and 2 of the plan are done: the training config and the data tensors, and the MSE baseline with `scripts/train.py`. Step 3, the validation metrics, is next. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 and 2 of the plan are done: the training config and the data tensors, and the MSE baseline with `scripts/train.py`, with a first stored training run (`runs/2026-12-02_2051_train_mse_development`). Step 3, the validation metrics, is next and waits for the owner's go-ahead. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ## Phases
 | Phase | Status | Note |
@@ -254,6 +254,23 @@ Both generated with commit `3256f71` from a clean tree, 1,000 scenes (seeds 0–
 - The search time alone, the figure that the IL-Hybrid planning time is also compared with for information, is 0.072 s at the median; the median of shortcut and prune is 73 % of the median planning time.
 - The run was made on the owner's Mac with other programs open (a load average of about 2.7 at its start, read once and not stored with the run); it is one run on one machine.
 
+## First training run of the MSE baseline (phase 3, step 2)
+`runs/2026-12-02_2051_train_mse_development` (commit `46e6db5`, clean tree, `scripts/train.py --config configs/training/mse.yaml --name train_mse_development`): the MSE baseline on `data/2026-12-01_1514_development` (content hash `4f01d8f3a17b…`, recorded in the run), K = 16, one path per homotopy class with the lowest planner seed, all 700 training scenes, seed 0, on the CPU with 8 threads. It shows that the pipeline runs from the dataset to a stored model; it measures no criterion. The losses are mean squared errors in normalized units, and what they say about collisions is not known until the validation metrics of step 3 exist.
+
+| | MSE baseline, starting values |
+|---|---|
+| Training / validation paths (scenes) | 1,220 (700) / 175 (100) |
+| Network | 3 hidden layers of 512, 588,884 weights |
+| Optimization | Adam, learning rate 1e-3, batches of 128, 300 epochs |
+| Loss after epoch 1: training / validation | 0.752 / 0.400 |
+| Loss of the stored model, epoch 300: training / validation | 0.0759 / 0.1395 |
+| Lowest validation loss | 0.1271 after epoch 8 (training loss 0.1210) |
+| Time to load and check the data / to train | 22.5 s / 7.1 s |
+
+- The validation loss is lowest after 8 epochs and then rises while the training loss still falls. The stored model is the one after the last epoch, by the rule of step 2; step 3 replaces that by the selection on the any-of-N validation success rate.
+- The run gave the same losses as a run of the same config from a modified tree before the commit, digit for digit, as two runs on one machine should.
+- The times are from one run on a machine with other programs open (load average 2.3 at its start); they are not benchmark timings.
+
 ## Renders
 - The confirmed look (`docs/DECISIONS.md`, 2026-12-01), commit `d442615`, clean tree: `runs/2026-12-01_1432_example_renders_confirmed_train/figures/` (training scenes 8 and 7) and `runs/2026-12-01_1432_example_renders_confirmed_ood/figures/` (OOD scenes 388 and 569). These still show the path after shortcut and prune; since `6f1ecf1` the line is the spline and the motion the timed trajectory, as in the images of the survey scenes (section "Scene surveys") and in the animation.
 - The animation of the README, `docs/assets/motion.gif`: training scene 8 with planner seed 0 (the arm passes the box on the left), 800 × 450 px, 20 frames per second in real time, 58 frames of 50 ms with the last one held 1.0 s longer, 3.9 s per loop (0.5 s at rest, the trajectory of 1.83 s, 0.5 s at rest, then the hold), 0.79 MB, looping. The file stores 38 frames, since identical frames at rest are merged. Made by `scripts/make_readme_assets.py` from the frames of `runs/2026-12-01_1727_readme_motion_frames` (commit `6f1ecf1`, clean tree). All frames share one palette of 256 colours built from the colours of the scene and refined, every pixel has the palette entry nearest to its colour, and a fixed pattern of 3 levels hides the steps of the floor gradient (`docs/DECISIONS.md`, 2026-12-01, the last three entries). `docs/assets/assets.json` records how far the colours are from the frames of the run: for single pixels the largest difference of a channel is 1.5 of 255 levels in the mean, 6 at the 99th percentile and 27 at most; the mean colour of a patch of 9 × 9 pixels is shifted by 6.4 levels at most. Throwaway check on five frames across the motion: no patch inside a blue joint cap is shifted by more than 6 levels, no neutral pixel is drawn pink, neutral pixels are 1.5 to 4.9 levels bluer than red, and no pixel changes between two frames where the frames of the run are the same. Four earlier versions were each found faulty by a review: shifted colours (a palette per frame through matplotlib), flicker behind the moving arm (the error of the palette carried from pixel to pixel), blue-tinted grey links and a visible texture (the colour lookup of Pillow with a pattern of 8 levels), teal patches on the blue caps and a pink band on a grey link (a palette without refinement).
@@ -301,6 +318,7 @@ Times are UTC on 2 December 2026; a run is named by its number in the workflow "
   - `configs/training/mse.yaml` has the model kind, the network size and the optimization, as starting values.
 
 ## Open points
+- The section "First training run of the MSE baseline" and the line on it in `docs/DECISIONS.md` were added after the review of step 2 and are committed as "WIP: pending review"; they are status text only and are reviewed with step 3.
 - To be confirmed by the owner, from step 2 (`docs/DECISIONS.md`, 2026-12-02, the last entry): the starting values of the MSE baseline (three hidden layers of 512, learning rate 1e-3, batches of 128, 300 epochs), ReLU as the one activation, the content of a checkpoint, and that the stored model is the one after the last epoch until step 3 selects by the any-of-N validation success rate.
 - The check of the targets costs 22 s per training run with the default selection and 61 s with all paths (throwaway timing). The owner accepted this for now; a cache of the result is to be made before step 7 (`docs/BACKLOG.md`).
 - CI of the branch, read from GitHub on 2 December 2026 (runs named by their id):
