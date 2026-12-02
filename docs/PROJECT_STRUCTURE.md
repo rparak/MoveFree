@@ -124,7 +124,7 @@ movefree/
 | Configuration | YAML in `configs/`, loaded with `PyYAML` into typed dataclasses; unknown keys and invalid values raise an error |
 | Code style | PEP 8, Google docstrings, type hints, Ruff (lint + format) |
 | Tests | pytest; unit tests in CI on every push and pull request, integration tests locally and in CI on pull requests and pushes to `main`; collision checker covered by fixtures with known outcomes and by the oracle test; a unit test fails if `docs/support-chat.md` differs from the output of its script; tests that draw need a graphics context and are skipped without one |
-| CI | GitHub Actions: Ruff + unit tests on every push and pull request (ubuntu-latest and macos-latest); integration tests on pull requests to `main` and on pushes to `main` (ubuntu-latest, robot model cached) |
+| CI | GitHub Actions: Ruff + unit tests on every push and pull request (ubuntu-latest and macos-15); integration tests on pull requests to `main` and on pushes to `main` (ubuntu-latest, robot model cached) |
 | Reproducibility | explicit seeds; datasets with manifest and content hash; every run stores config, commit, dataset version and environment; every README figure is generated from stored runs and records them |
 | Plots and pictures | every plot uses the style file `src/movefree/viz/movefree.mplstyle` (LaTeX look without a TeX installation; `text.usetex` optional); rendered scenes take camera, lights and colours from `configs/viz/render.yaml`; figures are saved as PDF and PNG |
 | Shared components | one collision checker, one expert pipeline (also the RRT baseline), one post-processing, one benchmark script |

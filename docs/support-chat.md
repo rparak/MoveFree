@@ -30,11 +30,11 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
-## Status (updated 2026-12-01)
+## Status (updated 2026-12-02)
 
 ### Current phase
 
-Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** The work is on the branch `phase-2-expert-dataset`; pull request #2 is open. Its first CI run failed on Linux for two causes that are fixed on the branch since (see "Open points"); the owner pushes the fixes and merges after CI is green. Phase 3 (IL models) starts after that. The final dataset is not generated.
+Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** The work is on the branch `phase-2-expert-dataset`; pull request #2 is open. Its first CI run failed on Linux for two causes; with the fixes pushed (`0051f3e`) every Linux job passes, but no macOS job has been given a runner (see "Open points"). The macOS job is moved to `macos-15` on the branch; the owner pushes that and merges after CI is green. Phase 3 (IL models) starts after that. The final dataset is not generated.
 
 ### Phases
 
@@ -59,7 +59,7 @@ Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** T
 
 ### Next step
 
-- Owner: push the two fixes to `phase-2-expert-dataset` (pull request #2) and merge after CI is green.
+- Owner: push the change of the macOS runner to `phase-2-expert-dataset` (pull request #2) and merge after CI is green.
 - Then phase 3: on the owner's word the final dataset and the final test and OOD sets from scene seed 100,000 on (not generated yet), a repeat of the baseline evaluation on a quiet machine, the MSE baseline and the CVAE on the development dataset first. Procedures: `.claude/skills/experiments/SKILL.md`.
 
 ### Known issues
@@ -68,7 +68,7 @@ Phase 2 – Expert, dataset and benchmark: **done, pending the pull request.** T
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
 - "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths.
 - The classic renderer has no soft shadows; shadows are lightened and the picture is averaged down from twice its size. In the viewer window an edge of the box shows through a ghost in front of it. The Filament renderer stays out (`docs/BACKLOG.md`).
-- CI and rendering: the rendering tests need a graphics context and are skipped on the Linux runners (16 integration tests in the run of pull request #2: 7 of `tests/integration/test_replay.py` and 9 of `tests/integration/test_scene_rendering.py`), so the pictures, the three-pass composite, the frames of a motion and the images of survey scenes are tested on macOS only, and only locally, since the macOS runner runs the unit tests alone. `toppra` 0.6.3 has no wheel for either runner and is built from source; the Linux jobs of these runs took a wheel built on a runner earlier from the pip cache, and it imported. Locally the integration tests take 4.5 minutes with the rendering tests and the unit tests 1 minute; on the Linux runners the unit tests took 2.7 minutes and the integration tests 5.2, against limits of 20 and 30 minutes. The tests that compare a number that depends on the platform to a tight tolerance, the limit share of a slowed trajectory to 1e-4 and the colours of the GIF palette, passed on Linux.
+- CI and rendering: the rendering tests need a graphics context and are skipped on the Linux runners (16 integration tests in the run of pull request #2: 7 of `tests/integration/test_replay.py` and 9 of `tests/integration/test_scene_rendering.py`), so the pictures, the three-pass composite, the frames of a motion and the images of survey scenes are tested on macOS only, and only locally, since the macOS runner runs the unit tests alone. `toppra` 0.6.3 has no wheel for either runner and is built from source; the Linux jobs of these runs took a wheel built on a runner earlier from the pip cache, and it imported. Locally the integration tests take 4.5 minutes with the rendering tests and the unit tests 1 minute; on the Linux runners the unit tests took 1.3 to 2.7 minutes and the integration tests 5.2 to 6.8, against limits of 20 and 30 minutes. The tests that compare a number that depends on the platform to a tight tolerance, the limit share of a slowed trajectory to 1e-4 and the colours of the GIF palette, passed on Linux.
 - The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
 - The first image that a renderer draws differs from later ones; it is dropped, and images are compared with a small tolerance.
 - A goal that is proven unreachable costs about as much to prove as measuring the whole grid of the reachability test, several seconds (17 OOD scenes in `runs/2026-12-01_1510_survey_ood`; the slowest scene took 9.8 s to generate); a reachable goal costs a few hundredths of a second.
@@ -155,3 +155,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-01 – The palette of the README animation covers small things; every pixel gets its nearest entry
 - 2026-12-01 – The palette of the README animation is refined; a patch measure is recorded
 - 2026-12-01 – MuJoCo is pinned to 4.0.1
+- 2026-12-02 – The macOS job of CI runs on macos-15
