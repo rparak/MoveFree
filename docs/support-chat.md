@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. Step 4, the picture of the MSE problem, is next and waits for the owner, who asked for the MSE numbers on the validation set first (see "Validation of the MSE baseline"). Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. Step 4, the picture of the MSE problem, is next and waits for the owner, who asked for the MSE numbers on the validation set and for checks of the pipeline first (see "Validation of the MSE baseline"); the checks found no fault of the pipeline. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ### Phases
 
@@ -77,7 +77,7 @@ Notes of the session, not part of the owner's plan:
 - Carried over from the status before this plan: the final test and OOD sets start at scene seed 100,000 and are not generated yet, and the baseline evaluation is to be repeated on a quiet machine before its times are used for C2.
 - `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`) and no place for the shared metrics module; it is updated with the steps that add the files.
 
-- Owner: decide on step 4 after the numbers of step 3; confirm the points of step 3 under "Open points".
+- Owner: decide on step 4 after the numbers of step 3 ("Validation of the MSE baseline"); confirm the points of step 3 under "Open points"; push the commits since `3f2f02d`.
 - For step 5, from the review of step 2: the loop calls `model.loss(inputs, targets)` without a generator, so the CVAE needs a seeded source of its latent noise (a generator on the CPU cannot draw on mps or cuda); its validation loss must not depend on a fresh draw; an epoch record has one loss, while the check for posterior collapse needs the reconstruction error and the KL term apart; `train` and `Checkpoint` are annotated for the MSE baseline.
 
 ### Known issues

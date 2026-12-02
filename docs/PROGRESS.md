@@ -2,7 +2,7 @@
 Updated: 2026-12-02
 
 ## Current phase
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. Step 4, the picture of the MSE problem, is next and waits for the owner, who asked for the MSE numbers on the validation set first (see "Validation of the MSE baseline"). Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. Step 4, the picture of the MSE problem, is next and waits for the owner, who asked for the MSE numbers on the validation set and for checks of the pipeline first (see "Validation of the MSE baseline"); the checks found no fault of the pipeline. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ## Phases
 | Phase | Status | Note |
@@ -271,6 +271,63 @@ Both generated with commit `3256f71` from a clean tree, 1,000 scenes (seeds 0–
 - The losses are reproducible on this machine: the review of step 3 trained the same config again in memory and got all 300 training and validation losses equal to the stored ones.
 - The times are from one run on a machine with other programs open (a load average of 2.3 at its start, read once and not stored with the run); they are not benchmark timings.
 
+## Validation of the MSE baseline (phase 3, step 3)
+All runs are from clean trees. Training: `runs/2026-12-02_2255_train_mse_development` (commit `cdad05c`; the same config as `runs/2026-12-02_2143_train_mse_development`, which holds the selected model only and stays as it is; the two runs have the same training, epoch for epoch). Analyses with the judge that checks the waypoints first (commit `f15b464`): `runs/2026-12-02_2324_analysis_mse_development` (the selected model, epoch 60) and `runs/2026-12-02_2324_analysis_mse_development_last_epoch` (epoch 300). Overfit check: `runs/2026-12-02_2256_overfit_mse_development` (commit `cdad05c`). The baseline returns one path per scene, so its any-of-8 rate is its per-sample rate. Intervals are Wilson intervals at 95 %. The numbers are those of the development dataset and measure no criterion; the selected rate on the validation scenes is the best of 30 passes and is optimistic, which its interval does not cover.
+
+| Any-of-8 success | Selected model, epoch 60 | Model after the last epoch, 300 |
+|---|---|---|
+| Validation scenes | 11 of 100 = 11.0 % (6.3–18.6 %) | 9 of 100 = 9.0 % (4.8–16.2 %) |
+| Validation, expert found one class / two or more | 6 of 34 = 17.6 % (8.3–33.5 %) / 5 of 66 = 7.6 % (3.3–16.5 %) | 5 of 34 = 14.7 % (6.4–30.1 %) / 4 of 66 = 6.1 % (2.4–14.6 %) |
+| Training scenes | 102 of 700 = 14.6 % (12.2–17.4 %) | 270 of 700 = 38.6 % (35.0–42.2 %) |
+| Training, expert found one class / two or more | 46 of 248 = 18.5 % (14.2–23.9 %) / 56 of 452 = 12.4 % (9.7–15.7 %) | 162 of 248 = 65.3 % (59.2–71.0 %) / 108 of 452 = 23.9 % (20.2–28.0 %) |
+| Class coverage, validation | 0.083 (0.043–0.154) | 0.068 (0.033–0.135) |
+| Covered: left / right / over / under (validation scenes where the expert found the class) | 1 of 53 / 1 of 60 / 9 of 47 / 0 of 15 | 1 of 53 / 1 of 60 / 7 of 47 / 0 of 15 |
+| Class of the 100 validation paths: left / right / over / under | 14 / 7 / 62 / 17 | 14 / 10 / 63 / 13 |
+| Length of a successful path against the shortest expert path of its class: median | 1.096 (11 scenes) | 1.064 (9 scenes) |
+
+Across the 30 validation passes of the training the rate lies between 0.03 and 0.11 (mean 0.071).
+
+Why the paths of the selected model fail on the validation scenes:
+
+| | Selected model | Last epoch |
+|---|---|---|
+| Failed paths | 89 of 100 | 91 of 100 |
+| By reason: box / floor / robot itself / joint limits / not finite | 89 / 0 / 0 / 0 / 0 | 91 / 0 / 0 / 0 / 0 |
+| With a link whose axis passes through the box (depth not measured) | 76 | 71 |
+| Without one: smallest distance to the box, minimum / median / maximum | 13 paths: −39 mm / −26 mm / −3 mm | 20 paths: −40 mm / −24 mm / +8 mm |
+| of them not touching the box (0 to 10 mm) | 0 | 3 |
+| Share of a failed path that is closer than the margin: median | 0.30 | 0.25 |
+
+How far a path leaves the straight joint-space motion from start to goal (the largest distance of a waypoint from that segment), on the validation scenes; the 500 stored expert paths: median 0.60 rad (0.22 to 2.39 rad):
+
+| | Selected model | Last epoch |
+|---|---|---|
+| Paths of the model: median (range) | 0.41 rad (0.15–1.09) | 0.45 rad (0.22–1.03) |
+| Ratio to the mean of the expert paths of the scene: median, all / successful / failed | 0.65 / 0.83 / 0.63 | 0.74 / 0.94 / 0.73 |
+| Paths that deviate less than every expert path of their scene | 52 of 100 (47 of the 89 failed) | 41 of 100 (38 of the 91 failed) |
+
+Checks of the pipeline:
+
+- **Overfit check:** the baseline learns 32 training scenes of one expert class by heart (32 paths, 2,000 epochs, training loss from 0.92 to 2.1e-14) and all 32 pass the validation on those scenes (89.3–100 %), from the first pass at epoch 250 on. This proves the output side: targets, the normalization of the joint angles there and back, the order of the waypoints, the assembly of a path and the scene of the validator. It does not prove that the model is given the box (the review learned the same 32 scenes with the obstacle slots emptied).
+- **Inputs** (both analyses): the encoding that the network is given, turned back from float32, differs from the stored one by at most 1.6e-7 rad and 3.7e-8 m, with equal presence flags; with the box of another scene the path of the selected model moves by 0.58 rad at the median and by 0.14 rad at least, in every one of the 100 scenes.
+- **The reading:** the failures are deep collisions with the box, not near misses; the model gives way about two thirds as far as the expert; it uses the box; and once it has learned its training data, the scenes in which the expert found one class succeed in 65 % and the others in 24 %. That is what a regression that averages the ways around the box gives. It still fails in 35 % of the one-class training scenes: the class that five planner seeds found in a scene is largely chance, so similar scenes go other ways, and the average of those is learned too.
+
+Time of one validation pass on the 100 validation scenes (one run on a machine with other programs open, a load average of 2.3 at its start, read once and not stored; no benchmark timings):
+
+| | With the judge of `f15b464` | Before (`runs/2026-12-02_2255_analysis_mse_development`) |
+|---|---|---|
+| Rebuilding the scenes: all / per scene | 0.106 s / 1.1 ms | 0.108 s / 1.1 ms |
+| Sampling: per scene | 0.15 ms | 0.13 ms |
+| Check of the judge: all / per path | 0.20 s / 2.0 ms | 0.61 s / 6.1 ms |
+| Check of a successful path (11) / of a failed path (89) | 16.0 ms / 0.28 ms | 15.4 ms / 5.0 ms |
+| Labelling: all / per path | 0.15 s / 1.5 ms | 0.14 s / 1.4 ms |
+| Pass | 0.37 s | 0.77 s |
+
+- A path that passes is checked from start to goal, 16 ms for K = 16 at 0.5° per joint; that is what a candidate check costs in phase 4. A failed path is refused at its first waypoint that is not free since `f15b464`, which most failed paths of the baseline have.
+- The pass times of "A validation pass every 10 epochs" (`docs/DECISIONS.md`, 0.73 s and 8.2 s) were measured before that change.
+
+The judge was changed after these models were trained; it changes no verdict: `runs/2026-12-02_2322_evaluation_development_rrt_connect_rejudged` (commit `f15b464`) plans the 200 queries of `runs/2026-12-01_1723_evaluation_development_rrt_connect` again and has the same paths (status, number of waypoints, path length, clearances and duration equal in all 200) and the same verdicts, the geometric ones and those that depend on the time limit; and the two analyses above equal `runs/2026-12-02_2255_analysis_mse_development` and `..._last_epoch`, made before the change, in everything but the times.
+
 ## Renders
 - The confirmed look (`docs/DECISIONS.md`, 2026-12-01), commit `d442615`, clean tree: `runs/2026-12-01_1432_example_renders_confirmed_train/figures/` (training scenes 8 and 7) and `runs/2026-12-01_1432_example_renders_confirmed_ood/figures/` (OOD scenes 388 and 569). These still show the path after shortcut and prune; since `6f1ecf1` the line is the spline and the motion the timed trajectory, as in the images of the survey scenes (section "Scene surveys") and in the animation.
 - The animation of the README, `docs/assets/motion.gif`: training scene 8 with planner seed 0 (the arm passes the box on the left), 800 × 450 px, 20 frames per second in real time, 58 frames of 50 ms with the last one held 1.0 s longer, 3.9 s per loop (0.5 s at rest, the trajectory of 1.83 s, 0.5 s at rest, then the hold), 0.79 MB, looping. The file stores 38 frames, since identical frames at rest are merged. Made by `scripts/make_readme_assets.py` from the frames of `runs/2026-12-01_1727_readme_motion_frames` (commit `6f1ecf1`, clean tree). All frames share one palette of 256 colours built from the colours of the scene and refined, every pixel has the palette entry nearest to its colour, and a fixed pattern of 3 levels hides the steps of the floor gradient (`docs/DECISIONS.md`, 2026-12-01, the last three entries). `docs/assets/assets.json` records how far the colours are from the frames of the run: for single pixels the largest difference of a channel is 1.5 of 255 levels in the mean, 6 at the 99th percentile and 27 at most; the mean colour of a patch of 9 × 9 pixels is shifted by 6.4 levels at most. Throwaway check on five frames across the motion: no patch inside a blue joint cap is shifted by more than 6 levels, no neutral pixel is drawn pink, neutral pixels are 1.5 to 4.9 levels bluer than red, and no pixel changes between two frames where the frames of the run are the same. Four earlier versions were each found faulty by a review: shifted colours (a palette per frame through matplotlib), flicker behind the moving arm (the error of the palette carried from pixel to pixel), blue-tinted grey links and a visible texture (the colour lookup of Pillow with a pattern of 8 levels), teal patches on the blue caps and a pink band on a grey link (a palette without refinement).
@@ -337,6 +394,7 @@ Times are UTC on 2 December 2026; a run is named by its number in the workflow "
 - The judge of the benchmark, reviewed by the reviewer agent: `path_is_valid` checks the waypoints of a path before its segments, so a path outside the joint limits fails for every method in one place and at once. No verdict of the stored evaluation run of RRT-Connect changes (its 200 queries planned again), nor any count of the two analyses of the MSE baseline (1,600 paths, 1,208 of them refused). A refused path is refused sooner, so check and pass times of analyses before and after this change are not comparable.
 
 ## Open points
+- The section "Validation of the MSE baseline" was written after the reviews of the commits it reports on and is committed as "WIP: pending review"; it is status text and is reviewed with step 4.
 - To be confirmed by the owner, from step 3 (`docs/DECISIONS.md`, 2026-12-02, "The validation success rate", consequences 1 to 7): how the path length is compared with the expert (the shortest stored path of the scene, once of the same class and once of any class), the number of returned samples as the denominator of the per-sample rate, labels also for samples that fail, the selection among the epochs with a validation pass, and that only the selected model is stored.
 - The check of the targets costs 22 s per training run with the default selection and 61 s with all paths (throwaway timing). The owner accepted this for now; a cache of the result is to be made before step 6, the tuning (`docs/BACKLOG.md`).
 - CI of the branch, read from GitHub on 2 December 2026 (runs named by their id):
@@ -366,7 +424,7 @@ Notes of the session, not part of the owner's plan:
 - Carried over from the status before this plan: the final test and OOD sets start at scene seed 100,000 and are not generated yet, and the baseline evaluation is to be repeated on a quiet machine before its times are used for C2.
 - `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`) and no place for the shared metrics module; it is updated with the steps that add the files.
 
-- Owner: decide on step 4 after the numbers of step 3; confirm the points of step 3 under "Open points".
+- Owner: decide on step 4 after the numbers of step 3 ("Validation of the MSE baseline"); confirm the points of step 3 under "Open points"; push the commits since `3f2f02d`.
 - For step 5, from the review of step 2: the loop calls `model.loss(inputs, targets)` without a generator, so the CVAE needs a seeded source of its latent noise (a generator on the CPU cannot draw on mps or cuda); its validation loss must not depend on a fresh draw; an epoch record has one loss, while the check for posterior collapse needs the reconstruction error and the KL term apart; `train` and `Checkpoint` are annotated for the MSE baseline.
 
 ## Known issues
