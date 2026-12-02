@@ -18,9 +18,9 @@ from typing import Any
 
 import numpy as np
 
-from movefree.learning.data import RebuiltScene
-from movefree.learning.dataset import ExpertPaths
-from movefree.learning.metrics import ValidationReport, wilson_interval
+from movefree.learning.data import Normalization, RebuiltScene
+from movefree.learning.metrics import PathSampler, ValidationReport, Validator, wilson_interval
+from movefree.scenes import SLOT_FLAG, SLOT_GEOMETRY, SLOT_SIZE, SLOT_YAW
 
 JOINT_LIMITS = "joint_limits"
 OBSTACLE = "obstacle"
@@ -33,6 +33,12 @@ limits, or a configuration closer than the safety margin to an obstacle, to the 
 for two links, to the robot itself. A path can fail for several reasons."""
 
 _QUARTILES = (25.0, 50.0, 75.0)
+# A scene is given the obstacle of another scene: there must be another one.
+_MIN_SCENES = 2
+
+
+class AnalysisError(RuntimeError):
+    """Raised when an analysis contradicts the validation that it explains."""
 
 
 @dataclass(frozen=True)
@@ -98,6 +104,212 @@ def diagnose_path(path: np.ndarray, scene: RebuiltScene) -> PathDiagnosis:
         link_through_obstacle=any(sample.link_through_obstacle for sample in measured),
         blocked_share=float(np.mean(obstacles < margin)),
     )
+
+
+def diagnose_pass(
+    validator: Validator, model: PathSampler, report: ValidationReport
+) -> list[PathDiagnosis]:
+    """Measures why the samples of a validation pass fail, and checks it against the pass.
+
+    Args:
+        validator: The validator of the pass.
+        model: The model of the pass; it is asked for the same samples again.
+        report: The pass, whose verdicts the reasons are checked against.
+
+    Returns:
+        The diagnosis of every sample, in the order of the pass.
+
+    Raises:
+        AnalysisError: If a path that the validation calls successful has a
+            reason to fail, or a failed one has none.
+    """
+    diagnoses = []
+    for (scene_seed, scene, paths), outcome in zip(
+        validator.sampled_paths(model), report.scenes, strict=True
+    ):
+        for path, success in zip(paths, outcome.sample_success, strict=True):
+            diagnosis = diagnose_path(path, scene)
+            if success == bool(diagnosis.reasons):
+                raise AnalysisError(
+                    f"scene seed {scene_seed}: the validation calls a path "
+                    f"{'successful' if success else 'failed'}, the reasons found for a failure "
+                    f"are {list(diagnosis.reasons)}"
+                )
+            diagnoses.append(diagnosis)
+    return diagnoses
+
+
+def straight_line_deviation(path: np.ndarray) -> float:
+    """How far a path leaves the straight joint-space motion between its ends.
+
+    Args:
+        path: Waypoints of shape ``(K, dof)`` [rad], joined by straight segments.
+
+    Returns:
+        The largest distance of a point of the path from the straight segment
+        between its first and its last waypoint, in joint space [rad]. The
+        distance to a segment is convex along a straight piece, so the largest
+        one is at a waypoint.
+    """
+    path = np.asarray(path, dtype=float)
+    start = path[0]
+    direction = path[-1] - start
+    squared = float(direction @ direction)
+    # Where on the segment a waypoint is nearest, as a fraction from 0 (start) to 1 (goal).
+    fractions = np.zeros(len(path)) if squared == 0.0 else (path - start) @ direction / squared
+    nearest = start + np.clip(fractions, 0.0, 1.0)[:, None] * direction
+    return float(np.linalg.norm(path - nearest, axis=1).max())
+
+
+def summarize_deviations(
+    validator: Validator,
+    model: PathSampler,
+    report: ValidationReport,
+    expert_scene_seeds: np.ndarray,
+    expert_paths: np.ndarray,
+) -> dict[str, Any]:
+    """Compares how far the paths of a model and of the expert leave the straight motion.
+
+    A model that averages the paths of several ways around an obstacle gives
+    way less than any of them: its paths stay closer to the straight motion
+    from start to goal than the paths of the expert do.
+
+    Args:
+        validator: The validator of the pass.
+        model: The model of the pass; it is asked for the same samples again.
+        report: The pass, for the verdict on every sample.
+        expert_scene_seeds: Scene seed of every stored path of the expert,
+            shape ``(n,)``.
+        expert_paths: Those paths as waypoints, shape ``(n, K, dof)`` [rad].
+
+    Returns:
+        JSON-serializable statistics for all samples with finite values, for
+        the successful and for the failed ones: their number; the minimum,
+        quartiles and maximum of their deviation [rad], of its ratio to the
+        mean deviation of the stored expert paths of the same scene, and of
+        its ratio to the smallest deviation among them; and the number of
+        samples that deviate less than every expert path of their scene.
+        ``expert`` holds the same statistics of the deviation of all stored
+        expert paths [rad], and ``samples_left_out_as_not_finite`` the number
+        of samples that have no deviation. Statistics of no path are ``None``.
+
+    Raises:
+        AnalysisError: If a scene of the pass has no stored expert path, or
+            one that does not leave the straight motion at all.
+    """
+    of_expert = np.array([straight_line_deviation(path) for path in expert_paths])
+    records: dict[str, list[tuple[float, float, float]]] = {
+        "all": [],
+        "successful": [],
+        "failed": [],
+    }
+    not_finite = 0
+    for (scene_seed, _, paths), outcome in zip(
+        validator.sampled_paths(model), report.scenes, strict=True
+    ):
+        in_scene = of_expert[np.asarray(expert_scene_seeds) == scene_seed]
+        if not len(in_scene) or in_scene.min() <= 0.0:
+            raise AnalysisError(
+                f"scene seed {scene_seed}: the deviation of a path cannot be compared with the "
+                "expert, which has no stored path there or one on the straight motion itself"
+            )
+        for path, success in zip(paths, outcome.sample_success, strict=True):
+            if not np.all(np.isfinite(path)):
+                not_finite += 1
+                continue
+            record = (straight_line_deviation(path), float(in_scene.mean()), float(in_scene.min()))
+            records["all"].append(record)
+            records["successful" if success else "failed"].append(record)
+    summary: dict[str, Any] = {
+        "expert": {"paths": len(of_expert), "deviation_rad": _quartiles(of_expert)},
+        "samples_left_out_as_not_finite": not_finite,
+    }
+    for name, group in records.items():
+        values = np.array(group).reshape(len(group), 3)
+        deviation, mean, smallest = values[:, 0], values[:, 1], values[:, 2]
+        summary[name] = {
+            "paths": len(group),
+            "deviation_rad": _quartiles(deviation),
+            "ratio_to_the_mean_of_the_expert": _quartiles(deviation / mean),
+            "ratio_to_the_smallest_of_the_expert": _quartiles(deviation / smallest),
+            "below_every_expert_path": int(np.sum(deviation < smallest)),
+        }
+    return summary
+
+
+def check_inputs(
+    normalization: Normalization, model: PathSampler, inputs: np.ndarray, seed: int
+) -> dict[str, Any]:
+    """Checks what a model is given of a scene, and that its path depends on the obstacle.
+
+    Learning a few scenes by heart shows that targets, normalization and path
+    assembly fit together, but a model can do that without the obstacle in
+    its input. This looks at the input itself:
+
+    * **what the network is given**: every scene encoding is normalized,
+      turned into float32 as the tensors of a model are, and turned back. The
+      result must be the stored encoding up to the precision of float32, so
+      the tensors carry the start, the goal and the box of the scene;
+    * **whether the path depends on the box**: every scene is given to the
+      model once as it is and once with the obstacle slots of another scene
+      (the next one, in the order of the scenes), with the same start, goal
+      and seed. A model that does not use the obstacle returns the same path.
+
+    Args:
+        normalization: The normalization of the model.
+        model: The model.
+        inputs: Raw scene encodings, one per scene, shape ``(n, encoding size)``
+            with ``n >= 2``.
+        seed: Seed of the two samples of every scene.
+
+    Returns:
+        JSON-serializable results: ``scenes``; ``round_trip``, the largest
+        difference between the stored encodings and those the network is
+        given, for the joint angles of start and goal [rad], for the position
+        and size of the obstacles [m] and for the sine and cosine of their
+        yaw, and whether all presence flags are equal; and
+        ``other_obstacle``, the minimum, quartiles and maximum, over the
+        scenes, of the largest joint-space distance by which a waypoint of
+        the path moves when the obstacle of another scene is given [rad], and
+        the number of scenes whose path does not move at all.
+
+    Raises:
+        ValueError: If fewer than two scenes are given.
+    """
+    inputs = np.asarray(inputs, dtype=float)
+    if len(inputs) < _MIN_SCENES:
+        raise ValueError(f"at least {_MIN_SCENES} scenes are needed, got {len(inputs)}")
+    dof = normalization.dof
+    given = normalization.denormalize_inputs(
+        normalization.normalize_inputs(inputs).astype(np.float32).astype(float)
+    )
+    difference = np.abs(given - inputs)
+
+    def slots(encodings: np.ndarray) -> np.ndarray:
+        return encodings[:, 2 * dof :].reshape(len(encodings), -1, SLOT_SIZE)
+
+    moved = []
+    for index, encoding in enumerate(inputs):
+        other = encoding.copy()
+        other[2 * dof :] = inputs[(index + 1) % len(inputs), 2 * dof :]
+        own_path = model.sample(encoding, 1, seed)[0]
+        other_path = model.sample(other, 1, seed)[0]
+        moved.append(float(np.linalg.norm(other_path - own_path, axis=1).max()))
+    return {
+        "scenes": len(inputs),
+        "round_trip": {
+            "largest_joint_difference_rad": float(difference[:, : 2 * dof].max()),
+            "largest_obstacle_difference_m": float(slots(difference)[..., SLOT_GEOMETRY].max()),
+            "largest_yaw_difference": float(slots(difference)[..., SLOT_YAW].max()),
+            "presence_flags_equal": bool(
+                np.array_equal(slots(inputs)[..., SLOT_FLAG], slots(given)[..., SLOT_FLAG])
+            ),
+        },
+        "other_obstacle": {
+            "largest_waypoint_shift_rad": _quartiles(np.array(moved)),
+            "scenes_with_an_unchanged_path": int(np.sum(np.array(moved) == 0.0)),
+        },
+    }
 
 
 def summarize_failures(
@@ -265,27 +477,6 @@ def summarize_rates(report: ValidationReport, confidence_level: float) -> dict[s
         "length_ratio_same_class": summary["length_ratio_same_class"],
         "length_ratio_shortest": summary["length_ratio_shortest"],
     }
-
-
-def paths_of_scenes(expert: ExpertPaths, scene_seeds: Sequence[int]) -> ExpertPaths:
-    """Keeps the stored paths of some scenes.
-
-    Args:
-        expert: Every stored path of a split.
-        scene_seeds: Seeds of the scenes to keep.
-
-    Returns:
-        The paths of those scenes, in their order.
-    """
-    keep = np.isin(expert.scene_seeds, np.asarray(scene_seeds))
-    return ExpertPaths(
-        inputs=expert.inputs[keep],
-        passages=expert.passages[keep],
-        scene_seeds=expert.scene_seeds[keep],
-        planner_seeds=expert.planner_seeds[keep],
-        lengths=expert.lengths[keep],
-        dataset_version=expert.dataset_version,
-    )
 
 
 def _sample_success(

@@ -49,7 +49,13 @@ def test_metrics_hold_the_selected_epoch_with_its_validation_and_every_epoch(
         EpochRecord(3, 0.2, 0.4, None),
         EpochRecord(4, 0.1, 0.5, report(True, False, False, False).rates()),
     ]
-    result = TrainingResult(history, selected_epoch=2, selected_report=selected)
+    result = TrainingResult(
+        history,
+        selected_epoch=2,
+        selected_report=selected,
+        last_report=report(True, False, False, False),
+        last_state={},
+    )
 
     metrics = script.summarize_training(
         result, parameters=1234, loading_time=2.5, training_time=7.0, validation_times=[0.4, 0.6]
@@ -137,8 +143,13 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
         )
 
     class Model:
+        loaded: object = None
+
         def parameters(self) -> list[torch.Tensor]:
             return [torch.zeros(3, 2)]
+
+        def load_state_dict(self, state: object) -> None:
+            self.loaded = state
 
     def validator(*arguments: object) -> Callable[[object], ValidationReport]:
         seen["validator"] = arguments
@@ -148,14 +159,23 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
         seen["train"] = arguments
         # One validation pass, through what the script gave the loop to validate with.
         assert arguments[4](arguments[0]) is selected
-        return TrainingResult(history, selected_epoch=1, selected_report=selected)
+        return TrainingResult(
+            history,
+            selected_epoch=1,
+            selected_report=selected,
+            last_report=last,
+            last_state={"last": torch.ones(1)},
+        )
 
     monkeypatch.setattr(script, "load_training_data", lambda *arguments: Data())
     monkeypatch.setattr(script, "Validator", validator)
     monkeypatch.setattr(script, "build_mse_model", lambda *arguments: Model())
     monkeypatch.setattr(script, "train", train)
+    saved: list[dict] = []
     monkeypatch.setattr(
-        script, "save_checkpoint", lambda path, model, **stored: seen.update(stored, path=path)
+        script,
+        "save_checkpoint",
+        lambda path, model, **stored: saved.append(stored | {"path": path, "state": model.loaded}),
     )
 
     code = script.main(
@@ -179,13 +199,27 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
     assert seen["train"][5] == training.seed
     # The checkpoint holds the selected epoch with the rates of its pass, not the last one.
     (run_dir,) = (tmp_path / "runs").iterdir()
-    assert seen["path"] == run_dir / "checkpoint.pt"
-    assert (seen["epoch"], seen["validation"]) == (1, selected.rates())
-    assert seen["validation"] != last.rates()
-    assert (seen["dataset_name"], seen["dataset_version"]) == (training.data.dataset, "abc123")
-    assert seen["training_config"] == to_data(training)
+    first, second = saved
+    assert first["path"] == run_dir / "checkpoint.pt"
+    assert (first["epoch"], first["validation"]) == (1, selected.rates())
+    assert first["validation"] != last.rates()
+    # The weights of the selected epoch are in the model when it is stored first.
+    assert first["state"] is None
+    # Then the model after the last epoch, in a file of its own, with its own pass.
+    assert second["path"] == run_dir / "checkpoint_last.pt"
+    assert (second["epoch"], second["validation"]) == (2, last.rates())
+    assert list(second["state"]) == ["last"]
     commit, state = (run_dir / "git_commit.txt").read_text(encoding="utf-8").split("\n")[:2]
-    assert (seen["git_commit"], seen["work_tree_modified"]) == (commit, state != "work tree clean")
+    for stored in saved:
+        assert (stored["dataset_name"], stored["dataset_version"]) == (
+            training.data.dataset,
+            "abc123",
+        )
+        assert stored["training_config"] == to_data(training)
+        assert (stored["git_commit"], stored["work_tree_modified"]) == (
+            commit,
+            state != "work tree clean",
+        )
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["selected"]["epoch"] == 1
     assert metrics["selected"]["validation"]["any_of_n_success"] == 0.5

@@ -1,6 +1,7 @@
 """Analyzes the paths of the model of a training run: rates with intervals, failure reasons.
 
-Reads a finished run of ``scripts/train.py``, loads its stored model and
+Reads a finished run of ``scripts/train.py``, loads its stored model (the
+selected one, or with ``--checkpoint last`` the one after the last epoch) and
 validates it again with the configuration that is stored in the run, on the
 validation scenes and on the scenes it was trained on. The verdict on a path
 is that of the validation (``movefree.learning.metrics``), the judge of the
@@ -18,6 +19,12 @@ benchmark. The analysis adds, in a run folder of its own:
   at the box the smallest signed distance to it, whether a link passes through
   it and the share of the path that is closer than the safety margin, so that
   a near miss can be told from a path through the middle of the box;
+* how far the paths leave the straight joint-space motion from start to goal,
+  against the stored paths of the expert in the same scene: a model that
+  averages several ways around the box gives way less than any of them;
+* what the network is given of a scene (the stored encoding, up to float32)
+  and by how much its path moves when it is given the box of another scene:
+  a model that does not use the obstacle returns the same path;
 * the time of one validation pass by step: rebuilding the scenes, sampling,
   the check of the judge, the labelling; and the time of one check for a path
   that succeeds and for one that fails, since the judge stops at the first
@@ -28,7 +35,7 @@ checker gives no depth for it, so these paths are counted apart from those
 whose smallest distance to the box is measured.
 
 The analysis ends with an error if the stored model does not give the
-validation rates that its run recorded, or if a failure has no reason.
+validation rates that its run recorded for it, or if a failure has no reason.
 
 The model is run on the CPU. The times are those of one pass on the machine of
 the analysis and are no benchmark timings.
@@ -71,15 +78,17 @@ from movefree.config import (
 from movefree.learning import (
     PASS_STEPS,
     RATE_NAMES,
-    PathSampler,
+    AnalysisError,
     ValidationReport,
     Validator,
-    diagnose_path,
+    check_inputs,
+    diagnose_pass,
     first_scenes,
     load_checkpoint,
     load_expert_paths,
     load_split,
     paths_of_scenes,
+    summarize_deviations,
     summarize_failures,
     summarize_rates,
 )
@@ -89,53 +98,39 @@ CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 DATA_DIR = REPO_ROOT / "data"
 ANALYSIS_CONFIG = CONFIGS_DIR / "analysis" / "model.yaml"
-CHECKPOINT_FILE = "checkpoint.pt"
+# The stored models of a training run, and where its metrics record their validation.
+CHECKPOINTS = {
+    "selected": ("checkpoint.pt", "selected"),
+    "last": ("checkpoint_last.pt", "last_epoch"),
+}
 
 logger = logging.getLogger("analyze_model")
 
 
-class AnalysisError(RuntimeError):
-    """Raised when a run cannot be analyzed, or the analysis contradicts the run."""
-
-
-def diagnose_failures(
-    validator: Validator,
-    model: PathSampler,
-    report: ValidationReport,
-    clearance_edges: tuple[float, ...],
-    safety_margin: float,
-) -> dict[str, Any]:
-    """Measures why the samples of a validation pass fail.
+def recorded_rates(metrics_of_run: dict[str, Any], record: str, epoch: int) -> dict[str, float]:
+    """Reads the validation rates that a training run recorded for one of its stored models.
 
     Args:
-        validator: The validator of the pass.
-        model: The model of the pass; it is asked for the same samples again.
-        report: The pass, whose verdicts the reasons are checked against.
-        clearance_edges: Edges of the bins of the smallest distance to the
-            obstacle [m].
-        safety_margin: Safety margin of the checker [m].
+        metrics_of_run: The ``metrics.json`` of the training run.
+        record: Where it records the model: ``selected`` or ``last_epoch``.
+        epoch: The epoch that the checkpoint of the model names.
 
     Returns:
-        The counts of ``movefree.learning.summarize_failures``.
+        The three rates of the validation pass of that model.
 
     Raises:
-        AnalysisError: If a path that the validation calls successful has a
-            reason to fail, or a failed one has none.
+        AnalysisError: If the record is of another epoch than the checkpoint:
+            the file is not the model that the record describes.
     """
-    diagnoses = []
-    for (scene_seed, scene, paths), outcome in zip(
-        validator.sampled_paths(model), report.scenes, strict=True
-    ):
-        for path, success in zip(paths, outcome.sample_success, strict=True):
-            diagnosis = diagnose_path(path, scene)
-            if success == bool(diagnosis.reasons):
-                raise AnalysisError(
-                    f"scene seed {scene_seed}: the validation calls a path "
-                    f"{'successful' if success else 'failed'}, the reasons found for a failure "
-                    f"are {list(diagnosis.reasons)}"
-                )
-            diagnoses.append(diagnosis)
-    return summarize_failures(diagnoses, clearance_edges, safety_margin)
+    recorded = metrics_of_run[record]
+    if recorded["epoch"] != epoch:
+        raise AnalysisError(
+            f"the checkpoint holds the model of epoch {epoch}, the record {record!r} of its "
+            f"run is that of epoch {recorded['epoch']}"
+        )
+    # The record of the selected epoch holds its full validation, that of the last epoch
+    # its rates; both name the three rates.
+    return {name: recorded["validation"][name] for name in RATE_NAMES}
 
 
 def check_times(validator: Validator) -> dict[str, Any]:
@@ -204,6 +199,12 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         "--name", required=True, help="name of the run, e.g. analysis_mse_development"
     )
     parser.add_argument(
+        "--checkpoint",
+        choices=tuple(CHECKPOINTS),
+        default="selected",
+        help="which stored model: the selected one (default) or the one after the last epoch",
+    )
+    parser.add_argument(
         "--config", type=Path, default=ANALYSIS_CONFIG, help="analysis config (default: shipped)"
     )
     parser.add_argument(
@@ -229,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     torch.use_deterministic_algorithms(True)
     try:
         analysis = load_config(args.config, ModelAnalysisConfig)
+        checkpoint_file, recorded_under = CHECKPOINTS[args.checkpoint]
         if not (args.run / METRICS_FILE).is_file():
             raise AnalysisError(f"{args.run} is not a finished run: {METRICS_FILE} is missing")
         stored = yaml.safe_load((args.run / CONFIG_FILE).read_text(encoding="utf-8"))
@@ -238,16 +240,23 @@ def main(argv: list[str] | None = None) -> int:
             not isinstance(stored, dict)
             or stored.get("script") != "train.py"
             or any(key not in stored for key in needed)
-            or "selected" not in metrics_of_run
+            or recorded_under not in metrics_of_run
         ):
             raise AnalysisError(f"{args.run} is not a run of scripts/train.py")
-        recorded = metrics_of_run["selected"]
         training = from_dict(TrainingConfig, stored["training"], source=str(args.run))
         robot = from_dict(RobotConfig, stored["robot"], source=str(args.run))
         collision = from_dict(CollisionConfig, stored["collision"], source=str(args.run))
-        checkpoint = load_checkpoint(args.run / CHECKPOINT_FILE, torch.device("cpu"))
+        checkpoint = load_checkpoint(args.run / checkpoint_file, torch.device("cpu"))
+        recorded = recorded_rates(metrics_of_run, recorded_under, checkpoint.epoch)
         dataset_dir = args.data_dir / training.data.dataset
         validation_expert = load_expert_paths(dataset_dir, training.data.validation_split)
+        # The same paths as waypoints, for how far they leave the straight motion.
+        validation_paths = load_split(
+            dataset_dir,
+            training.data.validation_split,
+            waypoints=training.data.waypoints,
+            selection="all",
+        )
         if validation_expert.dataset_version != checkpoint.dataset_version:
             raise AnalysisError(
                 f"{dataset_dir} has the content hash {validation_expert.dataset_version}, the "
@@ -280,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
             "collision": stored["collision"],
             "dataset": {"name": training.data.dataset, "content_hash": checkpoint.dataset_version},
             "model": {
+                "checkpoint": checkpoint_file,
                 "epoch": checkpoint.epoch,
                 "validation": dict(checkpoint.validation),
                 "git_commit": checkpoint.git_commit,
@@ -297,15 +307,24 @@ def main(argv: list[str] | None = None) -> int:
     model = checkpoint.model
     try:
         report = validator(model)
-        recorded_rates = {name: recorded["validation"][name] for name in RATE_NAMES}
-        if report.rates() != recorded_rates or report.rates() != dict(checkpoint.validation):
+        if report.rates() != recorded or report.rates() != dict(checkpoint.validation):
             raise AnalysisError(
                 f"the stored model gives the validation rates {report.rates()}; its run "
-                f"recorded {recorded_rates} and its checkpoint {dict(checkpoint.validation)}"
+                f"recorded {recorded} and its checkpoint {dict(checkpoint.validation)}"
             )
         times = pass_times(validator, report) | check_times(validator)
-        failures = diagnose_failures(
-            validator, model, report, analysis.clearance_edges, collision.safety_margin
+        failures = summarize_failures(
+            diagnose_pass(validator, model, report),
+            analysis.clearance_edges,
+            collision.safety_margin,
+        )
+        deviations = summarize_deviations(
+            validator, model, report, validation_paths.scene_seeds, validation_paths.targets
+        )
+        # One encoding per validation scene, in the order of the scene seeds.
+        _, first_rows = np.unique(validation_expert.scene_seeds, return_index=True)
+        inputs = check_inputs(
+            model.normalization, model, validation_expert.inputs[first_rows], seed
         )
         training_report = training_validator(model)
     except AnalysisError as err:
@@ -317,6 +336,8 @@ def main(argv: list[str] | None = None) -> int:
         "validation_scenes": {
             **summarize_rates(report, analysis.confidence_level),
             "failures": failures,
+            "deviation_from_the_straight_motion": deviations,
+            "inputs": inputs,
         },
         "training_scenes": summarize_rates(training_report, analysis.confidence_level),
         "validation_pass_time": times,
@@ -333,6 +354,8 @@ def main(argv: list[str] | None = None) -> int:
             rates["by_expert_classes"],
         )
     logger.info("failures on the validation scenes: %s", failures)
+    logger.info("deviation from the straight motion: %s", deviations)
+    logger.info("inputs: %s", inputs)
     logger.info("one validation pass: %s", times)
     logger.info("wrote %s", run_dir)
     return 0

@@ -65,11 +65,16 @@ class TrainingResult:
         selected_epoch: The epoch whose model was selected; the model holds
             its weights when the training returns.
         selected_report: The validation pass of that epoch.
+        last_report: The validation pass of the last epoch, which always has one.
+        last_state: The weights after the last epoch (``Module.state_dict``),
+            for a look at the model without the selection.
     """
 
     history: list[EpochRecord]
     selected_epoch: int
     selected_report: ValidationReport
+    last_report: ValidationReport
+    last_state: dict[str, torch.Tensor]
 
 
 def build_mse_model(
@@ -182,6 +187,7 @@ def train(
             on_epoch(record)
     # The last epoch always has a pass, so an epoch is selected.
     selected_epoch, selected_report, selected_state = selected
+    last_state = copy.deepcopy(model.state_dict())
     model.load_state_dict(selected_state)
     model.eval()
-    return TrainingResult(history, selected_epoch, selected_report)
+    return TrainingResult(history, selected_epoch, selected_report, report, last_state)

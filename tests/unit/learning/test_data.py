@@ -31,6 +31,7 @@ from movefree.learning import (
     check_targets,
     first_scenes,
     load_expert_paths,
+    load_memorization_data,
     load_split,
     load_training_data,
     paths_from_outputs,
@@ -60,6 +61,11 @@ DATASET = "arm3_paths"
 # The same paths, but one of the validation split goes straight through its box.
 BAD_VALIDATION = "arm3_paths_bad_validation"
 CPU = torch.device("cpu")
+
+# The same validation scenes with training scenes 8 to 11, in two of which (9 and 11) all
+# three paths of the expert are of one class, and in the other two of two classes.
+MIXED = "arm3_paths_mixed"
+MIXED_TRAIN = SplitConfig("train", 8, 4)
 
 DOF = 2
 SLOTS = slice(2 * DOF, None)
@@ -111,16 +117,19 @@ def data_dir(
     worker = DatasetWorker(
         arm3, scenes, EVALUATION, PLANNER, WAYPOINTS, EXPERT_MARGIN, fixtures_root
     )
-    records = [record for seed in range(8) for record in worker.generate(seed, (0, 1, 2))]
+    records = [record for seed in range(12) for record in worker.generate(seed, (0, 1, 2))]
     directory = tmp_path_factory.mktemp("data")
-    last = len(records) - 1
-    assert records[last].scene_seed in VALIDATION.scene_seeds
+    last = max(
+        index for index, record in enumerate(records) if record.scene_seed in VALIDATION.scene_seeds
+    )
     straight = dataclasses.replace(
         records[last], waypoints=(records[last].waypoints[0], records[last].waypoints[-1])
     )
     for name, stored in ((DATASET, records), (BAD_VALIDATION, [*records[:last], straight])):
         (directory / name).mkdir()
         write_dataset(directory / name, stored, (TRAIN, VALIDATION), WAYPOINTS, {"name": name})
+    (directory / MIXED).mkdir()
+    write_dataset(directory / MIXED, records, (MIXED_TRAIN, VALIDATION), WAYPOINTS, {"name": MIXED})
     return directory
 
 
@@ -632,3 +641,95 @@ def test_training_data_is_not_loaded_when_a_target_fails_or_the_dataset_is_missi
             fixtures_root,
             CPU,
         )
+
+
+def test_memorization_data_is_a_few_scenes_of_one_class_validated_on_themselves(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    expert = load_expert_paths(data_dir / MIXED, "train")
+    classes = {
+        int(seed): {
+            tuple(labels) for labels in expert.passages[expert.scene_seeds == seed].tolist()
+        }
+        for seed in np.unique(expert.scene_seeds)
+    }
+    one_class = [seed for seed, found in classes.items() if len(found) == 1]
+    two_classes = [seed for seed, found in classes.items() if len(found) == 2]
+    # The dataset has scenes of both kinds, or the test would show nothing.
+    assert (one_class, two_classes) == ([9, 11], [8, 10])
+    config = data_config(dataset=MIXED)
+    arguments = (data_dir, arm3, EVALUATION, fixtures_root, CPU)
+
+    data = load_memorization_data(config, *arguments, scenes=2, expert_classes=1)
+
+    # The scenes in which the expert found one class, with all their paths.
+    assert sorted(set(data.train.paths.scene_seeds.tolist())) == [9, 11]
+    # Training and validation are the same paths, and the expert paths are those scenes'.
+    assert data.validation is data.train
+    assert sorted(set(data.validation_expert.scene_seeds.tolist())) == [9, 11]
+    assert len(data.validation_expert.scene_seeds) == 6
+    everything = load_split(data_dir / MIXED, "train", waypoints=WAYPOINTS)
+    rows = np.isin(everything.scene_seeds, [9, 11])
+    assert np.array_equal(data.train.paths.targets, everything.targets[rows])
+    assert data.dataset_version == everything.dataset_version
+    # The normalization is that of the learned paths alone.
+    assert np.array_equal(
+        data.normalization.joint_mean, Normalization.fit(data.train.paths).joint_mean
+    )
+    assert data.train.targets.shape == (6, WAYPOINTS - 2, len(arm3.joints))
+    # Fewer scenes: those with the lowest seeds.
+    first = load_memorization_data(config, *arguments, scenes=1, expert_classes=1)
+    assert set(first.train.paths.scene_seeds.tolist()) == {9}
+    # The validation is on the learned scenes only, not on all that qualify.
+    assert set(first.validation_expert.scene_seeds.tolist()) == {9}
+    # Scenes of two classes can be asked for as well.
+    other = load_memorization_data(config, *arguments, scenes=2, expert_classes=2)
+    assert sorted(set(other.train.paths.scene_seeds.tolist())) == [8, 10]
+    # With one path per class, a scene of one class has one path.
+    selected = load_memorization_data(
+        data_config(dataset=MIXED, selection="one_per_class"),
+        *arguments,
+        scenes=2,
+        expert_classes=1,
+    )
+    assert selected.train.paths.scene_seeds.tolist() == [9, 11]
+    # The expert paths are all stored ones, whatever the selection.
+    assert len(selected.validation_expert.scene_seeds) == 6
+
+
+def test_memorization_data_refuses_what_the_split_does_not_have(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    arguments = (data_config(dataset=MIXED), data_dir, arm3, EVALUATION, fixtures_root, CPU)
+
+    with pytest.raises(DatasetError, match=r"has 2 scenes in which the expert found 1 class"):
+        load_memorization_data(*arguments, scenes=3, expert_classes=1)
+    with pytest.raises(DatasetError, match="has 0 scenes in which the expert found 3"):
+        load_memorization_data(*arguments, scenes=1, expert_classes=3)
+    with pytest.raises(ValueError, match="scenes and expert_classes must be at least 1"):
+        load_memorization_data(*arguments, scenes=0, expert_classes=1)
+    strict = dataclasses.replace(EVALUATION, safety_margin=0.05)
+    with pytest.raises(DatasetError, match="do not pass the check of the evaluation"):
+        load_memorization_data(
+            arguments[0], data_dir, arm3, strict, fixtures_root, CPU, scenes=1, expert_classes=1
+        )
+
+
+def test_normalized_inputs_are_turned_back_into_the_encodings() -> None:
+    split = hand_made_split()
+    normalization = Normalization.fit(split)
+
+    back = normalization.denormalize_inputs(normalization.normalize_inputs(split.inputs))
+
+    assert back == pytest.approx(split.inputs, abs=1e-12)
+    # An empty slot stays all zeros on the way back as well.
+    assert not slots(back)[:, 1:].any()
+    assert np.array_equal(slots(back)[:, 0, SLOT_FLAG], slots(split.inputs)[:, 0, SLOT_FLAG])
+    # One encoding, and what a network is given: the values after float32.
+    assert normalization.denormalize_inputs(
+        normalization.normalize_inputs(split.inputs[1])
+    ) == pytest.approx(split.inputs[1], abs=1e-12)
+    as_tensor = normalization.normalize_inputs(split.inputs).astype(np.float32)
+    assert normalization.denormalize_inputs(as_tensor) == pytest.approx(split.inputs, abs=1e-6)
+    with pytest.raises(DatasetError, match="a robot with 2 joints have 31 values"):
+        normalization.denormalize_inputs(np.zeros(encoding_size(3)))

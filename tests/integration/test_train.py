@@ -102,6 +102,7 @@ def test_run_holds_the_model_the_dataset_version_and_the_losses(
     assert run_dir.name.endswith("_train_tiny")
     assert sorted(path.name for path in run_dir.iterdir()) == [
         "checkpoint.pt",
+        "checkpoint_last.pt",
         "config.yaml",
         "dataset_version.txt",
         "environment.json",
@@ -189,6 +190,17 @@ def test_run_holds_the_model_the_dataset_version_and_the_losses(
     assert checkpoint.git_commit == commit
     assert checkpoint.work_tree_modified == (state != "work tree clean")
     assert checkpoint.torch_version == str(torch.__version__)
+    # The model after the last epoch is stored next to it, with the pass of that epoch.
+    last = load_checkpoint(run_dir / "checkpoint_last.pt", torch.device("cpu"))
+    assert last.epoch == EPOCHS
+    assert last.validation == passes[EPOCHS]
+    assert last.training_config == checkpoint.training_config
+    assert last.git_commit == checkpoint.git_commit
+    if selected["epoch"] != EPOCHS:
+        assert any(
+            not torch.equal(values, last.model.state_dict()[name])
+            for name, values in checkpoint.model.state_dict().items()
+        )
     x = validation.inputs[0]
     paths = checkpoint.model.sample(x, 4, seed=0)
     assert paths.shape == (1, 16, 6)
@@ -274,7 +286,9 @@ def test_analysis_of_a_run_reports_rates_with_intervals_failure_reasons_and_time
     )
 
     assert done.returncode == 0, done.stderr
-    (analysis_dir,) = (path for path in (tmp_path / "runs").iterdir() if path != run_dir)
+    (analysis_dir,) = (
+        path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_analysis")
+    )
     assert analysis_dir.name.endswith("_analysis")
     config = yaml.safe_load((analysis_dir / "config.yaml").read_text(encoding="utf-8"))
     assert config["script"] == "analyze_model.py"
@@ -334,6 +348,40 @@ def test_analysis_of_a_run_reports_rates_with_intervals_failure_reasons_and_time
     )
     assert times["successful_paths"]["paths"] + times["failed_paths"]["paths"] == 3
     assert times["successful_paths"]["paths"] == rate["count"]
+    # How far the paths leave the straight motion, against the stored paths of the expert.
+    deviation = on_validation["deviation_from_the_straight_motion"]
+    assert deviation["all"]["paths"] == 3
+    assert deviation["successful"]["paths"] + deviation["failed"]["paths"] == 3
+    assert deviation["expert"]["paths"] == 6
+    assert deviation["expert"]["deviation_rad"]["min"] > 0.0
+    assert deviation["all"]["ratio_to_the_mean_of_the_expert"]["median"] > 0.0
+    assert config["model"]["checkpoint"] == "checkpoint.pt"
+    # What the network is given is the stored scene, and its path depends on the box.
+    inputs = on_validation["inputs"]
+    assert inputs["scenes"] == 3
+    assert inputs["round_trip"]["largest_obstacle_difference_m"] < 1e-6
+    assert inputs["round_trip"]["largest_joint_difference_rad"] < 1e-5
+    assert inputs["round_trip"]["presence_flags_equal"]
+    assert inputs["other_obstacle"]["scenes_with_an_unchanged_path"] == 0
+
+    # The model after the last epoch is analyzed the same way, against its own record.
+    of_last = run_script(
+        repo_root,
+        "analyze_model.py",
+        *("--run", str(run_dir), "--name", "last", "--checkpoint", "last"),
+        *directories,
+    )
+    assert of_last.returncode == 0, of_last.stderr
+    (last_dir,) = (path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_last"))
+    last_config = yaml.safe_load((last_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert last_config["model"]["checkpoint"] == "checkpoint_last.pt"
+    assert last_config["model"]["epoch"] == EPOCHS
+    last_metrics = json.loads((last_dir / "metrics.json").read_text(encoding="utf-8"))
+    history = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["history"]
+    assert (
+        last_metrics["validation_scenes"]["any_of_n_success"]["rate"]
+        == history[-1]["validation"]["any_of_n_success"]
+    )
 
 
 def test_analysis_needs_a_finished_run_and_leaves_no_folder_without_one(
@@ -352,3 +400,68 @@ def test_analysis_needs_a_finished_run_and_leaves_no_folder_without_one(
     assert done.returncode == 1
     assert "is not a finished run: metrics.json is missing" in done.stderr
     assert not (tmp_path / "runs").exists()
+
+
+def test_model_that_learns_a_few_scenes_by_heart_passes_the_validation_on_them(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    # The fast version of scripts/check_overfit.py with the shipped model: if a model that
+    # has learned its training paths by heart does not pass the judge on their scenes,
+    # something between the dataset and the judge is broken, whatever the model is.
+    (dataset_dir,) = data_dir.iterdir()
+    training = yaml.safe_load(training_config(tmp_path, dataset_dir.name).read_text())
+    training["network"] = {"hidden_sizes": [128, 128]}
+    configs = tmp_path / "configs"
+    (configs / "training").mkdir(parents=True)
+    (configs / "training" / "tiny.yaml").write_text(yaml.safe_dump(training), encoding="utf-8")
+    check = {
+        "training": str(configs / "training" / "tiny.yaml"),
+        "analysis": "analysis/model.yaml",
+        "scenes": 4,
+        "expert_classes": 1,
+        "epochs": 600,
+        "validation_every_epochs": 200,
+    }
+    check_file = tmp_path / "overfit.yaml"
+    check_file.write_text(yaml.safe_dump(check), encoding="utf-8")
+
+    done = run_script(
+        repo_root,
+        "check_overfit.py",
+        *("--config", str(check_file), "--name", "overfit"),
+        *("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir)),
+    )
+
+    assert done.returncode == 0, done.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    assert sorted(path.name for path in run_dir.iterdir()) == [
+        "config.yaml",
+        "dataset_version.txt",
+        "environment.json",
+        "git_commit.txt",
+        "metrics.json",
+    ]
+    config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert config["script"] == "check_overfit.py"
+    assert len(config["scene_seeds"]) == 4
+    # One class per scene and one path per class: four paths.
+    assert config["paths"] == 4
+    expert = load_expert_paths(dataset_dir, "train")
+    for seed in config["scene_seeds"]:
+        assert (
+            len({tuple(row) for row in expert.passages[expert.scene_seeds == seed].tolist()}) == 1
+        )
+
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    learned = metrics["learned_scenes"]
+    # Every learned path passes the judge on its own scene.
+    assert learned["scenes"] == 4
+    assert learned["per_sample_success"]["rate"] == 1.0
+    assert learned["any_of_n_success"]["count"] == 4
+    assert learned["class_coverage"]["rate"] == 1.0
+    assert metrics["failures"]["failed"] == 0
+    assert metrics["first_pass_with_every_path"] in (200, 400, 600)
+    assert [entry["epoch"] for entry in metrics["passes"]] == [200, 400, 600]
+    # Learned by heart: the loss is far below that of a model that only generalizes.
+    assert metrics["train_loss"]["last_epoch"] < 1e-3 * metrics["train_loss"]["first_epoch"]
+    assert metrics["epochs"] == 600

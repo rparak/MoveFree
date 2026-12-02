@@ -346,6 +346,12 @@ def test_epoch_with_the_best_paths_is_selected_and_its_weights_are_returned(
     assert result.selected_report == report(*passes[selected_pass])
     # The model holds the weights it had in the selected pass, not those of the last epoch.
     assert torch.equal(weights(model), states[selected_pass])
+    # The weights and the pass of the last epoch are returned next to them, without a
+    # selection: a look at the model as the training left it.
+    last = torch.cat([values.flatten() for values in result.last_state.values()])
+    assert torch.equal(last, states[-1])
+    assert result.last_report == report(*passes[-1])
+    assert list(result.last_state) == list(model.state_dict())
     assert len({tuple(state.tolist()) for state in states}) == len(states)
     assert not model.training
 

@@ -329,6 +329,11 @@ Times are UTC on 2 December 2026; a run is named by its number in the workflow "
   - `CollisionChecker.clearances`: the distances of a configuration by kind (obstacles, floor, the robot itself), a measurement that changes no verdict.
   - `movefree.learning.analysis` (`diagnose_path`, `summarize_failures`, `summarize_rates`), `wilson_interval`, and the step times and `sampled_paths` of the validator.
 
+- Checks before step 4, asked for by the owner, reviewed by the reviewer agent:
+  - `scripts/check_overfit.py` with `configs/analysis/overfit.yaml`: the MSE baseline learns 32 one-class training scenes by heart and is validated on them; a fast version is an integration test.
+  - `checkpoint_last.pt`: a training run also stores the model after the last epoch; `scripts/analyze_model.py --checkpoint last` analyzes it.
+  - The analysis reports how far the paths leave the straight motion from start to goal, against the stored paths of the expert.
+
 ## Open points
 - To be confirmed by the owner, from step 3 (`docs/DECISIONS.md`, 2026-12-02, "The validation success rate", consequences 1 to 7): how the path length is compared with the expert (the shortest stored path of the scene, once of the same class and once of any class), the number of returned samples as the denominator of the per-sample rate, labels also for samples that fail, the selection among the epochs with a validation pass, and that only the selected model is stored.
 - For the owner to decide, from the review of step 3: a path with a waypoint outside the joint position limits is failed by the validation before it is given to the judge of the benchmark, because the dense pass of such a path has no bound on its cost; the verdict is the one the judge would give. The cleaner place for that check is the judge itself (`movefree.bench.evaluation.path_is_valid`), which the planners of phase 4 will also call with paths of a model; it was not changed, since it is the shared judge of the benchmark.

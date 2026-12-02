@@ -21,10 +21,14 @@ from movefree.config import (
     from_dict,
 )
 from movefree.learning import (
+    AnalysisError,
     DatasetWorker,
     Validator,
+    diagnose_pass,
     load_expert_paths,
     load_split,
+    summarize_deviations,
+    summarize_failures,
     write_dataset,
 )
 
@@ -107,12 +111,14 @@ def validation(
 
 
 def test_failures_of_a_pass_are_diagnosed_and_agree_with_its_verdicts(
-    script: ModuleType, validation: tuple[Validator, Stored, Stored]
+    validation: tuple[Validator, Stored, Stored],
 ) -> None:
     validator, free, blocked = validation
 
-    of_free = script.diagnose_failures(validator, free, validator(free), EDGES, 0.01)
-    of_blocked = script.diagnose_failures(validator, blocked, validator(blocked), EDGES, 0.01)
+    of_free = summarize_failures(diagnose_pass(validator, free, validator(free)), EDGES, 0.01)
+    of_blocked = summarize_failures(
+        diagnose_pass(validator, blocked, validator(blocked)), EDGES, 0.01
+    )
 
     assert (of_free["paths"], of_free["failed"]) == (12, 0)
     assert (of_blocked["paths"], of_blocked["failed"]) == (6, 6)
@@ -123,7 +129,7 @@ def test_failures_of_a_pass_are_diagnosed_and_agree_with_its_verdicts(
 
 
 def test_verdict_without_a_matching_reason_ends_the_analysis(
-    script: ModuleType, validation: tuple[Validator, Stored, Stored]
+    validation: tuple[Validator, Stored, Stored],
 ) -> None:
     validator, free, blocked = validation
     # The verdicts of the free paths with the samples of the blocked model, and the reverse.
@@ -140,12 +146,12 @@ def test_verdict_without_a_matching_reason_ends_the_analysis(
         ),
     )
 
-    with pytest.raises(script.AnalysisError, match="calls a path successful, the reasons found"):
-        script.diagnose_failures(validator, blocked, one_each, EDGES, 0.01)
+    with pytest.raises(AnalysisError, match="calls a path successful, the reasons found"):
+        diagnose_pass(validator, blocked, one_each)
     failures = validator(blocked)
     limited = FirstOf(free)
-    with pytest.raises(script.AnalysisError, match="calls a path failed, the reasons found"):
-        script.diagnose_failures(validator, limited, failures, EDGES, 0.01)
+    with pytest.raises(AnalysisError, match="calls a path failed, the reasons found"):
+        diagnose_pass(validator, limited, failures)
 
 
 def test_times_of_a_pass_are_reported_per_scene_and_per_path(
@@ -213,3 +219,77 @@ def test_what_is_not_a_run_of_the_training_script_is_refused_without_a_folder(
 
         assert code == 1, name
     assert not (tmp_path / "runs").exists()
+
+
+def test_paths_of_a_model_are_compared_with_the_expert_by_how_far_they_leave_the_straight_motion(
+    validation: tuple[Validator, Stored, Stored],
+) -> None:
+    validator, free, blocked = validation
+    scene_seeds = np.array(
+        [
+            seed
+            for seed, x in zip(validator.scene_seeds, np.unique(free.inputs, axis=0), strict=True)
+            for _ in range(int((free.inputs == x).all(axis=1).sum()))
+        ]
+    )
+    order = np.lexsort((np.arange(len(free.inputs)),))
+    expert_paths = free.targets[order]
+    # The scene seed of every stored path, in the order of the stored paths.
+    seeds_of_paths = np.array(
+        [
+            validator.scene_seeds[
+                next(
+                    index
+                    for index, (_, scene, _) in enumerate(validator.sampled_paths(free))
+                    if np.array_equal(scene.scene.q_start, x[:DOF])
+                    and np.array_equal(scene.scene.q_goal, x[DOF : 2 * DOF])
+                )
+            ]
+            for x in free.inputs
+        ]
+    )
+    assert sorted(seeds_of_paths.tolist()) == sorted(scene_seeds.tolist())
+
+    of_expert = summarize_deviations(validator, free, validator(free), seeds_of_paths, expert_paths)
+    of_straight = summarize_deviations(
+        validator, blocked, validator(blocked), seeds_of_paths, expert_paths
+    )
+
+    # The model that returns the paths of the expert: every path is one of them.
+    assert of_expert["all"]["paths"] == of_expert["successful"]["paths"] == 12
+    assert of_expert["failed"]["paths"] == 0
+    assert of_expert["failed"]["deviation_rad"] is None
+    assert of_expert["expert"]["paths"] == 12
+    assert of_expert["all"]["deviation_rad"] == of_expert["expert"]["deviation_rad"]
+    assert of_expert["all"]["ratio_to_the_smallest_of_the_expert"]["min"] == pytest.approx(1.0)
+    assert of_expert["all"]["below_every_expert_path"] == 0
+    assert of_expert["all"]["deviation_rad"]["min"] > 0.0
+    # The straight motion does not leave itself: a ratio of 0, below every path of the expert.
+    assert of_straight["failed"]["paths"] == 6
+    assert of_straight["all"]["deviation_rad"]["max"] == pytest.approx(0.0, abs=1e-12)
+    assert of_straight["all"]["ratio_to_the_mean_of_the_expert"]["max"] == pytest.approx(0.0)
+    assert of_straight["all"]["below_every_expert_path"] == 6
+    assert of_straight["successful"]["paths"] == 0
+
+
+def test_rates_of_a_stored_model_are_read_from_its_own_record(script: ModuleType) -> None:
+    rates = {"any_of_n_success": 0.5, "per_sample_success": 0.25, "class_coverage": 0.4}
+    other = {"any_of_n_success": 0.3, "per_sample_success": 0.3, "class_coverage": 0.2}
+    metrics = {
+        # The selected epoch with its full validation, the last one with its rates.
+        "selected": {"epoch": 60, "validation": rates | {"scenes": 100, "classes": {}}},
+        "last_epoch": {"epoch": 300, "validation": other},
+    }
+
+    assert script.recorded_rates(metrics, "selected", 60) == rates
+    assert script.recorded_rates(metrics, "last_epoch", 300) == other
+    # The two stored models of a run, each with its file and its record.
+    assert script.CHECKPOINTS == {
+        "selected": ("checkpoint.pt", "selected"),
+        "last": ("checkpoint_last.pt", "last_epoch"),
+    }
+    # A checkpoint of another epoch than its record is not the model that was recorded.
+    with pytest.raises(AnalysisError, match="epoch 300, the record 'selected' .* epoch 60"):
+        script.recorded_rates(metrics, "selected", 300)
+    with pytest.raises(AnalysisError, match="epoch 60, the record 'last_epoch' .* epoch 300"):
+        script.recorded_rates(metrics, "last_epoch", 60)

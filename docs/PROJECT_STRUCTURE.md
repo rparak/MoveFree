@@ -70,6 +70,7 @@ movefree/
 │   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs, validation (N samples per scene, a pass every n epochs)
 │   ├── training/cvae.yaml        # from the CVAE on (phase 3, step 5)
 │   ├── analysis/model.yaml       # analysis of a stored model: level of the Wilson intervals, bins of the smallest distance to the box
+│   ├── analysis/overfit.yaml     # overfit check: which model learns how many one-class training scenes by heart, for how many epochs
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
@@ -93,8 +94,9 @@ movefree/
 │   ├── analyze_survey.py         # survey by obstacle distance; kept box sizes against their ranges; proof that unsolved scenes have no solution
 │   ├── generate_dataset.py       # parallel and resumable, writes every solved path and a manifest
 │   ├── measure_shortcut.py       # path length against time for several numbers of shortcut iterations, writes a run
-│   ├── train.py                  # trains the model of a training config and selects it by its paths on the validation scenes; the run holds checkpoint.pt, dataset_version.txt and, in metrics.json, every epoch and the validation of the selected model
-│   ├── analyze_model.py          # analyzes the model of a training run: rates with Wilson intervals on validation and training scenes, success by the number of classes of the expert, failure reasons, time of a validation pass by step; writes a run
+│   ├── train.py                  # trains the model of a training config and selects it by its paths on the validation scenes; the run holds checkpoint.pt (selected), checkpoint_last.pt (last epoch), dataset_version.txt and, in metrics.json, every epoch and the validation of the selected model
+│   ├── analyze_model.py          # analyzes the model of a training run: rates with Wilson intervals on validation and training scenes, success by the number of classes of the expert, failure reasons, the deviation from the straight motion against the expert, time of a validation pass by step; for the selected model or the one after the last epoch; writes a run
+│   ├── check_overfit.py          # trains a model on a few one-class training scenes without selection and validates it on them: a check of the way from the dataset to the judge; writes a run
 │   ├── evaluate.py               # benchmark of one method on one scene set, judged by the evaluation; the verdict on C1–C5 joins with the learned methods
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/
@@ -117,6 +119,7 @@ movefree/
     ├── figures/ or frames/       # rendered images
     ├── dataset_version.txt       # runs that use a dataset: its content hash and its folder name
     ├── checkpoint.pt             # training runs: the selected model with its normalization, validation rates, training config, dataset name and hash, git commit and PyTorch version
+    ├── checkpoint_last.pt        # training runs: the model after the last epoch, in the same format
     └── metrics.json              # written last; a run without it is unfinished
 ```
 

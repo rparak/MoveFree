@@ -14,17 +14,22 @@ from movefree.config import CollisionConfig, RobotConfig
 from movefree.learning import (
     END_TOLERANCE,
     REASONS,
+    AnalysisError,
     ExpertPaths,
     PathDiagnosis,
     RebuiltScene,
     SceneOutcome,
     TrainingData,
     ValidationReport,
+    Validator,
     base_position_of,
+    check_inputs,
     diagnose_path,
     paths_of_scenes,
     rate_with_interval,
     rebuild_scene,
+    straight_line_deviation,
+    summarize_deviations,
     summarize_failures,
     summarize_rates,
     wilson_interval,
@@ -391,3 +396,223 @@ def test_paths_of_some_scenes_are_kept_in_their_order(arm3_training_data: Traini
     assert np.array_equal(kept.passages, paths.passages[rows])
     assert np.array_equal(kept.planner_seeds, paths.planner_seeds[rows])
     assert kept.dataset_version == paths.dataset_version
+
+
+def test_deviation_is_the_largest_distance_from_the_straight_segment_between_the_ends() -> None:
+    # From (0, 0) to (4, 0) over (1, 3) and (3, -1): 3 away at the most.
+    path = np.array([[0.0, 0.0], [1.0, 3.0], [3.0, -1.0], [4.0, 0.0]])
+    assert straight_line_deviation(path) == pytest.approx(3.0)
+    assert straight_line_deviation(np.linspace([0.0, 1.0, 2.0], [3.0, -1.0, 0.5], 9)) == (
+        pytest.approx(0.0, abs=1e-12)
+    )
+    # Past the goal the nearest point of the segment is the goal itself, not the line.
+    overshoot = np.array([[0.0, 0.0], [6.0, 0.0], [4.0, 0.0]])
+    assert straight_line_deviation(overshoot) == pytest.approx(2.0)
+    behind = np.array([[0.0, 0.0], [-3.0, 4.0], [4.0, 0.0]])
+    assert straight_line_deviation(behind) == pytest.approx(5.0)
+    # A path that returns to its start: the distance from that one point.
+    loop = np.array([[1.0, 1.0], [1.0, 4.0], [1.0, 1.0]])
+    assert straight_line_deviation(loop) == pytest.approx(3.0)
+    # The same in any number of joints, and whatever the direction of the motion.
+    in_six = np.zeros((3, 6))
+    in_six[2] = 2.0
+    in_six[1] = [1.0, 1.0, 1.0, 1.0, 1.0, 3.0]
+    assert straight_line_deviation(in_six) == pytest.approx(straight_line_deviation(in_six[::-1]))
+    assert straight_line_deviation(in_six) > 0.0
+
+
+class FirstStored:
+    """A model that returns the first stored path of a scene, scaled about the straight motion."""
+
+    def __init__(self, data: TrainingData, scale: float = 1.0) -> None:
+        self.paths = data.train.paths
+        self.scale = scale
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        row = int(np.flatnonzero((self.paths.inputs == x).all(axis=1))[0])
+        path = self.paths.targets[row]
+        straight = np.linspace(path[0], path[-1], len(path))
+        return (straight + self.scale * (path - straight))[None]
+
+
+def expert_and_validator(
+    data: TrainingData, arm3: RobotConfig, root: Path
+) -> tuple[ExpertPaths, Validator]:
+    paths = data.train.paths
+    expert = ExpertPaths(
+        inputs=paths.inputs,
+        passages=paths.passages,
+        scene_seeds=paths.scene_seeds,
+        planner_seeds=paths.planner_seeds,
+        lengths=np.ones(len(paths.scene_seeds)),
+        dataset_version=paths.dataset_version,
+    )
+    return expert, Validator(expert, arm3, EVALUATION, root, samples=1, seed=0)
+
+
+def test_deviation_of_a_model_is_compared_with_the_expert_paths_of_the_same_scene(
+    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    paths = arm3_training_data.train.paths
+    expert, validator = expert_and_validator(arm3_training_data, arm3, fixtures_root)
+    model = FirstStored(arm3_training_data)
+    of_expert = np.array([straight_line_deviation(path) for path in paths.targets])
+
+    summary = summarize_deviations(
+        validator, model, validator(model), paths.scene_seeds, paths.targets
+    )
+
+    # By hand: the first stored path of every scene against the paths of that scene only.
+    to_mean, to_smallest, below = [], [], 0
+    for seed in validator.scene_seeds:
+        in_scene = of_expert[paths.scene_seeds == seed]
+        to_mean.append(in_scene[0] / in_scene.mean())
+        to_smallest.append(in_scene[0] / in_scene.min())
+        below += in_scene[0] < in_scene.min()
+    everything = summary["all"]
+    assert everything["paths"] == len(validator.scene_seeds)
+    assert everything["ratio_to_the_mean_of_the_expert"]["median"] == pytest.approx(
+        np.median(to_mean)
+    )
+    assert everything["ratio_to_the_mean_of_the_expert"]["max"] == pytest.approx(max(to_mean))
+    assert everything["ratio_to_the_smallest_of_the_expert"]["min"] == pytest.approx(
+        min(to_smallest)
+    )
+    assert everything["below_every_expert_path"] == below == 0
+    assert summary["samples_left_out_as_not_finite"] == 0
+    # The scenes differ: against all expert paths at once the ratios would be others.
+    assert np.median(to_mean) != pytest.approx(np.median(of_expert[::3] / of_expert.mean()))
+
+    # A model that gives way about half as much: its own deviations, scene by scene,
+    # against the same expert paths. It stays below every path of the expert more often.
+    half = FirstStored(arm3_training_data, scale=0.5)
+    halved = summarize_deviations(
+        validator, half, validator(half), paths.scene_seeds, paths.targets
+    )["all"]
+    of_half = []
+    for seed in validator.scene_seeds:
+        rows = np.flatnonzero(paths.scene_seeds == seed)
+        own = straight_line_deviation(half.sample(paths.inputs[rows[0]], 1, 0)[0])
+        of_half.append((own / of_expert[rows].mean(), own < of_expert[rows].min()))
+    assert halved["ratio_to_the_mean_of_the_expert"]["median"] == pytest.approx(
+        np.median([ratio for ratio, _ in of_half])
+    )
+    assert halved["below_every_expert_path"] == sum(is_below for _, is_below in of_half)
+    assert halved["below_every_expert_path"] > below
+    assert halved["ratio_to_the_mean_of_the_expert"]["median"] < 0.7 * np.median(to_mean)
+
+
+def test_deviation_needs_an_expert_path_that_leaves_the_straight_motion(
+    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    paths = arm3_training_data.train.paths
+    _, validator = expert_and_validator(arm3_training_data, arm3, fixtures_root)
+    model = FirstStored(arm3_training_data)
+    report = validator(model)
+
+    # No stored path for the first scene of the pass.
+    others = paths.scene_seeds != validator.scene_seeds[0]
+    with pytest.raises(AnalysisError, match=f"scene seed {validator.scene_seeds[0]}: "):
+        summarize_deviations(
+            validator, model, report, paths.scene_seeds[others], paths.targets[others]
+        )
+    # An expert path on the straight motion itself has no deviation to divide by.
+    straight = paths.targets.copy()
+    # Every waypoint at the start but the last: exactly on the straight motion.
+    straight[0, 1:-1] = straight[0, 0]
+    with pytest.raises(AnalysisError, match="or one on the straight motion itself"):
+        summarize_deviations(validator, model, report, paths.scene_seeds, straight)
+
+    class NotANumber(FirstStored):
+        def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+            path = super().sample(x, n, seed).copy()
+            path[0, 3, 0] = np.nan
+            return path
+
+    broken = NotANumber(arm3_training_data)
+    summary = summarize_deviations(
+        validator, broken, validator(broken), paths.scene_seeds, paths.targets
+    )
+    # A sample without a deviation is left out and counted.
+    assert summary["samples_left_out_as_not_finite"] == len(validator.scene_seeds)
+    assert summary["all"]["paths"] == 0
+
+
+def test_inputs_of_a_network_carry_the_scene_and_its_path_depends_on_the_obstacle(
+    arm3_training_data: TrainingData,
+) -> None:
+    normalization = arm3_training_data.normalization
+    inputs = np.unique(arm3_training_data.train.paths.inputs, axis=0)
+    dof = 3
+
+    class UsesTheObstacle:
+        """A path that bends by the x position of the obstacle of its input."""
+
+        def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+            path = np.linspace(x[:dof], x[dof : 2 * dof], 5)
+            path[2] += x[2 * dof]
+            return path[None]
+
+    class Blind:
+        """A path that depends on start and goal only."""
+
+        def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+            return np.linspace(x[:dof], x[dof : 2 * dof], 5)[None]
+
+    seeing = check_inputs(normalization, UsesTheObstacle(), inputs, seed=0)
+    blind = check_inputs(normalization, Blind(), inputs, seed=0)
+
+    # What the network is given is the stored encoding, up to the precision of float32.
+    for result in (seeing, blind):
+        assert result["scenes"] == len(inputs)
+        assert 0.0 < result["round_trip"]["largest_joint_difference_rad"] < 1e-6
+        assert 0.0 < result["round_trip"]["largest_obstacle_difference_m"] < 1e-6
+        assert result["round_trip"]["largest_yaw_difference"] < 1e-6
+        assert result["round_trip"]["presence_flags_equal"]
+    # The next scene has another box: the path of a model that uses it moves by the
+    # difference of the x positions, in all three joints.
+    x_positions = inputs[:, 2 * dof]
+    shifts = np.abs(np.roll(x_positions, -1) - x_positions) * np.sqrt(dof)
+    assert seeing["other_obstacle"]["largest_waypoint_shift_rad"]["max"] == pytest.approx(
+        shifts.max()
+    )
+    assert seeing["other_obstacle"]["largest_waypoint_shift_rad"]["median"] == pytest.approx(
+        np.median(shifts)
+    )
+    assert seeing["other_obstacle"]["scenes_with_an_unchanged_path"] == 0
+    # A model that does not use the obstacle returns the same path in every scene.
+    assert blind["other_obstacle"]["scenes_with_an_unchanged_path"] == len(inputs)
+    assert blind["other_obstacle"]["largest_waypoint_shift_rad"]["max"] == 0.0
+    with pytest.raises(ValueError, match="at least 2 scenes are needed"):
+        check_inputs(normalization, Blind(), inputs[:1], seed=0)
+
+
+def test_normalization_that_loses_the_obstacle_shows_in_the_round_trip(
+    arm3_training_data: TrainingData,
+) -> None:
+    normalization = arm3_training_data.normalization
+    inputs = np.unique(arm3_training_data.train.paths.inputs, axis=0)
+
+    class LosesTheObstacle(type(normalization)):
+        def normalize_inputs(self, encodings: np.ndarray) -> np.ndarray:
+            normalized = super().normalize_inputs(encodings)
+            normalized[..., 2 * 3 :] = 0.0
+            return normalized
+
+    lossy = LosesTheObstacle(
+        normalization.joint_mean,
+        normalization.joint_std,
+        normalization.obstacle_mean,
+        normalization.obstacle_std,
+    )
+
+    class Straight:
+        def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+            return np.linspace(x[:3], x[3:6], 5)[None]
+
+    result = check_inputs(lossy, Straight(), inputs, seed=0)
+
+    # The box is gone from what the network is given: centimeters off, and no flag.
+    assert result["round_trip"]["largest_obstacle_difference_m"] > 0.01
+    assert not result["round_trip"]["presence_flags_equal"]
+    assert result["round_trip"]["largest_joint_difference_rad"] < 1e-6

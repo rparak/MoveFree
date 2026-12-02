@@ -16,7 +16,9 @@ then by the earlier epoch.
 The run folder under ``runs/`` holds the resolved configuration, the git
 commit, the environment, ``dataset_version.txt`` (the content hash and the
 folder name of the dataset), ``checkpoint.pt`` (the selected model with its
-normalization and where it came from) and, last, ``metrics.json``: the losses
+normalization and where it came from), ``checkpoint_last.pt`` (the model after
+the last epoch, in the same format, for a look at the model without the
+selection) and, last, ``metrics.json``: the losses
 of every epoch, the rates of every validation pass, the full validation of
 the selected model with the outcome of every scene, and the times. An existing
 run is never overwritten. The data is loaded and checked before the folder is
@@ -74,6 +76,7 @@ RUNS_DIR = REPO_ROOT / "runs"
 DATA_DIR = REPO_ROOT / "data"
 DATASET_VERSION_FILE = "dataset_version.txt"
 CHECKPOINT_FILE = "checkpoint.pt"
+LAST_CHECKPOINT_FILE = "checkpoint_last.pt"
 
 logger = logging.getLogger("train")
 
@@ -240,16 +243,28 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("error: %s", err)
         return 1
     training_time = time.perf_counter() - started
+    origin = {
+        "training_config": to_data(training),
+        "dataset_name": training.data.dataset,
+        "dataset_version": data.dataset_version,
+        "git_commit": code.commit,
+        "work_tree_modified": code.modified,
+    }
     save_checkpoint(
         run_dir / CHECKPOINT_FILE,
         model,
         epoch=result.selected_epoch,
         validation=result.selected_report.rates(),
-        training_config=to_data(training),
-        dataset_name=training.data.dataset,
-        dataset_version=data.dataset_version,
-        git_commit=code.commit,
-        work_tree_modified=code.modified,
+        **origin,
+    )
+    # The model after the last epoch, whatever was selected.
+    model.load_state_dict(result.last_state)
+    save_checkpoint(
+        run_dir / LAST_CHECKPOINT_FILE,
+        model,
+        epoch=len(result.history),
+        validation=result.last_report.rates(),
+        **origin,
     )
     metrics = summarize_training(
         result,

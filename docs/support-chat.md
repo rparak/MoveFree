@@ -189,3 +189,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-02 – The validation success rate: per sample and any of N, by the judge of the benchmark
 - 2026-12-02 – A validation pass every 10 epochs
 - 2026-12-02 – A model is reported through an analysis run: intervals, failure reasons, pass times
+- 2026-12-02 – Before step 4: an overfit check, the last-epoch model, the deviation from the straight motion

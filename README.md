@@ -169,7 +169,7 @@ A model is selected by its paths, not by its loss. Every few epochs it is asked 
 python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
 ```
 
-The run folder under `runs/` holds the selected model in `checkpoint.pt`, with the normalization of its data and where it came from (training config, dataset, git commit, PyTorch version), the dataset it was trained on in `dataset_version.txt`, and in `metrics.json` the losses of every epoch, the rates of every validation pass and the validation of the selected model: per-sample and any-of-N success, the coverage of the homotopy classes that the expert found, per class, and the path length relative to the expert. On the CPU, two runs of one config on one machine, with the same number of threads, give the same model. The losses are mean squared errors in normalized units and are reported for information. Use a stored model in Python:
+The run folder under `runs/` holds the selected model in `checkpoint.pt` (and the model after the last epoch in `checkpoint_last.pt`), with the normalization of its data and where it came from (training config, dataset, git commit, PyTorch version), the dataset it was trained on in `dataset_version.txt`, and in `metrics.json` the losses of every epoch, the rates of every validation pass and the validation of the selected model: per-sample and any-of-N success, the coverage of the homotopy classes that the expert found, per class, and the path length relative to the expert. On the CPU, two runs of one config on one machine, with the same number of threads, give the same model. The losses are mean squared errors in normalized units and are reported for information. Use a stored model in Python:
 
 ```python
 import torch
@@ -187,7 +187,13 @@ To see why the paths of a stored model fail, analyze its run:
 python scripts/analyze_model.py --run runs/<training run> --name analysis_mse_development
 ```
 
-This writes a run of its own with every rate and its Wilson interval, on the validation scenes and on the training scenes, the success rate by the number of homotopy classes that the expert found in a scene, the reasons of the failures (joint limits, the box, the floor, the robot itself) with the smallest distance of the failed paths to the box, and the time of a validation pass by step.
+This writes a run of its own with every rate and its Wilson interval, on the validation scenes and on the training scenes, the success rate by the number of homotopy classes that the expert found in a scene, the reasons of the failures (joint limits, the box, the floor, the robot itself) with the smallest distance of the failed paths to the box, how far the paths leave the straight motion from start to goal against the paths of the expert, and the time of a validation pass by step. `--checkpoint last` analyzes the model after the last epoch instead of the selected one.
+
+Before a low success rate is read as a property of a model, check the way from the dataset to the judge: a model that learns a few training scenes by heart must pass the validation on them. This proves that targets, normalization, path assembly and the scene of the validator fit together; that the model is given the box, and uses it, is part of the analysis above.
+
+```bash
+python scripts/check_overfit.py --name overfit_mse_development
+```
 
 ## Benchmark a method
 

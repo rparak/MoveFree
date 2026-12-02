@@ -891,6 +891,27 @@ def load_expert_paths(dataset_dir: Path, split: str) -> ExpertPaths:
     )
 
 
+def paths_of_scenes(expert: ExpertPaths, scene_seeds: Sequence[int]) -> ExpertPaths:
+    """Keeps the stored paths of some scenes.
+
+    Args:
+        expert: Every stored path of a split.
+        scene_seeds: Seeds of the scenes to keep.
+
+    Returns:
+        The paths of those scenes, in their order.
+    """
+    keep = np.isin(expert.scene_seeds, np.asarray(scene_seeds))
+    return ExpertPaths(
+        inputs=expert.inputs[keep],
+        passages=expert.passages[keep],
+        scene_seeds=expert.scene_seeds[keep],
+        planner_seeds=expert.planner_seeds[keep],
+        lengths=expert.lengths[keep],
+        dataset_version=expert.dataset_version,
+    )
+
+
 def _partial(path: Path) -> Path:
     """Name of a file while it is being written."""
     return path.with_name(path.name + ".partial")

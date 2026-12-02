@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,6 +47,7 @@ from movefree.learning.dataset import (
     ExpertPaths,
     load_expert_paths,
     load_split,
+    paths_of_scenes,
 )
 from movefree.robots import RobotModel
 from movefree.scenes import (
@@ -171,6 +173,31 @@ class Normalization:
             (slots[..., SLOT_GEOMETRY] - self.obstacle_mean) / self.obstacle_std * present
         )
         return normalized
+
+    def denormalize_inputs(self, normalized: np.ndarray) -> np.ndarray:
+        """Turns normalized scene encodings back; the inverse of ``normalize_inputs``.
+
+        Args:
+            normalized: Normalized encodings of shape ``(..., encoding_size(dof))``.
+
+        Returns:
+            Scene encodings of the same shape. An empty slot stays all zeros.
+
+        Raises:
+            DatasetError: If the encodings do not have the size of this robot.
+        """
+        normalized = np.asarray(normalized, dtype=float)
+        dof = self.dof
+        _require_encoding(normalized, dof)
+        inputs = normalized.copy()
+        inputs[..., :dof] = self.denormalize_joints(normalized[..., :dof])
+        inputs[..., dof : 2 * dof] = self.denormalize_joints(normalized[..., dof : 2 * dof])
+        slots = _slots(inputs, dof)
+        present = slots[..., SLOT_FLAG : SLOT_FLAG + 1]
+        slots[..., SLOT_GEOMETRY] = (
+            slots[..., SLOT_GEOMETRY] * self.obstacle_std + self.obstacle_mean
+        ) * present
+        return inputs
 
 
 @dataclass(frozen=True, eq=False)
@@ -336,15 +363,7 @@ def first_scenes(split: DatasetSplit, fraction: float) -> DatasetSplit:
         raise DatasetError(
             f"a share of {fraction} of the {len(seeds)} scenes of the split leaves no scene"
         )
-    keep = np.isin(split.scene_seeds, seeds[:count])
-    return dataclasses.replace(
-        split,
-        inputs=split.inputs[keep],
-        targets=split.targets[keep],
-        passages=split.passages[keep],
-        scene_seeds=split.scene_seeds[keep],
-        planner_seeds=split.planner_seeds[keep],
-    )
+    return _of_scenes(split, seeds[:count])
 
 
 def check_targets(
@@ -473,6 +492,94 @@ def load_training_data(
         validation_expert=load_expert_paths(dataset_dir, config.validation_split),
         normalization=normalization,
         dataset_version=train.dataset_version,
+    )
+
+
+def load_memorization_data(
+    config: TrainingDataConfig,
+    data_dir: Path,
+    robot: RobotConfig,
+    collision: CollisionConfig,
+    root: Path,
+    device: torch.device,
+    *,
+    scenes: int,
+    expert_classes: int,
+) -> TrainingData:
+    """Loads the data of a memorization check: a few training scenes, validated on themselves.
+
+    The scenes are the training scenes in which the expert found exactly
+    ``expert_classes`` homotopy classes among all its stored paths, of them
+    those with the lowest seeds. Their selected paths are the training paths
+    and, unchanged, the validation paths, and the validation metrics are
+    measured on the same scenes. A model that learns these paths by heart must
+    pass the validation there; if it does not, something between the dataset
+    and the judge is wrong, not the model.
+
+    Args:
+        config: Which dataset, training split, number of waypoints and paths;
+            the validation split and the share of the scenes are not used.
+        data_dir: Directory that holds the datasets, normally ``data/``.
+        robot: Robot config.
+        collision: Parameters of the collision checker of the evaluation.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+        device: Device that the tensors are put on.
+        scenes: Number of scenes, at least 1.
+        expert_classes: Number of classes that the expert found in each of
+            them, at least 1.
+
+    Returns:
+        The data, with the same paths for training and validation.
+
+    Raises:
+        DatasetError: If the dataset cannot be loaded, the training split has
+            fewer such scenes, or a target does not pass the check of the
+            evaluation.
+        ValueError: If ``scenes`` or ``expert_classes`` is below 1.
+    """
+    if scenes < 1 or expert_classes < 1:
+        raise ValueError(
+            f"scenes and expert_classes must be at least 1, got {scenes} and {expert_classes}"
+        )
+    dataset_dir = Path(data_dir) / config.dataset
+    split = load_split(
+        dataset_dir, config.train_split, waypoints=config.waypoints, selection=config.selection
+    )
+    expert = load_expert_paths(dataset_dir, config.train_split)
+    seeds = [
+        int(seed)
+        for seed in np.unique(expert.scene_seeds)
+        if len({tuple(labels) for labels in expert.passages[expert.scene_seeds == seed].tolist()})
+        == expert_classes
+    ]
+    if len(seeds) < scenes:
+        raise DatasetError(
+            f"the split {config.train_split!r} of {dataset_dir} has {len(seeds)} scenes in which "
+            f"the expert found {expert_classes} class(es), {scenes} are asked for"
+        )
+    paths = _of_scenes(split, seeds[:scenes])
+    check_targets(paths, config.train_split, robot, collision, root)
+    normalization = Normalization.fit(paths)
+    tensors = _tensors(paths, normalization, device)
+    return TrainingData(
+        train=tensors,
+        validation=tensors,
+        validation_expert=paths_of_scenes(expert, seeds[:scenes]),
+        normalization=normalization,
+        dataset_version=paths.dataset_version,
+    )
+
+
+def _of_scenes(split: DatasetSplit, scene_seeds: Sequence[int] | np.ndarray) -> DatasetSplit:
+    """The paths of some scenes of a split, in their order."""
+    keep = np.isin(split.scene_seeds, np.asarray(scene_seeds))
+    return dataclasses.replace(
+        split,
+        inputs=split.inputs[keep],
+        targets=split.targets[keep],
+        passages=split.passages[keep],
+        scene_seeds=split.scene_seeds[keep],
+        planner_seeds=split.planner_seeds[keep],
     )
 
 
