@@ -2,6 +2,7 @@
 
 from movefree.learning.analysis import (
     REASONS,
+    STRAIGHT_MOTION_DEVIATION,
     AnalysisError,
     PathDiagnosis,
     check_inputs,
@@ -93,6 +94,7 @@ __all__ = [
     "QUERIES_FILE",
     "RATE_NAMES",
     "REASONS",
+    "STRAIGHT_MOTION_DEVIATION",
     "VALIDATION_STREAM",
     "AnalysisError",
     "Checkpoint",

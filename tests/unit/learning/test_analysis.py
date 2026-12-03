@@ -14,6 +14,7 @@ from movefree.config import CollisionConfig, RobotConfig
 from movefree.learning import (
     END_TOLERANCE,
     REASONS,
+    STRAIGHT_MOTION_DEVIATION,
     AnalysisError,
     ExpertPaths,
     PathDiagnosis,
@@ -22,6 +23,7 @@ from movefree.learning import (
     TrainingData,
     ValidationReport,
     Validator,
+    analysis,
     base_position_of,
     check_inputs,
     diagnose_path,
@@ -576,6 +578,79 @@ def test_deviation_needs_an_expert_path_that_leaves_the_straight_motion(
     # A sample without a deviation is left out and counted.
     assert summary["samples_left_out_as_not_finite"] == len(validator.scene_seeds)
     assert summary["all"]["paths"] == 0
+
+
+def test_expert_path_with_a_deviation_below_the_threshold_is_on_the_straight_motion(
+    arm3_training_data: TrainingData,
+    arm3: RobotConfig,
+    fixtures_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths = arm3_training_data.train.paths
+    _, validator = expert_and_validator(arm3_training_data, arm3, fixtures_root)
+    model = FirstStored(arm3_training_data)
+    report = validator(model)
+    start, goal = paths.targets[0, 0], paths.targets[0, -1]
+    # A direction in joint space at a right angle to the straight motion.
+    across = np.cross(goal - start, [1.0, 0.0, 0.0])
+    across /= np.linalg.norm(across)
+
+    def with_first_expert_path(path: np.ndarray) -> np.ndarray:
+        targets = paths.targets.copy()
+        targets[0] = path
+        return targets
+
+    def straight_but_for(offset: float) -> np.ndarray:
+        path = np.linspace(start, goal, WAYPOINTS)
+        path[WAYPOINTS // 2] += offset * across
+        return path
+
+    assert STRAIGHT_MOTION_DEVIATION == 1e-9
+    # A straight path of K waypoints: what rounding leaves of its deviation is far below
+    # the threshold, and it need not be exactly zero.
+    straight = straight_but_for(0.0)
+    assert straight_line_deviation(straight) < 1e-3 * STRAIGHT_MOTION_DEVIATION
+    for offset in (0.0, 1e-12, 0.5 * STRAIGHT_MOTION_DEVIATION):
+        with pytest.raises(AnalysisError, match="on the straight motion itself .*below 1e-09 rad"):
+            summarize_deviations(
+                validator,
+                model,
+                report,
+                paths.scene_seeds,
+                with_first_expert_path(straight_but_for(offset)),
+            )
+    # A path that leaves the straight motion by more than the threshold is compared with,
+    # however little that is: the threshold says what straight is, not what is plausible.
+    barely = straight_but_for(2.0 * STRAIGHT_MOTION_DEVIATION)
+    assert straight_line_deviation(barely) == pytest.approx(2e-9, rel=1e-3)
+    summary = summarize_deviations(
+        validator, model, report, paths.scene_seeds, with_first_expert_path(barely)
+    )
+    assert summary["all"]["ratio_to_the_smallest_of_the_expert"]["max"] > 1e6
+    # An expert path with a value that is not finite has no deviation either, and is not
+    # called straight.
+    for value in (np.nan, np.inf):
+        broken = paths.targets[0].copy()
+        broken[3, 1] = value
+        with (
+            pytest.raises(AnalysisError, match="a value that is not finite"),
+            np.errstate(invalid="ignore"),
+        ):
+            summarize_deviations(
+                validator, model, report, paths.scene_seeds, with_first_expert_path(broken)
+            )
+    # The boundary itself, with deviations that are given instead of computed: exactly the
+    # threshold is not below it, the next number down is.
+    for deviation, refused in (
+        (STRAIGHT_MOTION_DEVIATION, False),
+        (float(np.nextafter(STRAIGHT_MOTION_DEVIATION, 0.0)), True),
+    ):
+        monkeypatch.setattr(analysis, "straight_line_deviation", lambda path, d=deviation: d)
+        if refused:
+            with pytest.raises(AnalysisError, match="on the straight motion itself"):
+                summarize_deviations(validator, model, report, paths.scene_seeds, paths.targets)
+        else:
+            summarize_deviations(validator, model, report, paths.scene_seeds, paths.targets)
 
 
 def test_inputs_of_a_network_carry_the_scene_and_its_path_depends_on_the_obstacle(

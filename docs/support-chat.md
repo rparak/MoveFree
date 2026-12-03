@@ -30,7 +30,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
-## Status (updated 2026-12-02)
+## Status (updated 2026-12-03)
 
 ### Current phase
 
@@ -191,3 +191,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-02 – A model is reported through an analysis run: intervals, failure reasons, pass times
 - 2026-12-02 – Before step 4: an overfit check, the last-epoch model, the deviation from the straight motion
 - 2026-12-02 – The judge of the benchmark checks the waypoints of a path before its segments
+- 2026-12-03 – An expert path is on the straight motion below a deviation of 1e-9 rad

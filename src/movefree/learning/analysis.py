@@ -32,6 +32,12 @@ REASONS = (NOT_FINITE, JOINT_LIMITS, OBSTACLE, FLOOR, ROBOT)
 limits, or a configuration closer than the safety margin to an obstacle, to the floor or,
 for two links, to the robot itself. A path can fail for several reasons."""
 
+STRAIGHT_MOTION_DEVIATION = 1e-9
+"""A path whose largest distance from the straight joint-space motion between its ends is
+below this is on the straight motion [rad]: it has no deviation that another one could be
+compared with. Rounding leaves up to about 1e-14 rad of a straight path of joint angles; the
+paths of an expert that goes around an obstacle are tenths of a radian away."""
+
 _QUARTILES = (25.0, 50.0, 75.0)
 # A scene is given the obstacle of another scene: there must be another one.
 _MIN_SCENES = 2
@@ -210,7 +216,9 @@ def summarize_deviations(
 
     Raises:
         AnalysisError: If a scene of the pass has no stored expert path, or
-            one that does not leave the straight motion at all.
+            one that is on the straight motion itself (its deviation is below
+            ``STRAIGHT_MOTION_DEVIATION``), or one with a value that is not
+            finite.
     """
     of_expert = np.array([straight_line_deviation(path) for path in expert_paths])
     records: dict[str, list[tuple[float, float, float]]] = {
@@ -223,10 +231,16 @@ def summarize_deviations(
         validator.sampled_paths(model), report.scenes, strict=True
     ):
         in_scene = of_expert[np.asarray(expert_scene_seeds) == scene_seed]
-        if not len(in_scene) or in_scene.min() <= 0.0:
+        if not np.all(np.isfinite(in_scene)):
             raise AnalysisError(
                 f"scene seed {scene_seed}: the deviation of a path cannot be compared with the "
-                "expert, which has no stored path there or one on the straight motion itself"
+                "expert, which has a stored path there with a value that is not finite"
+            )
+        if not len(in_scene) or in_scene.min() < STRAIGHT_MOTION_DEVIATION:
+            raise AnalysisError(
+                f"scene seed {scene_seed}: the deviation of a path cannot be compared with the "
+                "expert, which has no stored path there or one on the straight motion itself "
+                f"(a deviation below {STRAIGHT_MOTION_DEVIATION} rad)"
             )
         for path, success in zip(paths, outcome.sample_success, strict=True):
             if not np.all(np.isfinite(path)):
