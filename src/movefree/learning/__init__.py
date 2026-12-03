@@ -60,6 +60,7 @@ from movefree.learning.dataset import (
     summarize_paths,
     write_dataset,
 )
+from movefree.learning.latent import summarize_kl, summarize_sample_spread
 from movefree.learning.metrics import (
     END_TOLERANCE,
     NOT_LABELLED,
@@ -73,7 +74,14 @@ from movefree.learning.metrics import (
     selection_key,
     wilson_interval,
 )
-from movefree.learning.models import MseModel, PathNetwork
+from movefree.learning.models import (
+    CvaeModel,
+    LossTerms,
+    MseModel,
+    PathModel,
+    PathNetwork,
+    PosteriorNetwork,
+)
 from movefree.learning.runtime import DeviceError, select_device, stream_seed
 from movefree.learning.spread import PairOutcome, average_pairs, path_distances, summarize_pairs
 from movefree.learning.trained import (
@@ -86,10 +94,14 @@ from movefree.learning.trained import (
 from movefree.learning.training import (
     BATCH_ORDER_STREAM,
     INITIAL_WEIGHTS_STREAM,
+    LATENT_NOISE_STREAM,
     EpochRecord,
     TrainingError,
     TrainingResult,
+    build_cvae_model,
+    build_model,
     build_mse_model,
+    kl_weight,
     train,
 )
 
@@ -100,6 +112,7 @@ __all__ = [
     "EMPTY_SLOT",
     "END_TOLERANCE",
     "INITIAL_WEIGHTS_STREAM",
+    "LATENT_NOISE_STREAM",
     "MANIFEST_FILE",
     "NOT_CHECKED",
     "NOT_LABELLED",
@@ -114,6 +127,7 @@ __all__ = [
     "BlockedPath",
     "Checkpoint",
     "CheckpointError",
+    "CvaeModel",
     "DatasetError",
     "DatasetRecord",
     "DatasetSplit",
@@ -121,12 +135,15 @@ __all__ = [
     "DeviceError",
     "EpochRecord",
     "ExpertPaths",
+    "LossTerms",
     "MseModel",
     "Normalization",
     "PairOutcome",
     "PathDiagnosis",
+    "PathModel",
     "PathNetwork",
     "PathSampler",
+    "PosteriorNetwork",
     "RebuiltScene",
     "SampleDeviation",
     "SceneOutcome",
@@ -140,6 +157,8 @@ __all__ = [
     "Validator",
     "average_pairs",
     "base_position_of",
+    "build_cvae_model",
+    "build_model",
     "build_mse_model",
     "check_inputs",
     "check_targets",
@@ -149,6 +168,7 @@ __all__ = [
     "diagnose_path",
     "discard_unfinished_arrays",
     "first_scenes",
+    "kl_weight",
     "load_checkpoint",
     "load_expert_paths",
     "load_memorization_data",
@@ -172,9 +192,11 @@ __all__ = [
     "stream_seed",
     "summarize_deviations",
     "summarize_failures",
+    "summarize_kl",
     "summarize_pairs",
     "summarize_paths",
     "summarize_rates",
+    "summarize_sample_spread",
     "train",
     "wilson_interval",
     "write_dataset",

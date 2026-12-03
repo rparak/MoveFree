@@ -4,9 +4,11 @@ A checkpoint holds everything that is needed to build a model again without
 its dataset, and to tell where it came from:
 
 * ``format``: the version of this file format;
-* ``model``: the kind of the model;
+* ``model``: the kind of the model, ``mse`` or ``cvae``;
 * ``network``: the sizes of its network, among them the number K of waypoints
-  of a path and the number of joints;
+  of a path and the number of joints; for the CVAE these are the sizes of its
+  decoder, with the size of the scene encoding as the input size, and also the
+  number of latent dimensions and the hidden sizes of its encoder;
 * ``state``: the weights;
 * ``normalization``: the normalization of the data the model was trained on,
   in float64;
@@ -38,14 +40,21 @@ import torch
 
 from movefree.learning.data import Normalization
 from movefree.learning.metrics import RATE_NAMES
-from movefree.learning.models import MseModel, PathNetwork
+from movefree.learning.models import (
+    CvaeModel,
+    MseModel,
+    PathModel,
+    PathNetwork,
+    PosteriorNetwork,
+)
 from movefree.scenes import SLOT_GEOMETRY
 
 CHECKPOINT_FORMAT = 2
 """Version of the checkpoint file; another version is refused.
 
 Format 1 lacked the git commit, the PyTorch version, the name of the dataset
-and the validation rates.
+and the validation rates. The CVAE is a second kind of model in format 2: a
+file of the MSE baseline is the same with and without it.
 """
 
 _NORMALIZATION_FIELDS = ("joint_mean", "joint_std", "obstacle_mean", "obstacle_std")
@@ -84,7 +93,7 @@ class Checkpoint:
         torch_version: Version of PyTorch that wrote the checkpoint.
     """
 
-    model: MseModel
+    model: PathModel
     epoch: int
     validation: Mapping[str, float]
     training_config: Mapping[str, Any]
@@ -97,7 +106,7 @@ class Checkpoint:
 
 def save_checkpoint(
     path: Path,
-    model: MseModel,
+    model: PathModel,
     *,
     epoch: int,
     validation: Mapping[str, float],
@@ -129,13 +138,22 @@ def save_checkpoint(
             value that a checkpoint cannot store, such as a path or a NumPy
             number in the training config. No file is written then.
     """
-    network = model.network
     normalization = model.normalization
+    if isinstance(model, CvaeModel):
+        network = model.decoder
+        sizes = {
+            "input_size": model.encoder.scene_size,
+            "latent_size": model.latent_size,
+            "encoder_hidden_sizes": list(model.encoder.hidden_sizes),
+        }
+    else:
+        network = model.network
+        sizes = {"input_size": network.input_size}
     content = {
         "format": CHECKPOINT_FORMAT,
         "model": model.kind,
         "network": {
-            "input_size": network.input_size,
+            **sizes,
             "hidden_sizes": list(network.hidden_sizes),
             "waypoints": network.waypoints,
             "dof": network.dof,
@@ -204,7 +222,7 @@ def load_checkpoint(path: Path, device: torch.device) -> Checkpoint:
     )
 
 
-def _model_of(content: object) -> MseModel:
+def _model_of(content: object) -> PathModel:
     """Builds the model of the content of a checkpoint on the CPU, checking the content.
 
     Raises:
@@ -215,8 +233,9 @@ def _model_of(content: object) -> MseModel:
         raise CheckpointError(
             f"not a checkpoint of format {CHECKPOINT_FORMAT} (its format is {found!r})"
         )
-    if content.get("model") != MseModel.kind:
-        raise CheckpointError(f"a model of the unknown kind {content.get('model')!r}")
+    kind = content.get("model")
+    if kind not in (MseModel.kind, CvaeModel.kind):
+        raise CheckpointError(f"a model of the unknown kind {kind!r}")
     try:
         for field, expected in _PROVENANCE_TYPES.items():
             value = content[field]
@@ -236,13 +255,15 @@ def _model_of(content: object) -> MseModel:
                 f"from 0 to 1, got {rates!r}"
             )
         sizes = content["network"]
+        latent_size = sizes["latent_size"] if kind == CvaeModel.kind else 0
         # The weights that are drawn here are replaced by the stored ones.
+        generator = torch.Generator().manual_seed(0)
         network = PathNetwork(
-            input_size=sizes["input_size"],
+            input_size=sizes["input_size"] + latent_size,
             hidden_sizes=tuple(sizes["hidden_sizes"]),
             waypoints=sizes["waypoints"],
             dof=sizes["dof"],
-            generator=torch.Generator().manual_seed(0),
+            generator=generator,
         )
         statistics = {
             field: content["normalization"][field].numpy() for field in _NORMALIZATION_FIELDS
@@ -259,7 +280,19 @@ def _model_of(content: object) -> MseModel:
                     f"the normalization value {field} must be finite with the shape "
                     f"{shapes[field]}, got the shape {values.shape}"
                 )
-        model = MseModel(network, Normalization(**statistics))
+        model: PathModel
+        if kind == CvaeModel.kind:
+            encoder = PosteriorNetwork(
+                scene_size=sizes["input_size"],
+                hidden_sizes=tuple(sizes["encoder_hidden_sizes"]),
+                waypoints=sizes["waypoints"],
+                dof=sizes["dof"],
+                latent_size=latent_size,
+                generator=generator,
+            )
+            model = CvaeModel(encoder, network, Normalization(**statistics))
+        else:
+            model = MseModel(network, Normalization(**statistics))
         model.load_state_dict(content["state"])
         if not all(torch.isfinite(values).all() for values in model.state_dict().values()):
             raise CheckpointError("the weights of the model are not all finite")

@@ -10,12 +10,20 @@ import pytest
 from movefree.config import (
     CollisionConfig,
     ConfigError,
+    CvaeConfig,
     OptimizationConfig,
     TrainingConfig,
     from_dict,
     load_config,
     to_data,
 )
+
+CVAE = {
+    "latent_size": 4,
+    "encoder_hidden_sizes": [64, 64],
+    "beta": 0.02,
+    "beta_warmup_epochs": 5,
+}
 
 
 def valid_training() -> dict:
@@ -85,7 +93,10 @@ def test_valid_training_config_is_loaded_and_survives_the_way_back() -> None:
         (("data", "dataset"), "../development", "dataset must be a name"),
         (("data", "train_split"), "", "train_split must be a name"),
         (("seed",), -1, "seed must not be negative"),
-        (("model",), "cvae", "expected one of 'mse'"),
+        (("model",), "vae", "expected one of 'mse', 'cvae'"),
+        # The model cvae needs its section, and the baseline has none.
+        (("model",), "cvae", "the model is 'cvae' and the section is missing"),
+        (("cvae",), CVAE, "the model is 'mse' and the section is present"),
         (("network", "hidden_sizes"), [], "hidden_sizes must list at least one layer"),
         (("network", "hidden_sizes"), [64, 0], "hidden_sizes must list at least one layer"),
         (("optimization", "learning_rate"), 0.0, "learning_rate must be positive"),
@@ -123,3 +134,50 @@ def test_shipped_mse_config_holds_the_decided_defaults(repo_root: Path) -> None:
     # The targets are checked with the margin of the evaluation.
     assert (configs / config.robot).is_file()
     assert load_config(configs / config.collision, CollisionConfig).safety_margin == 0.01
+
+
+def test_cvae_has_a_section_of_its_own_and_the_baseline_has_none() -> None:
+    baseline = from_dict(TrainingConfig, valid_training())
+    cvae = from_dict(TrainingConfig, valid_training() | {"model": "cvae", "cvae": CVAE})
+
+    assert baseline.cvae is None
+    assert cvae.cvae == CvaeConfig(
+        latent_size=4, encoder_hidden_sizes=(64, 64), beta=0.02, beta_warmup_epochs=5
+    )
+    # Both survive the way back; a config of the baseline that was stored before the
+    # section existed has no such key and is read as it was.
+    for config in (baseline, cvae):
+        assert from_dict(TrainingConfig, to_data(config)) == config
+    assert to_data(baseline)["cvae"] is None
+    assert from_dict(TrainingConfig, valid_training()) == baseline
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"latent_size": 0}, "latent_size must be at least 1"),
+        ({"encoder_hidden_sizes": []}, "encoder_hidden_sizes must list at least one layer"),
+        ({"encoder_hidden_sizes": [64, 0]}, "encoder_hidden_sizes must list at least one layer"),
+        ({"beta": -0.1}, "beta must be finite and not negative"),
+        ({"beta_warmup_epochs": -1}, "beta_warmup_epochs must not be negative"),
+    ],
+)
+def test_invalid_values_of_the_cvae_are_rejected(changes: dict, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(TrainingConfig, valid_training() | {"model": "cvae", "cvae": CVAE | changes})
+
+
+def test_shipped_cvae_differs_from_the_baseline_in_the_model_only(repo_root: Path) -> None:
+    training = repo_root / "configs" / "training"
+
+    cvae = load_config(training / "cvae.yaml", TrainingConfig)
+    baseline = load_config(training / "mse.yaml", TrainingConfig)
+
+    assert (cvae.model, baseline.model) == ("cvae", "mse")
+    assert cvae.cvae is not None and baseline.cvae is None
+    # The same data, seed, device, decoder size, optimization and validation.
+    same = to_data(cvae) | {"model": "mse", "cvae": None}
+    assert same == to_data(baseline)
+    # A KL weight that is not zero, reached after a warm-up within the training.
+    assert cvae.cvae.beta > 0.0
+    assert 0 < cvae.cvae.beta_warmup_epochs < cvae.optimization.epochs

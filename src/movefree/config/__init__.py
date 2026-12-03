@@ -20,6 +20,7 @@ from movefree.config.robot import (
 )
 from movefree.config.scene import MAX_OBSTACLES, Interval, ObstacleConfig, SceneConfig
 from movefree.config.training import (
+    CvaeConfig,
     Device,
     Model,
     NetworkConfig,
@@ -55,6 +56,7 @@ __all__ = [
     "ClassSpreadConfig",
     "CollisionConfig",
     "ConfigError",
+    "CvaeConfig",
     "DatasetConfig",
     "Device",
     "DirectPathFigureConfig",

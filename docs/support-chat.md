@@ -79,7 +79,7 @@ Notes of the session, not part of the owner's plan:
 
 - Next, on the owner's go-ahead of 2026-12-03: a measurement, without training, of what the mean of two expert paths of one scene is worth within a class and across classes, as a small reviewed commit with its stored run; then step 5, the CVAE, with starting values chosen by the session and listed as "to be confirmed", up to its first stored run, which is reported next to the MSE numbers.
 - Owner: push each reviewed commit when the session says it is ready; confirm consequences 4 to 6 of the validation success rate ("Open points").
-- For step 5, from the review of step 2: the loop calls `model.loss(inputs, targets)` without a generator, so the CVAE needs a seeded source of its latent noise (a generator on the CPU cannot draw on mps or cuda); its validation loss must not depend on a fresh draw; an epoch record has one loss, while the check for posterior collapse needs the reconstruction error and the KL term apart; `train` and `Checkpoint` are annotated for the MSE baseline.
+- Step 5, the CVAE, is implemented on the points that the review of step 2 had noted for it: the loop gives a model the noise of its latent variable, drawn from a stream of the seed; the loss on the validation paths depends on no draw; an epoch records the reconstruction error and the KL divergence apart; `train` and `Checkpoint` take either model (`docs/DECISIONS.md`, 2026-12-03). Its first stored run follows the commit of the code.
 
 ### Known issues
 
@@ -197,3 +197,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-03 – Confirmed by the owner: the choices of step 3; evaluation runs store the trajectory too
 - 2026-12-03 – The picture of the MSE problem: its scene is chosen by a rule
 - 2026-12-03 – The spread of the expert within a class is measured by the mean of two paths
+- 2026-12-03 – The CVAE: its loss, its noise, its starting values and its check for posterior collapse

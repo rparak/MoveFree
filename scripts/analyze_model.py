@@ -28,7 +28,13 @@ benchmark. The analysis adds, in a run folder of its own:
 * the time of one validation pass by step: rebuilding the scenes, sampling,
   the check of the judge, the labelling; and the time of one check for a path
   that succeeds and for one that fails, since the judge stops at the first
-  configuration that is not free.
+  configuration that is not free;
+* for a CVAE, the check for posterior collapse (``latent``): the KL divergence
+  from the posterior to the prior by latent dimension, on the training paths
+  and on the validation paths; how far the samples of one scene are apart,
+  next to the stored paths of the expert in that scene; and how many
+  different homotopy classes the samples of a scene have. The class coverage
+  is among the rates.
 
 A link whose axis passes through the box is the deepest kind of collision; the
 checker gives no depth for it, so these paths are counted apart from those
@@ -62,6 +68,7 @@ from movefree.learning import (
     CHECKPOINTS,
     PASS_STEPS,
     AnalysisError,
+    CvaeModel,
     ValidationReport,
     Validator,
     check_inputs,
@@ -73,7 +80,9 @@ from movefree.learning import (
     paths_of_scenes,
     summarize_deviations,
     summarize_failures,
+    summarize_kl,
     summarize_rates,
+    summarize_sample_spread,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -195,6 +204,13 @@ def main(argv: list[str] | None = None) -> int:
                 f"{dataset_dir} has the content hash {validation_expert.dataset_version}, the "
                 f"model was trained on {checkpoint.dataset_version}"
             )
+        # The validation paths that are selected like the training paths.
+        validation_selected = load_split(
+            dataset_dir,
+            training.data.validation_split,
+            waypoints=training.data.waypoints,
+            selection=training.data.selection,
+        )
         # The scenes that the model was trained on: the share of the training split.
         trained_on = first_scenes(
             load_split(
@@ -258,6 +274,18 @@ def main(argv: list[str] | None = None) -> int:
             model.normalization, model, validation_expert.inputs[first_rows], seed
         )
         training_report = training_validator(model)
+        latent = None
+        if isinstance(model, CvaeModel):
+            # The check for posterior collapse: does the model use its latent variable?
+            latent = {
+                "kl_from_the_posterior_to_the_prior": {
+                    "training_paths": summarize_kl(model, trained_on),
+                    "validation_paths": summarize_kl(model, validation_selected),
+                },
+                "samples_of_a_scene": summarize_sample_spread(
+                    validator, model, report, validation_paths
+                ),
+            }
     except AnalysisError as err:
         # The folder stays without metrics.json: an unfinished run.
         logger.error("error: %s", err)
@@ -273,6 +301,8 @@ def main(argv: list[str] | None = None) -> int:
         "training_scenes": summarize_rates(training_report, analysis.confidence_level),
         "validation_pass_time": times,
     }
+    if latent is not None:
+        metrics["latent"] = latent
     write_json(run_dir / METRICS_FILE, metrics)
 
     for name in ("validation_scenes", "training_scenes"):
@@ -288,6 +318,8 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("deviation from the straight motion: %s", deviations)
     logger.info("inputs: %s", inputs)
     logger.info("one validation pass: %s", times)
+    if latent is not None:
+        logger.info("latent variable: %s", latent)
     logger.info("wrote %s", run_dir)
     return 0
 

@@ -302,6 +302,8 @@ def test_analysis_of_a_run_reports_rates_with_intervals_failure_reasons_and_time
 
     metrics = json.loads((analysis_dir / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["confidence_level"] == 0.95
+    # The baseline has no latent variable, and its analysis no check for posterior collapse.
+    assert "latent" not in metrics
     on_validation, on_training = metrics["validation_scenes"], metrics["training_scenes"]
     # The stored model gives the rates that its run recorded, now with an interval.
     rate = on_validation["any_of_n_success"]
@@ -660,3 +662,73 @@ def test_means_of_pairs_of_expert_paths_are_judged_within_and_across_classes(
     assert everything["within_class"]["all"]["pairs"] + (
         everything["across_classes"]["all"]["pairs"]
     ) == len(pairs)
+
+
+def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    (dataset_dir,) = data_dir.iterdir()
+    cvae = {
+        "latent_size": 2,
+        "encoder_hidden_sizes": [32],
+        "beta": 0.02,
+        "beta_warmup_epochs": 2,
+    }
+    config_file = training_config(tmp_path, dataset_dir.name, model="cvae", cvae=cvae)
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+
+    trained = run_script(
+        repo_root, "train.py", *("--config", str(config_file), "--name", "cvae"), *directories
+    )
+
+    assert trained.returncode == 0, trained.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    stored = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert stored["training"]["model"] == "cvae" and stored["training"]["cvae"] == cvae
+    # Every epoch records what its loss is made of, with the weight of the warm-up.
+    history = metrics["history"]
+    assert [record["kl_weight"] for record in history] == pytest.approx([0.01, 0.02, 0.02, 0.02])
+    values = 14 * 6
+    for record in history:
+        assert record["train_kl"] > 0.0 and record["validation_kl"] > 0.0
+        assert record["train_loss"] == pytest.approx(
+            record["train_reconstruction"] + record["kl_weight"] * record["train_kl"] / values,
+            rel=1e-4,
+        )
+    # The model returns as many paths as it is asked for, each from its own draw of z.
+    assert metrics["selected"]["validation"]["returned_samples"] == SAMPLES
+    checkpoint = load_checkpoint(run_dir / "checkpoint.pt", torch.device("cpu"))
+    assert checkpoint.model.kind == "cvae" and checkpoint.model.latent_size == 2
+    assert checkpoint.training_config["cvae"] == cvae
+    x = load_expert_paths(dataset_dir, "validation").inputs[0]
+    paths = checkpoint.model.sample(x, SAMPLES, seed=1)
+    assert paths.shape == (SAMPLES, 16, 6)
+    assert np.array_equal(paths[:, 0], np.repeat(x[None, :6], SAMPLES, axis=0))
+    assert not np.allclose(paths[0], paths[1], atol=1e-6)
+
+    analyzed = run_script(
+        repo_root, "analyze_model.py", *("--run", str(run_dir), "--name", "analysis"), *directories
+    )
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    (analysis_dir,) = (
+        path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_analysis")
+    )
+    analysis = json.loads((analysis_dir / "metrics.json").read_text(encoding="utf-8"))
+    # The analysis validates the stored model again, with every sample of every scene.
+    assert analysis["validation_scenes"]["returned_samples"] == SAMPLES
+    assert analysis["validation_pass_time"]["paths"] == 3 * SAMPLES
+    # The check for posterior collapse: the divergence by dimension on both sets of
+    # paths, and the spread and the classes of the samples of a scene.
+    latent = analysis["latent"]
+    for name in ("training_paths", "validation_paths"):
+        divergence = latent["kl_from_the_posterior_to_the_prior"][name]
+        assert len(divergence["per_dimension_nats"]) == 2
+        assert divergence["total_nats"] == pytest.approx(sum(divergence["per_dimension_nats"]))
+        assert all(value >= 0.0 for value in divergence["per_dimension_nats"])
+    spread = latent["samples_of_a_scene"]
+    assert spread["scenes"] == 3
+    assert spread["scenes_with_one_path"] == 0
+    assert spread["mean_largest_joint_difference_rad"]["samples"]["min"] > 0.0
+    assert sum(spread["sample_classes_per_scene"].values()) == 3

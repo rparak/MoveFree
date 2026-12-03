@@ -25,18 +25,22 @@ run is never overwritten. The data is loaded and checked before the folder is
 made, so a dataset that fails its check leaves no run behind.
 
 A run on the CPU is deterministic: the initial weights, the order of the
-batches and the samples of the validation come from streams of the seed of
-the config, and PyTorch is asked for deterministic algorithms. Two runs of one
-config on one machine, with the same number of threads, give the same model;
-the number of threads is stored with the run. On ``cuda``, which is untested,
+batches, the noise of the latent variable of a CVAE and the samples of the
+validation come from streams of the seed of the config, and PyTorch is asked
+for deterministic algorithms. Two runs of one config on one machine, with the
+same number of threads, give the same model; the number of threads is stored
+with the run. On ``cuda``, which is untested,
 PyTorch documents that deterministic algorithms need the environment variable
 ``CUBLAS_WORKSPACE_CONFIG``.
 
-The losses are mean squared errors in normalized units and are reported for
-information.
+The losses are in normalized units and are reported for information: the mean
+squared error, and for the CVAE also the KL divergence from the posterior of
+its latent variable to the prior, with the weight it had in every epoch
+(``configs/training/cvae.yaml``).
 
 Usage:
     python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
+    python scripts/train.py --config configs/training/cvae.yaml --name train_cvae_development
 """
 
 from __future__ import annotations
@@ -58,12 +62,12 @@ from movefree.config import CollisionConfig, RobotConfig, TrainingConfig, load_c
 from movefree.learning import (
     DeviceError,
     EpochRecord,
-    MseModel,
+    PathModel,
     TrainingError,
     TrainingResult,
     ValidationReport,
     Validator,
-    build_mse_model,
+    build_model,
     load_training_data,
     save_checkpoint,
     select_device,
@@ -199,12 +203,10 @@ def main(argv: list[str] | None = None) -> int:
         file.write(f"{data.dataset_version}\n{training.data.dataset}\n")
     logger.info("data: %s, loaded and checked in %.1f s", paths, loading_time)
 
-    model = build_mse_model(
-        training.network, training.data.waypoints, data.normalization, training.seed, device
-    )
+    model = build_model(training, data.normalization, device)
     validation_times: list[float] = []
 
-    def validate(candidate: MseModel) -> ValidationReport:
+    def validate(candidate: PathModel) -> ValidationReport:
         started = time.perf_counter()
         report = validator(candidate)
         validation_times.append(time.perf_counter() - started)
@@ -219,11 +221,19 @@ def main(argv: list[str] | None = None) -> int:
                 f"{record.validation['per_sample_success']:.3f}, class coverage "
                 f"{record.validation['class_coverage']:.3f}"
             )
+        latent = ""
+        if training.cvae is not None:
+            latent = (
+                f" (reconstruction {record.train_reconstruction:.5f} / "
+                f"{record.validation_reconstruction:.5f}, KL {record.train_kl:.3f} / "
+                f"{record.validation_kl:.3f} nats, weight {record.kl_weight:.4f})"
+            )
         logger.info(
-            "epoch %d: train loss %.5f, validation loss %.5f%s",
+            "epoch %d: train loss %.5f, validation loss %.5f%s%s",
             record.epoch,
             record.train_loss,
             record.validation_loss,
+            latent,
             rates,
         )
 
@@ -237,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             validate,
             training.seed,
             log_epoch,
+            cvae=training.cvae,
         )
     except TrainingError as err:
         # The folder stays without metrics.json: an unfinished run.

@@ -64,7 +64,7 @@ from movefree.learning import (
     TrainingError,
     TrainingResult,
     Validator,
-    build_mse_model,
+    build_model,
     diagnose_pass,
     load_memorization_data,
     select_device,
@@ -208,9 +208,7 @@ def main(argv: list[str] | None = None) -> int:
                 record.validation["per_sample_success"],
             )
 
-    model = build_mse_model(
-        training.network, training.data.waypoints, data.normalization, training.seed, device
-    )
+    model = build_model(training, data.normalization, device)
     started = time.perf_counter()
     try:
         result = train(
@@ -221,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
             validator,
             training.seed,
             log_pass,
+            cvae=training.cvae,
         )
         # No selection: the model after the last epoch is the one that is judged.
         model.load_state_dict(result.last_state)

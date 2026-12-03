@@ -2,7 +2,9 @@
 
 Each model has its own file, which holds the size of its network. Both models
 are trained by the same loop, so they share this schema: the data of a run,
-its seed and device, the network and the optimization.
+its seed and device, the network and the optimization. The file of the CVAE
+has one section more, ``cvae``: its latent variable, its encoder and the
+weight of the KL divergence in its loss.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from typing import Literal
 
 Selection = Literal["all", "one_per_class", "shortest_per_class"]
 Device = Literal["cpu", "mps", "cuda"]
-Model = Literal["mse"]
+Model = Literal["mse", "cvae"]
 
 NAME = re.compile(r"[A-Za-z0-9]+([_-][A-Za-z0-9]+)*")
 """A name of a dataset folder or of a split: letters, digits, underscores and hyphens."""
@@ -146,11 +148,58 @@ class ValidationConfig:
 
 
 @dataclass(frozen=True)
+class CvaeConfig:
+    """What the CVAE has besides its decoder, which is the network of ``NetworkConfig``.
+
+    The loss of the CVAE on a path is the mean squared error of the decoded
+    waypoints plus ``weight * KL / D``: KL is the Kullback-Leibler divergence
+    from the posterior of z, which the encoder gives for the path, to the
+    standard normal prior, summed over the latent dimensions [nats], and D is
+    the number of values that the decoder predicts for a path, (K - 2) times
+    the number of joints. Dividing by D keeps the loss a mean per value, as
+    the loss of the baseline is. With ``weight = 2 * variance`` this is the
+    negative evidence lower bound of a decoder with normal noise of that
+    variance, in normalized units, up to a factor and a constant.
+
+    Attributes:
+        latent_size: Number of dimensions of the latent variable z, at least 1.
+        encoder_hidden_sizes: Width of every hidden layer of the encoder, in
+            their order; at least one layer.
+        beta: The weight of the KL term after the warm-up, not negative.
+        beta_warmup_epochs: Number of epochs over which the weight rises to
+            ``beta``: in epoch e it is ``beta * e / beta_warmup_epochs``,
+            from the first epoch on, and ``beta`` after that. 0 for no
+            warm-up: ``beta`` in every epoch.
+    """
+
+    latent_size: int
+    encoder_hidden_sizes: tuple[int, ...]
+    beta: float
+    beta_warmup_epochs: int
+
+    def __post_init__(self) -> None:
+        if self.latent_size < 1:
+            raise ValueError(f"latent_size must be at least 1, got {self.latent_size}")
+        if not self.encoder_hidden_sizes or min(self.encoder_hidden_sizes) < 1:
+            raise ValueError(
+                f"encoder_hidden_sizes must list at least one layer of at least one unit, "
+                f"got {list(self.encoder_hidden_sizes)}"
+            )
+        if not (math.isfinite(self.beta) and self.beta >= 0.0):
+            raise ValueError(f"beta must be finite and not negative, got {self.beta}")
+        if self.beta_warmup_epochs < 0:
+            raise ValueError(
+                f"beta_warmup_epochs must not be negative, got {self.beta_warmup_epochs}"
+            )
+
+
+@dataclass(frozen=True)
 class TrainingConfig:
     """What a training run is made from.
 
     Attributes:
-        model: Kind of the model: ``mse``, the regression baseline.
+        model: Kind of the model: ``mse``, the regression baseline, or
+            ``cvae``, the conditional variational autoencoder.
         robot: Robot config, as a path relative to ``configs/``.
         collision: Collision checker config of the evaluation, relative to
             ``configs/``. Every target is checked with it when the data of a
@@ -163,9 +212,13 @@ class TrainingConfig:
             the same numbers on every run of a machine; ``mps`` is the GPU of
             an Apple Silicon Mac and ``cuda`` an NVIDIA GPU. A run fails on a
             machine that does not have its device.
-        network: Size of the network of the model.
+        network: Size of the network of the model; for the CVAE, of its
+            decoder, which is the network of the baseline with z appended to
+            its input.
         optimization: Learning rate, batch size and number of epochs.
         validation: The validation passes on the paths of the model.
+        cvae: The latent variable, the encoder and the KL weight of the CVAE;
+            present exactly when ``model`` is ``cvae``.
     """
 
     model: Model
@@ -177,7 +230,13 @@ class TrainingConfig:
     network: NetworkConfig
     optimization: OptimizationConfig
     validation: ValidationConfig
+    cvae: CvaeConfig | None = None
 
     def __post_init__(self) -> None:
         if self.seed < 0:
             raise ValueError(f"seed must not be negative, got {self.seed}")
+        if (self.model == "cvae") != (self.cvae is not None):
+            raise ValueError(
+                f"the section cvae belongs to the model cvae and to no other: the model is "
+                f"{self.model!r} and the section is {'present' if self.cvae else 'missing'}"
+            )

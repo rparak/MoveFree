@@ -55,10 +55,15 @@ def result_of(*passes: tuple[int, float, ValidationReport]) -> TrainingResult:
     by_epoch = {epoch: (loss, pass_report) for epoch, loss, pass_report in passes}
     history = [
         EpochRecord(
-            epoch,
-            by_epoch[epoch][0] if epoch in by_epoch else 0.5,
-            0.5,
-            by_epoch[epoch][1].rates() if epoch in by_epoch else None,
+            epoch=epoch,
+            train_loss=by_epoch[epoch][0] if epoch in by_epoch else 0.5,
+            validation_loss=0.5,
+            validation=by_epoch[epoch][1].rates() if epoch in by_epoch else None,
+            train_reconstruction=by_epoch[epoch][0] if epoch in by_epoch else 0.5,
+            train_kl=0.0,
+            validation_reconstruction=0.5,
+            validation_kl=0.0,
+            kl_weight=0.0,
         )
         for epoch in range(1, last_epoch + 1)
     ]
@@ -131,8 +136,9 @@ def test_script_judges_the_model_after_the_last_epoch_on_the_learned_scenes(
         seen["validator"] = arguments
         return "the validator"
 
-    def train(*arguments: object) -> TrainingResult:
+    def train(*arguments: object, cvae: object) -> TrainingResult:
         seen["train"] = arguments
+        seen["cvae"] = cvae
         return result_of((250, 1e-5, selected), (2000, 1e-9, last))
 
     def diagnose(validator_used: object, model: Model, pass_report: ValidationReport) -> list:
@@ -141,7 +147,7 @@ def test_script_judges_the_model_after_the_last_epoch_on_the_learned_scenes(
 
     monkeypatch.setattr(script, "load_memorization_data", memorization_data)
     monkeypatch.setattr(script, "Validator", validator)
-    monkeypatch.setattr(script, "build_mse_model", lambda *arguments: Model())
+    monkeypatch.setattr(script, "build_model", lambda *arguments: Model())
     monkeypatch.setattr(script, "train", train)
     monkeypatch.setattr(script, "diagnose_pass", diagnose)
 

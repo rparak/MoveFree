@@ -337,6 +337,43 @@ The judge was changed after these models were trained; it changes no verdict: `r
 - **The plot,** `figures/deviation.pdf` and `.png`: 93 of the 100 paths of the model leave the straight motion less than the expert does on average in their scene. That is no sign of averaged classes by itself: it holds for 33 of the 34 scenes in which the expert found one class as well as for 60 of the 66 in which it found two or more, which is why the plot has a panel for each. The median ratio to the mean of the expert is 0.65, and 52 paths stay below every expert path of their scene, as in the analysis run.
 - The picture is not in the README; an asset of the README is made only by `scripts/make_readme_assets.py` from a stored run, on the owner's word.
 
+## The spread of the expert within a class (phase 3, before step 5)
+`runs/2026-12-03_0916_class_spread_development` (commit `e2c70d6`, clean tree, `scripts/measure_class_spread.py --name class_spread_development`): no model. Every pair of stored expert paths of a scene of the development dataset is averaged waypoint by waypoint, as targets of K = 16 waypoints, and the mean path is judged by the judge of the benchmark at 0.01 m. All 5,000 targets pass the check of a training run first. 10,000 pairs in 1,000 scenes. The share is that of the pairs; the cases of its Wilson interval (95 %) are scenes, counted by their weight, since the pairs of a scene share its paths; "per scene" is the mean over the scenes of the share of a scene.
+
+| Pairs whose mean path is valid | Train (700 scenes) | Validation (100) | Test (200) | All splits |
+|---|---|---|---|---|
+| **Within one class** | 3,646 of 4,579 = 79.6 % (76.2–82.7) | 519 of 659 = 78.8 % (68.9–86.1) | 1,009 of 1,303 = 77.4 % (70.5–83.1) | 5,174 of 6,541 = 79.1 % (76.2–81.7) |
+| per scene | 80.0 % (76.9–82.8) | 81.0 % (72.2–87.5) | 77.4 % (71.1–82.6) | 79.6 % (77.0–82.0) |
+| left | 79.7 % (73.6–84.7) | 77.3 % (58.8–89.1) | 82.6 % (72.1–89.7) | 1,790 of 2,231 = 80.2 % (75.3–84.4) |
+| right | 79.9 % (74.3–84.5) | 82.4 % (66.8–91.6) | 73.2 % (59.5–83.6) | 1,907 of 2,409 = 79.2 % (74.4–83.3) |
+| over | 78.4 % (71.2–84.1) | 75.4 % (54.1–88.9) | 71.9 % (57.7–82.8) | 1,267 of 1,651 = 76.7 % (70.7–81.8) |
+| under | 84.1 % (65.9–93.5) | 74.1 % (29.4–95.1); per scene 91.2 % | 89.4 % (52.4–98.5) | 210 of 250 = 84.0 % (69.3–92.4) |
+| **Across classes** | 582 of 2,421 = 24.0 % (20.2–28.3) | 77 of 341 = 22.6 % (13.9–34.5) | 163 of 697 = 23.4 % (16.7–31.7) | 822 of 3,459 = 23.8 % (20.6–27.3) |
+| left + right | 11 of 717 = 1.5 % | 0 of 105 | 0 of 210 | 11 of 1,032 = 1.1 % (0.3–3.5) |
+| over + under | 0 of 24 | 0 of 8 | 0 of 11 | 0 of 43 (0–20.4) |
+| left + over / over + right | 37.7 % / 40.3 % | 36.5 % / 42.7 % | 40.1 % / 41.7 % | 38.1 % (31.4–45.2) / 40.8 % (34.3–47.7) |
+| left + under / right + under | 14.6 % / 17.9 % | 6.5 % / 25.9 % | 16.2 % / 8.5 % | 14.1 % (7.5–24.8) / 17.1 % (9.8–28.1) |
+
+Why the means fail, and how far the paths of a pair are apart (all splits):
+
+| | Within one class | Across classes |
+|---|---|---|
+| Failed means | 1,367 of 6,541 | 2,637 of 3,459 |
+| By reason: box / floor / robot itself / joint limits | 1,367 / 0 / 0 / 0 | 2,637 / 0 / 0 / 0 |
+| With a link whose axis passes through the box | 56 | 1,606 |
+| Without one: smallest distance to the box, minimum / median / maximum | 1,311 means: −40 mm / +2 mm / +10 mm | 1,031 means: −40 mm / −9 mm / +10 mm |
+| of them not touching the box (0 to 10 mm) | 761 | 311 |
+| Share of a failed mean that is closer than the margin: median | 0.08 | 0.26 |
+| Largest difference of one joint angle between the two paths: median (quartiles) | 0.46 rad (0.32–0.69) | 0.77 rad (0.58–1.01) |
+| the same for pairs with a valid / a failed mean: median | 0.41 / 0.71 rad | 0.56 / 0.82 rad |
+| Largest joint-space distance between two waypoints of the same number: median | 0.61 rad | 1.03 rad |
+
+- **Within a class** about one mean in five is not a valid path, in every split and in every class within the intervals. These failures are shallow: 761 of the 1,311 that are measured do not touch the box and lie inside the margin of 0.01 m, the median is 2 mm away from it, and only 56 have a link through the box. Two paths of one class are 0.46 rad apart at the median, and those with a failed mean 0.71 rad.
+- **Across classes** three means in four fail, and deeply: 1,606 of 2,637 have a link through the box. The mean of a path on the left and one on the right is practically never valid (11 of 1,032); the mean of one over the box and one beside it is valid in about four cases of ten.
+- **What it bounds:** a model that tells the classes apart and then regresses within a class averages paths of this kind. If its decoded path were the mean of two expert paths of the class, about 79 % would be valid; the mean of more than two paths is not measured here and may be valid less often. A decoder gets beyond that only as far as z also tells apart the paths within a class.
+- The small classes show why both shares are given: "under" on the validation split has 27 pairs in 8 scenes, 10 of them and all 7 failures in one scene, so 74.1 % of its pairs are valid but 91.2 % per scene.
+- To be confirmed by the owner: the test split is measured too ("per split"); nothing is fitted to it, but its numbers are known when the CVAE is designed.
+
 ## Renders
 - The confirmed look (`docs/DECISIONS.md`, 2026-12-01), commit `d442615`, clean tree: `runs/2026-12-01_1432_example_renders_confirmed_train/figures/` (training scenes 8 and 7) and `runs/2026-12-01_1432_example_renders_confirmed_ood/figures/` (OOD scenes 388 and 569). These still show the path after shortcut and prune; since `6f1ecf1` the line is the spline and the motion the timed trajectory, as in the images of the survey scenes (section "Scene surveys") and in the animation.
 - The animation of the README, `docs/assets/motion.gif`: training scene 8 with planner seed 0 (the arm passes the box on the left), 800 × 450 px, 20 frames per second in real time, 58 frames of 50 ms with the last one held 1.0 s longer, 3.9 s per loop (0.5 s at rest, the trajectory of 1.83 s, 0.5 s at rest, then the hold), 0.79 MB, looping. The file stores 38 frames, since identical frames at rest are merged. Made by `scripts/make_readme_assets.py` from the frames of `runs/2026-12-01_1727_readme_motion_frames` (commit `6f1ecf1`, clean tree). All frames share one palette of 256 colours built from the colours of the scene and refined, every pixel has the palette entry nearest to its colour, and a fixed pattern of 3 levels hides the steps of the floor gradient (`docs/DECISIONS.md`, 2026-12-01, the last three entries). `docs/assets/assets.json` records how far the colours are from the frames of the run: for single pixels the largest difference of a channel is 1.5 of 255 levels in the mean, 6 at the 99th percentile and 27 at most; the mean colour of a patch of 9 × 9 pixels is shifted by 6.4 levels at most. Throwaway check on five frames across the motion: no patch inside a blue joint cap is shifted by more than 6 levels, no neutral pixel is drawn pink, neutral pixels are 1.5 to 4.9 levels bluer than red, and no pixel changes between two frames where the frames of the run are the same. Four earlier versions were each found faulty by a review: shifted colours (a palette per frame through matplotlib), flicker behind the moving arm (the error of the palette carried from pixel to pixel), blue-tinted grey links and a visible texture (the colour lookup of Pillow with a pattern of 8 levels), teal patches on the blue caps and a pink band on a grey link (a palette without refinement).
@@ -448,7 +485,7 @@ Notes of the session, not part of the owner's plan:
 
 - Next, on the owner's go-ahead of 2026-12-03: a measurement, without training, of what the mean of two expert paths of one scene is worth within a class and across classes, as a small reviewed commit with its stored run; then step 5, the CVAE, with starting values chosen by the session and listed as "to be confirmed", up to its first stored run, which is reported next to the MSE numbers.
 - Owner: push each reviewed commit when the session says it is ready; confirm consequences 4 to 6 of the validation success rate ("Open points").
-- For step 5, from the review of step 2: the loop calls `model.loss(inputs, targets)` without a generator, so the CVAE needs a seeded source of its latent noise (a generator on the CPU cannot draw on mps or cuda); its validation loss must not depend on a fresh draw; an epoch record has one loss, while the check for posterior collapse needs the reconstruction error and the KL term apart; `train` and `Checkpoint` are annotated for the MSE baseline.
+- Step 5, the CVAE, is implemented on the points that the review of step 2 had noted for it: the loop gives a model the noise of its latent variable, drawn from a stream of the seed; the loss on the validation paths depends on no draw; an epoch records the reconstruction error and the KL divergence apart; `train` and `Checkpoint` take either model (`docs/DECISIONS.md`, 2026-12-03). Its first stored run follows the commit of the code.
 
 ## Known issues
 - 8 of 1,000 OOD scenes (seeds 0–999) are unsolved by RRT-Connect, also with 200,000 samples (`runs/2026-12-01_1805_long_search_ood_unsolved`), without a proof that they cannot be solved; they stay in the set and count as failures of every method, which caps the OOD success rate on these seeds at 99.2 % (`docs/DECISIONS.md`, 2026-12-01).

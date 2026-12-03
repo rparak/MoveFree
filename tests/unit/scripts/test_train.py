@@ -20,6 +20,23 @@ def script(load_script: Callable[[str], ModuleType]) -> ModuleType:
     return load_script("train")
 
 
+def epoch_record(
+    epoch: int, train_loss: float, validation_loss: float, rates: dict | None
+) -> EpochRecord:
+    """An epoch of the baseline: its loss is its reconstruction, and it has no KL term."""
+    return EpochRecord(
+        epoch=epoch,
+        train_loss=train_loss,
+        validation_loss=validation_loss,
+        validation=rates,
+        train_reconstruction=train_loss,
+        train_kl=0.0,
+        validation_reconstruction=validation_loss,
+        validation_kl=0.0,
+        kl_weight=0.0,
+    )
+
+
 def report(*solved: bool) -> ValidationReport:
     """A hand-made validation pass with one sample per scene."""
     return ValidationReport(
@@ -44,10 +61,10 @@ def test_metrics_hold_the_selected_epoch_with_its_validation_and_every_epoch(
 ) -> None:
     selected = report(True, False, True, True)
     history = [
-        EpochRecord(1, 0.9, 0.8, None),
-        EpochRecord(2, 0.5, 0.3, selected.rates()),
-        EpochRecord(3, 0.2, 0.4, None),
-        EpochRecord(4, 0.1, 0.5, report(True, False, False, False).rates()),
+        epoch_record(1, 0.9, 0.8, None),
+        epoch_record(2, 0.5, 0.3, selected.rates()),
+        epoch_record(3, 0.2, 0.4, None),
+        epoch_record(4, 0.1, 0.5, report(True, False, False, False).rates()),
     ]
     result = TrainingResult(
         history,
@@ -129,8 +146,8 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
     collision = load_config(repo_root / "configs" / training.collision, CollisionConfig)
     selected, last = report(True, True, False, False), report(True, False, False, False)
     history = [
-        EpochRecord(1, 0.9, 0.8, selected.rates()),
-        EpochRecord(2, 0.5, 0.3, last.rates()),
+        epoch_record(1, 0.9, 0.8, selected.rates()),
+        epoch_record(2, 0.5, 0.3, last.rates()),
     ]
     seen: dict[str, object] = {}
 
@@ -155,8 +172,9 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
         seen["validator"] = arguments
         return lambda model: selected
 
-    def train(*arguments: object) -> TrainingResult:
+    def train(*arguments: object, cvae: object) -> TrainingResult:
         seen["train"] = arguments
+        seen["cvae"] = cvae
         # One validation pass, through what the script gave the loop to validate with.
         assert arguments[4](arguments[0]) is selected
         return TrainingResult(
@@ -169,7 +187,7 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
 
     monkeypatch.setattr(script, "load_training_data", lambda *arguments: Data())
     monkeypatch.setattr(script, "Validator", validator)
-    monkeypatch.setattr(script, "build_mse_model", lambda *arguments: Model())
+    monkeypatch.setattr(script, "build_model", lambda *arguments: Model())
     monkeypatch.setattr(script, "train", train)
     saved: list[dict] = []
     monkeypatch.setattr(
