@@ -18,28 +18,39 @@ from movefree.config import (
 )
 
 
+def analysis(**changes: object) -> dict:
+    return {
+        "confidence_level": 0.9,
+        "clearance_edges": [-0.02, 0.0],
+        "candidate_counts": [1, 4, 16],
+    } | changes
+
+
 def test_valid_analysis_config_is_loaded() -> None:
-    config = from_dict(
-        ModelAnalysisConfig, {"confidence_level": 0.9, "clearance_edges": [-0.02, 0.0]}
-    )
+    config = from_dict(ModelAnalysisConfig, analysis())
 
     assert config.confidence_level == 0.9
     assert config.clearance_edges == (-0.02, 0.0)
+    assert config.candidate_counts == (1, 4, 16)
 
 
 @pytest.mark.parametrize(
-    ("data", "message"),
+    ("changes", "message"),
     [
-        ({"confidence_level": 1.0, "clearance_edges": [0.0]}, "confidence_level must lie in"),
-        ({"confidence_level": 0.0, "clearance_edges": [0.0]}, "confidence_level must lie in"),
-        ({"confidence_level": 0.95, "clearance_edges": []}, "at least one finite edge"),
-        ({"confidence_level": 0.95, "clearance_edges": [0.0, -0.01]}, "must ascend"),
-        ({"confidence_level": 0.95, "clearance_edges": [0.0, 0.0]}, "must ascend"),
+        ({"confidence_level": 1.0}, "confidence_level must lie in"),
+        ({"confidence_level": 0.0}, "confidence_level must lie in"),
+        ({"clearance_edges": []}, "at least one finite edge"),
+        ({"clearance_edges": [0.0, -0.01]}, "must ascend"),
+        ({"clearance_edges": [0.0, 0.0]}, "must ascend"),
+        ({"candidate_counts": []}, "candidate_counts must list ascending numbers"),
+        ({"candidate_counts": [0, 2]}, "candidate_counts must list ascending numbers"),
+        ({"candidate_counts": [4, 2]}, "candidate_counts must list ascending numbers"),
+        ({"candidate_counts": [2, 2]}, "candidate_counts must list ascending numbers"),
     ],
 )
-def test_invalid_values_are_rejected(data: dict, message: str) -> None:
+def test_invalid_values_are_rejected(changes: dict, message: str) -> None:
     with pytest.raises(ConfigError, match=message):
-        from_dict(ModelAnalysisConfig, data)
+        from_dict(ModelAnalysisConfig, analysis(**changes))
 
 
 def test_shipped_analysis_config_fits_the_checker_of_the_evaluation(repo_root: Path) -> None:

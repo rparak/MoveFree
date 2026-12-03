@@ -42,6 +42,47 @@ _DISTANCES = ("largest_joint_difference", "largest_waypoint_distance")
 _PAIR = 2
 
 
+class PosteriorMeans:
+    """The expert paths of a scene as the decoder gives them back from the mean of their posterior.
+
+    A stand-in for a model in a validation pass (``PathSampler``): for a
+    scene it returns, instead of samples from the prior, the reconstruction
+    of each of the given expert paths of that scene
+    (``CvaeModel.reconstruct``). The success rate of these paths is what the
+    decoder reaches when it is told which path is meant; the gap to the
+    success rate of the samples from the prior is what the prior costs.
+    """
+
+    def __init__(self, model: CvaeModel, paths: DatasetSplit) -> None:
+        """Takes the model and the expert paths that are reconstructed.
+
+        Args:
+            model: The CVAE.
+            paths: Expert paths with their raw scene encodings and their
+                targets of the K waypoints of the model, for example the
+                paths that the model was trained on.
+        """
+        self._model = model
+        self._paths = paths
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        """Returns the reconstructions of the expert paths of one scene.
+
+        Args:
+            x: Raw scene encoding, shape ``(encoding size,)``.
+            n: Largest number of paths that are wanted; of more expert paths
+                the first ``n`` are taken, in the order of the split.
+            seed: Not used: nothing is drawn.
+
+        Returns:
+            Paths of shape ``(m, K, dof)`` [rad] with ``m <= n``, one per
+            expert path of the scene; ``m`` is 0 for a scene without one.
+        """
+        del seed
+        rows = np.flatnonzero((self._paths.inputs == np.asarray(x)).all(axis=1))[:n]
+        return self._model.reconstruct(x, self._paths.targets[rows])
+
+
 def summarize_kl(model: CvaeModel, paths: DatasetSplit) -> dict[str, Any]:
     """The KL divergence from the posterior of some expert paths to the prior, by dimension.
 

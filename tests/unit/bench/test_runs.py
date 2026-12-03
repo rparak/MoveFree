@@ -16,6 +16,7 @@ from movefree.bench.runs import (
     create_run,
     environment,
     git_state,
+    runs_named,
     stored_git_state,
     write_json,
 )
@@ -250,3 +251,27 @@ def test_json_is_written_once_and_refuses_numbers_json_cannot_hold(tmp_path: Pat
         write_json(path, {})
     with pytest.raises(ValueError, match="Out of range float values"):
         write_json(tmp_path / "other.json", {"mean": float("nan")})
+
+
+def test_runs_are_found_by_their_exact_name_whatever_their_time_stamp(tmp_path: Path) -> None:
+    for folder in (
+        "2026-12-03_1000_grid",
+        "2026-12-02_0900_grid",
+        "2026-12-03_1000_analysis_grid",
+        "2026-12-03_1000_grid_beta0p1",
+        "grid",
+        "20261203_grid",
+    ):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "2026-12-03_1100_grid").write_text("a file, not a run", encoding="utf-8")
+
+    # Only the folders with a time stamp and exactly this name, the oldest first.
+    assert [path.name for path in runs_named(tmp_path, "grid")] == [
+        "2026-12-02_0900_grid",
+        "2026-12-03_1000_grid",
+    ]
+    assert [path.name for path in runs_named(tmp_path, "analysis_grid")] == [
+        "2026-12-03_1000_analysis_grid"
+    ]
+    assert runs_named(tmp_path, "other") == []
+    assert runs_named(tmp_path / "missing", "grid") == []

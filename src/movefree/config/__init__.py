@@ -30,6 +30,7 @@ from movefree.config.training import (
     TrainingDataConfig,
     ValidationConfig,
 )
+from movefree.config.tuning import FixedValue, GridAxis, TuningConfig
 from movefree.config.viz import (
     CameraConfig,
     DirectPathFigureConfig,
@@ -61,7 +62,9 @@ __all__ = [
     "Device",
     "DirectPathFigureConfig",
     "EvaluationConfig",
+    "FixedValue",
     "FloorConfig",
+    "GridAxis",
     "ImageConfig",
     "Interval",
     "JointConfig",
@@ -97,6 +100,7 @@ __all__ = [
     "TimeParametrizationConfig",
     "TrainingConfig",
     "TrainingDataConfig",
+    "TuningConfig",
     "ValidationConfig",
     "from_dict",
     "hex_to_rgb",

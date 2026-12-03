@@ -459,6 +459,49 @@ class CvaeModel(nn.Module):
         kl = divergence.sum(dim=1).mean()
         return LossTerms(reconstruction + kl_weight * kl / targets[0].numel(), reconstruction, kl)
 
+    def reconstruct(self, x: np.ndarray, paths: np.ndarray) -> np.ndarray:
+        """Decodes paths of one scene from the mean of their posterior, not from the prior.
+
+        This is what the decoder can do when it is told which path is meant:
+        the encoder reads z off each path, and the decoder is given the mean
+        of that posterior. The paths of a trained model come from the prior
+        (``sample``); the difference between the two is what the prior costs.
+
+        Args:
+            x: Raw scene encoding, shape ``(encoding size,)``; not normalized.
+            paths: Paths of that scene, for example its expert paths, shape
+                ``(m, K, dof)`` [rad]; ``m`` may be 0.
+
+        Returns:
+            The decoded paths, shape ``(m, K, dof)`` [rad], each from the
+            start to the goal of ``x``, bit for bit.
+
+        Raises:
+            ValueError: If ``x`` is not one scene encoding, or the paths do
+                not have K waypoints of the joints of the model.
+        """
+        x, inputs = _scene_tensor(self, self.normalization, x, 1, self.encoder.scene_size)
+        paths = np.asarray(paths, dtype=float)
+        expected = (self.decoder.waypoints, self.decoder.dof)
+        if paths.ndim != 3 or paths.shape[1:] != expected:  # noqa: PLR2004 - (m, K, dof)
+            raise ValueError(
+                f"paths must have the shape (m, {expected[0]}, {expected[1]}), got {paths.shape}"
+            )
+        count = len(paths)
+        if count == 0:
+            return paths
+        targets = torch.as_tensor(
+            self.normalization.normalize_joints(paths[:, 1:-1]), dtype=torch.float32
+        ).to(inputs.device)
+        was_training = self.training
+        self.eval()
+        with torch.no_grad():
+            scenes = inputs.expand(count, -1)
+            mean, _ = self.encoder(scenes, targets)
+            outputs = self.decode(scenes, mean).cpu().numpy()
+        self.train(was_training)
+        return paths_from_outputs(self.normalization, np.repeat(x[None, :], count, axis=0), outputs)
+
     def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
         """Returns candidate paths of the model for one scene, one per draw of z from the prior.
 

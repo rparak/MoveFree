@@ -30,6 +30,7 @@ from movefree.learning import (
     ExpertPaths,
     MseModel,
     PathNetwork,
+    PosteriorMeans,
     PosteriorNetwork,
     SceneOutcome,
     TrainingData,
@@ -673,3 +674,78 @@ def test_content_that_is_not_a_cvae_is_refused(
 
     with pytest.raises(CheckpointError, match=message):
         load_checkpoint(tmp_path / "changed.pt", CPU)
+
+
+def test_paths_are_decoded_from_the_mean_of_their_posterior(
+    arm3_training_data: TrainingData,
+) -> None:
+    model = new_model(arm3_training_data)
+    fit(model, arm3_training_data)
+    paths = arm3_training_data.train.paths
+    rows = np.flatnonzero(paths.scene_seeds == paths.scene_seeds[0])
+    x = paths.inputs[rows[0]]
+
+    decoded = model.reconstruct(x, paths.targets[rows])
+
+    assert decoded.shape == paths.targets[rows].shape
+    # From the start to the goal of the scene, bit for bit.
+    assert np.array_equal(decoded[:, 0], paths.targets[rows][:, 0])
+    assert np.array_equal(decoded[:, -1], paths.targets[rows][:, -1])
+    # By hand: the encoder gives the mean, the decoder is given it.
+    split = arm3_training_data.train
+    with torch.no_grad():
+        mean, _ = model.encoder(split.inputs[rows], split.targets[rows])
+        outputs = model.decode(split.inputs[rows], mean).numpy()
+    inner = arm3_training_data.normalization.denormalize_joints(outputs)
+    assert np.allclose(decoded[:, 1:-1], inner, atol=1e-6)
+    # Nothing is drawn, the mode stays, and a path given twice is decoded twice the same.
+    before = torch.random.get_rng_state()
+    model.train()
+    twice = model.reconstruct(x, paths.targets[rows[[0, 0]]])
+    assert model.training and torch.equal(torch.random.get_rng_state(), before)
+    assert np.allclose(twice[0], twice[1], atol=1e-6)
+    model.eval()
+    # No path of the scene: no path back. Paths of another shape are refused.
+    assert model.reconstruct(x, paths.targets[:0]).shape == (0, WAYPOINTS, DOF)
+    for wrong in (paths.targets[rows][:, :-1], paths.targets[rows][0], np.zeros((1, WAYPOINTS, 2))):
+        with pytest.raises(ValueError, match="paths must have the shape"):
+            model.reconstruct(x, wrong)
+    with pytest.raises(ValueError, match="x must be one scene encoding"):
+        model.reconstruct(x[:-1], paths.targets[rows])
+
+
+def test_decoder_at_the_posterior_mean_is_validated_like_a_model(
+    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    model = new_model(arm3_training_data)
+    fit(model, arm3_training_data)
+    paths = arm3_training_data.train.paths
+    expert = ExpertPaths(
+        inputs=paths.inputs,
+        passages=paths.passages,
+        scene_seeds=paths.scene_seeds,
+        planner_seeds=paths.planner_seeds,
+        lengths=np.ones(len(paths.scene_seeds)),
+        dataset_version=paths.dataset_version,
+    )
+    validator = Validator(expert, arm3, EVALUATION, fixtures_root, samples=8, seed=0)
+    sampler = PosteriorMeans(model, paths)
+
+    report = validator(sampler)
+
+    # One path per expert path of the scene, each the reconstruction of that path, whatever
+    # the seed; of more expert paths than are asked for, the first ones.
+    for outcome in report.scenes:
+        rows = np.flatnonzero(paths.scene_seeds == outcome.scene_seed)
+        x = paths.inputs[rows[0]]
+        assert len(outcome.sample_success) == len(rows)
+        expected = model.reconstruct(x, paths.targets[rows])
+        assert np.array_equal(sampler.sample(x, 8, seed=1), expected)
+        assert np.array_equal(sampler.sample(x, 8, seed=2), expected)
+        # The same path from a smaller batch, up to the rounding of float32.
+        assert np.allclose(sampler.sample(x, 1, seed=0), expected[:1], atol=1e-5)
+    # A scene that the paths do not hold has no reconstruction.
+    unknown = paths.inputs[0].copy()
+    unknown[0] += 0.5
+    assert sampler.sample(unknown, 8, seed=0).shape == (0, WAYPOINTS, DOF)
+    assert 0.0 <= report.per_sample_success <= report.any_of_n_success <= 1.0

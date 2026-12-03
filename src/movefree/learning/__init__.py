@@ -15,6 +15,7 @@ from movefree.learning.analysis import (
     rate_with_interval,
     sample_deviations,
     straight_line_deviation,
+    summarize_candidates,
     summarize_deviations,
     summarize_failures,
     summarize_rates,
@@ -65,7 +66,7 @@ from movefree.learning.dataset import (
     summarize_paths,
     write_dataset,
 )
-from movefree.learning.latent import summarize_kl, summarize_sample_spread
+from movefree.learning.latent import PosteriorMeans, summarize_kl, summarize_sample_spread
 from movefree.learning.metrics import (
     END_TOLERANCE,
     NOT_LABELLED,
@@ -109,6 +110,7 @@ from movefree.learning.training import (
     kl_weight,
     train,
 )
+from movefree.learning.tuning import Setting, aggregate, expand_settings, summarize_model
 
 __all__ = [
     "BATCH_ORDER_STREAM",
@@ -149,10 +151,12 @@ __all__ = [
     "PathModel",
     "PathNetwork",
     "PathSampler",
+    "PosteriorMeans",
     "PosteriorNetwork",
     "RebuiltScene",
     "SampleDeviation",
     "SceneOutcome",
+    "Setting",
     "TargetCheck",
     "TensorSplit",
     "TrainedRun",
@@ -162,6 +166,7 @@ __all__ = [
     "TrainingResult",
     "ValidationReport",
     "Validator",
+    "aggregate",
     "average_pairs",
     "base_position_of",
     "build_cvae_model",
@@ -176,6 +181,7 @@ __all__ = [
     "diagnose_pass",
     "diagnose_path",
     "discard_unfinished_arrays",
+    "expand_settings",
     "first_scenes",
     "kl_weight",
     "load_checkpoint",
@@ -199,9 +205,11 @@ __all__ = [
     "split_arrays",
     "straight_line_deviation",
     "stream_seed",
+    "summarize_candidates",
     "summarize_deviations",
     "summarize_failures",
     "summarize_kl",
+    "summarize_model",
     "summarize_pairs",
     "summarize_paths",
     "summarize_rates",

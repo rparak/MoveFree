@@ -200,3 +200,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-03 – The CVAE: its loss, its noise, its starting values and its check for posterior collapse
 - 2026-12-03 – Confirmed by the owner: steps 4 and 5, the starting values of the CVAE; the order of step 6
 - 2026-12-03 – The result of a passed target check is kept in the data directory, by a key
+- 2026-12-03 – Tuning runs: a driver over stored runs, two diagnostics, and how settings are compared

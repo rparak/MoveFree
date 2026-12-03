@@ -34,7 +34,11 @@ benchmark. The analysis adds, in a run folder of its own:
   and on the validation paths; how far the samples of one scene are apart,
   next to the stored paths of the expert in that scene; and how many
   different homotopy classes the samples of a scene have. The class coverage
-  is among the rates.
+  is among the rates. Also the success of the decoder at the mean of the
+  posterior of the expert paths, on the training and on the validation scenes:
+  what it reaches when it is told which path is meant, against its samples
+  from the prior; and the any-of-N success rate on the validation scenes for
+  several numbers N of candidates, with the time of their check.
 
 A link whose axis passes through the box is the deepest kind of collision; the
 checker gives no depth for it, so these paths are counted apart from those
@@ -69,6 +73,7 @@ from movefree.learning import (
     PASS_STEPS,
     AnalysisError,
     CvaeModel,
+    PosteriorMeans,
     ValidationReport,
     Validator,
     check_inputs,
@@ -78,6 +83,7 @@ from movefree.learning import (
     load_split,
     load_trained_run,
     paths_of_scenes,
+    summarize_candidates,
     summarize_deviations,
     summarize_failures,
     summarize_kl,
@@ -91,6 +97,39 @@ RUNS_DIR = REPO_ROOT / "runs"
 DATA_DIR = REPO_ROOT / "data"
 ANALYSIS_CONFIG = CONFIGS_DIR / "analysis" / "model.yaml"
 logger = logging.getLogger("analyze_model")
+
+
+def reconstruction_rates(report: ValidationReport, confidence_level: float) -> dict[str, Any]:
+    """The rates of a pass of the decoder at the mean of the posterior of the expert paths.
+
+    Args:
+        report: A validation pass of ``movefree.learning.PosteriorMeans``: for
+            every scene the reconstructions of its expert paths.
+        confidence_level: Level of the intervals.
+
+    Returns:
+        The rates of ``movefree.learning.summarize_rates``, in which
+        ``per_sample_success`` is the mean over the scenes of the share of
+        valid reconstructions of a scene, ``any_of_n_success`` the share of
+        scenes with a valid one and ``returned_samples`` the mean number of
+        reconstructions per scene; and ``paths``, the valid reconstructions
+        of all of them, in which a scene with several paths counts with each.
+
+    Raises:
+        AnalysisError: If a scene has no reconstruction: none of the expert
+            paths was matched to it, and it would count as a failure.
+    """
+    without = [scene.scene_seed for scene in report.scenes if not scene.sample_success]
+    if without:
+        raise AnalysisError(
+            f"{len(without)} scene(s) have no expert path to decode from the mean of its "
+            f"posterior, the first with the seed {without[0]}"
+        )
+    valid = sum(sum(scene.sample_success) for scene in report.scenes)
+    total = sum(len(scene.sample_success) for scene in report.scenes)
+    return summarize_rates(report, confidence_level) | {
+        "paths": {"count": valid, "total": total, "rate": valid / total}
+    }
 
 
 def check_times(validator: Validator) -> dict[str, Any]:
@@ -274,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
             model.normalization, model, validation_expert.inputs[first_rows], seed
         )
         training_report = training_validator(model)
-        latent = None
+        latent = candidates = None
         if isinstance(model, CvaeModel):
             # The check for posterior collapse: does the model use its latent variable?
             latent = {
@@ -285,7 +324,35 @@ def main(argv: list[str] | None = None) -> int:
                 "samples_of_a_scene": summarize_sample_spread(
                     validator, model, report, validation_paths
                 ),
+                # What the decoder reaches when it is told which path is meant: the
+                # expert paths decoded from the mean of their posterior. The gap to
+                # the samples from the prior is what the prior costs.
+                "decoder_at_the_posterior_mean": {
+                    "training_scenes": reconstruction_rates(
+                        training_validator(PosteriorMeans(model, trained_on)),
+                        analysis.confidence_level,
+                    ),
+                    "validation_scenes": reconstruction_rates(
+                        validator(PosteriorMeans(model, validation_selected)),
+                        analysis.confidence_level,
+                    ),
+                },
             }
+            # One pass with the largest number of candidates; the first N are those for N.
+            many = Validator(
+                validation_expert,
+                robot,
+                collision,
+                REPO_ROOT,
+                max(analysis.candidate_counts),
+                seed,
+            )
+            candidates = summarize_candidates(
+                many(model),
+                many.last_pass_checks,
+                analysis.candidate_counts,
+                analysis.confidence_level,
+            )
     except AnalysisError as err:
         # The folder stays without metrics.json: an unfinished run.
         logger.error("error: %s", err)
@@ -303,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     if latent is not None:
         metrics["latent"] = latent
+        metrics["validation_scenes"]["candidates"] = candidates
     write_json(run_dir / METRICS_FILE, metrics)
 
     for name in ("validation_scenes", "training_scenes"):

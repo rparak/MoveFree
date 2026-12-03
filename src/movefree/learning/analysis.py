@@ -578,6 +578,86 @@ def summarize_failures(
     }
 
 
+def summarize_candidates(
+    report: ValidationReport,
+    checks: Sequence[tuple[bool, float]],
+    counts: Sequence[int],
+    confidence_level: float,
+) -> list[dict[str, Any]]:
+    """The any-of-N success rate of one pass for several numbers N of candidates per scene.
+
+    The candidates of a scene for N are the first N of its samples, in the
+    order in which the model returned them. A planner that takes the first
+    valid candidate stops checking there, so the time of the check is given
+    twice: for all N candidates, and up to the first one that passes.
+
+    Args:
+        report: A validation pass in which the model was asked for at least
+            the largest N in every scene.
+        checks: The verdict and the time of every check of the judge in that
+            pass, in its order (``Validator.last_pass_checks``).
+        counts: The numbers N, each at least 1.
+        confidence_level: Level of the Wilson intervals.
+
+    Returns:
+        For every N, in the order given, JSON-serializable: ``candidates``
+        (N); ``any_of_n_success``, the scenes with a successful candidate
+        among the first N, of all scenes, with its interval;
+        ``check_time_all_s``, the mean over the scenes of the time to check
+        all N candidates [s]; ``check_time_to_first_success_s``, the mean
+        over the scenes of the time to check the candidates one after the
+        other up to the first that passes, or all N if none does [s]; and
+        ``candidates_checked_to_first_success``, the mean number of
+        candidates that are checked that way.
+
+    Raises:
+        ValueError: If a count is below 1, a scene has fewer samples than
+            the largest count, or the checks are not those of the pass.
+    """
+    per_scene = [len(scene.sample_success) for scene in report.scenes]
+    if sum(per_scene) != len(checks):
+        raise ValueError(
+            f"the pass has {sum(per_scene)} samples, the checks are those of {len(checks)}"
+        )
+    if not counts or min(counts) < 1 or max(counts) > min(per_scene):
+        raise ValueError(
+            f"the numbers of candidates must lie between 1 and the {min(per_scene)} samples "
+            f"that every scene has, got {list(counts)}"
+        )
+    times = []
+    first = 0
+    for scene, samples in zip(report.scenes, per_scene, strict=True):
+        of_scene = checks[first : first + samples]
+        if tuple(verdict for verdict, _ in of_scene) != tuple(scene.sample_success):
+            raise ValueError(f"scene seed {scene.scene_seed}: the checks are not those of the pass")
+        times.append([seconds for _, seconds in of_scene])
+        first += samples
+    summary = []
+    for count in counts:
+        solved = 0
+        all_candidates, to_first, checked = [], [], []
+        for scene, of_scene in zip(report.scenes, times, strict=True):
+            verdicts = scene.sample_success[:count]
+            # Checked one after the other: up to the first that passes, or all of them.
+            stop = verdicts.index(True) + 1 if True in verdicts else count
+            solved += True in verdicts
+            all_candidates.append(sum(of_scene[:count]))
+            to_first.append(sum(of_scene[:stop]))
+            checked.append(stop)
+        summary.append(
+            {
+                "candidates": count,
+                "any_of_n_success": rate_with_interval(
+                    solved, len(report.scenes), confidence_level
+                ),
+                "check_time_all_s": float(np.mean(all_candidates)),
+                "check_time_to_first_success_s": float(np.mean(to_first)),
+                "candidates_checked_to_first_success": float(np.mean(checked)),
+            }
+        )
+    return summary
+
+
 def rate_with_interval(successes: int, total: int, confidence_level: float) -> dict[str, Any]:
     """A share of cases with its Wilson interval, as plain data.
 

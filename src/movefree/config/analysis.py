@@ -25,10 +25,15 @@ class ModelAnalysisConfig:
             below the first edge, between two neighbouring edges, and from
             the last edge up to the safety margin of the checker, which the
             last edge must stay below.
+        candidate_counts: The numbers N of candidate paths per scene for
+            which the any-of-N success rate of a model with several paths per
+            scene is reported, with the time of their check; ascending, at
+            least 1. The model is asked once for the largest number of paths.
     """
 
     confidence_level: float
     clearance_edges: tuple[float, ...]
+    candidate_counts: tuple[int, ...]
 
     def __post_init__(self) -> None:
         if not 0.0 < self.confidence_level < 1.0:
@@ -38,6 +43,15 @@ class ModelAnalysisConfig:
             raise ValueError(f"clearance_edges must list at least one finite edge, got {edges}")
         if any(low >= high for low, high in zip(edges[:-1], edges[1:], strict=True)):
             raise ValueError(f"clearance_edges must ascend, got {list(edges)}")
+        counts = self.candidate_counts
+        if (
+            not counts
+            or counts[0] < 1
+            or any(low >= high for low, high in zip(counts[:-1], counts[1:], strict=True))
+        ):
+            raise ValueError(
+                f"candidate_counts must list ascending numbers of at least 1, got {list(counts)}"
+            )
 
 
 # A target has a start and a goal.

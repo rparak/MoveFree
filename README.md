@@ -188,7 +188,13 @@ To see why the paths of a stored model fail, analyze its run:
 python scripts/analyze_model.py --run runs/<training run> --name analysis_mse_development
 ```
 
-This writes a run of its own with every rate and its Wilson interval, on the validation scenes and on the training scenes, the success rate by the number of homotopy classes that the expert found in a scene, the reasons of the failures (joint limits, the box, the floor, the robot itself) with the smallest distance of the failed paths to the box, how far the paths leave the straight motion from start to goal against the paths of the expert, and the time of a validation pass by step. `--checkpoint last` analyzes the model after the last epoch instead of the selected one. For a CVAE the analysis also checks for posterior collapse, a model that ignores its latent variable: the KL divergence from the posterior to the prior by latent dimension, how far the samples of one scene are apart next to the paths of the expert, and how many homotopy classes they have.
+This writes a run of its own with every rate and its Wilson interval, on the validation scenes and on the training scenes, the success rate by the number of homotopy classes that the expert found in a scene, the reasons of the failures (joint limits, the box, the floor, the robot itself) with the smallest distance of the failed paths to the box, how far the paths leave the straight motion from start to goal against the paths of the expert, and the time of a validation pass by step. `--checkpoint last` analyzes the model after the last epoch instead of the selected one. For a CVAE the analysis also checks for posterior collapse, a model that ignores its latent variable: the KL divergence from the posterior to the prior by latent dimension, how far the samples of one scene are apart next to the paths of the expert, and how many homotopy classes they have. It reports what the decoder reaches when it is given the mean of the posterior of an expert path instead of a sample from the prior, and the any-of-N success rate for several numbers N of candidates with the time it takes to check them.
+
+Several settings of a model, or several training seeds, are run from one tuning config: a base training config, values that are varied, and seeds. Every model is trained and analyzed as a stored run of its own, and a last run holds the table of all of them.
+
+```bash
+python scripts/tune.py --config configs/tuning/cvae_beta_latent.yaml --name grid_cvae
+```
 
 Before a low success rate is read as a property of a model, check the way from the dataset to the judge: a model that learns a few training scenes by heart must pass the validation on them. This proves that targets, normalization, path assembly and the scene of the validator fit together; that the model is given the box, and uses it, is part of the analysis above.
 

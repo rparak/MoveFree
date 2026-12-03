@@ -776,3 +776,112 @@ def test_second_run_on_the_same_data_does_not_check_the_targets_again(
     assert sorted(path.name for path in dataset_of(own).iterdir()) == sorted(
         path.name for path in dataset_of(data_dir).iterdir()
     )
+
+
+def test_grid_of_two_settings_is_trained_analyzed_and_put_into_one_table(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    cvae = {
+        "latent_size": 2,
+        "encoder_hidden_sizes": [32],
+        "beta": 0.02,
+        "beta_warmup_epochs": 2,
+    }
+    base = training_config(tmp_path, dataset_of(data_dir).name, model="cvae", cvae=cvae)
+    analysis_config = tmp_path / "analysis.yaml"
+    analysis_config.write_text(
+        yaml.safe_dump(
+            {
+                "confidence_level": 0.95,
+                "clearance_edges": [-0.04, -0.02, -0.01, 0.0, 0.005],
+                "candidate_counts": [1, 2, 6],
+            }
+        ),
+        encoding="utf-8",
+    )
+    tuning = tmp_path / "tuning.yaml"
+    # Absolute paths: the configs of this test are not among the shipped ones.
+    tuning.write_text(
+        yaml.safe_dump(
+            {
+                "base": str(base),
+                "analysis": str(analysis_config),
+                "fixed": [{"key": "cvae.latent_size", "value": 3}],
+                "grid": [{"key": "cvae.beta", "values": [0.02, 2.0]}],
+                "seeds": [1],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    done = run_script(
+        repo_root,
+        "tune.py",
+        *("--config", str(tuning), "--name", "grid"),
+        *("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir)),
+    )
+
+    assert done.returncode == 0, done.stderr
+    runs = {path.name[len("YYYY-MM-DD_HHMM_") :]: path for path in (tmp_path / "runs").iterdir()}
+    assert sorted(runs) == [
+        "analysis_grid_beta0p02_s1",
+        "analysis_grid_beta2p0_s1",
+        "grid",
+        "grid_beta0p02_s1",
+        "grid_beta2p0_s1",
+    ]
+    assert sorted(path.name for path in (runs["grid"] / "logs").iterdir()) == [
+        "beta0p02_s1_analyze_model.log",
+        "beta0p02_s1_train.log",
+        "beta2p0_s1_analyze_model.log",
+        "beta2p0_s1_train.log",
+    ]
+    metrics = json.loads((runs["grid"] / "metrics.json").read_text(encoding="utf-8"))
+    low, high = metrics["models"]
+    assert (low["name"], high["name"]) == ("beta0p02_s1", "beta2p0_s1")
+    for model, beta in ((low, 0.02), (high, 2.0)):
+        # Every model is a training run and an analysis run of its own, with its setting.
+        training_run = tmp_path / "runs" / model["training_run"]
+        stored = yaml.safe_load((training_run / "config.yaml").read_text(encoding="utf-8"))
+        assert stored["training"]["cvae"] == cvae | {"latent_size": 3, "beta": beta}
+        assert stored["training"]["seed"] == 1
+        analysis = json.loads(
+            (tmp_path / "runs" / model["analysis_run"] / "metrics.json").read_text()
+        )
+        # The row is read from those two runs.
+        on_validation = analysis["validation_scenes"]
+        assert model["validation_any_of_n"] == on_validation["any_of_n_success"]["rate"]
+        by_dimension = [model[f"kl_training_dimension_{index}_nats"] for index in (1, 2, 3)]
+        assert model["kl_training_nats"] == pytest.approx(sum(by_dimension))
+        assert "kl_training_dimension_4_nats" not in model
+        # The decoder at the mean of the posterior, on both sets of scenes.
+        at_the_mean = analysis["latent"]["decoder_at_the_posterior_mean"]
+        for name in ("training", "validation"):
+            rates = at_the_mean[f"{name}_scenes"]
+            share = model[f"posterior_mean_{name}_share_per_scene"]
+            assert share == rates["per_sample_success"]["rate"]
+            assert 0.0 <= share <= model[f"posterior_mean_{name}_any"]
+            # Over all reconstructions, and their number per scene: one per selected
+            # expert path, at least one in every scene and fewer than the samples.
+            assert model[f"posterior_mean_{name}_share_of_paths"] == rates["paths"]["rate"]
+            assert rates["paths"]["total"] >= rates["scenes"]
+            assert 1.0 <= model[f"posterior_mean_{name}_paths_per_scene"] < SAMPLES
+        # Any-of-N for the numbers of the analysis config: more candidates solve no fewer
+        # scenes, and checking up to the first that passes costs no more than checking all.
+        candidates = on_validation["candidates"]
+        assert [entry["candidates"] for entry in candidates] == [1, 2, 6]
+        solved = [entry["any_of_n_success"]["count"] for entry in candidates]
+        assert solved == sorted(solved)
+        for entry in candidates:
+            count = entry["candidates"]
+            assert model[f"any_of_{count}"] == entry["any_of_n_success"]["rate"]
+            assert (
+                0.0
+                < model[f"check_time_to_first_success_{count}_s"]
+                <= model[f"check_time_all_{count}_s"]
+            )
+            assert 1.0 <= model[f"candidates_checked_to_first_success_{count}"] <= count
+    settings = metrics["settings"]
+    assert list(settings) == ["beta0p02", "beta2p0"]
+    assert settings["beta2p0"]["values"] == {"cvae.beta": 2.0}
+    assert settings["beta2p0"]["kl_training_nats"]["values"] == [high["kl_training_nats"]]

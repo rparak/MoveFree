@@ -34,6 +34,7 @@ from movefree.learning import (
     rebuild_scene,
     sample_deviations,
     straight_line_deviation,
+    summarize_candidates,
     summarize_deviations,
     summarize_failures,
     summarize_rates,
@@ -848,3 +849,74 @@ def test_scenes_are_chosen_for_a_model_with_one_path_per_scene(
 
     with pytest.raises(AnalysisError, match="returns 2 paths"):
         paths_through_the_obstacle(validator, model, validator(model), ("left", "right"))
+
+
+def test_any_of_n_is_read_off_the_first_candidates_of_every_scene_with_their_check_times() -> None:
+    report = ValidationReport(
+        requested_samples=4,
+        scenes=(
+            # Solved by its first candidate, by its third, and by none.
+            outcome(
+                1, [("left", True), ("left", False), ("left", True), ("left", False)], ("left",)
+            ),
+            outcome(
+                2, [("left", False), ("over", False), ("left", True), ("left", True)], ("left",)
+            ),
+            outcome(3, [("left", False)] * 4, ("left",)),
+        ),
+    )
+    # The check of a candidate that passes takes 10 ms here, of one that fails 1 ms.
+    checks = [
+        (success, 0.010 if success else 0.001)
+        for scene in report.scenes
+        for success in scene.sample_success
+    ]
+
+    summary = summarize_candidates(report, checks, (1, 2, 3, 4), 0.95)
+
+    assert json.loads(json.dumps(summary)) == summary
+    assert [entry["candidates"] for entry in summary] == [1, 2, 3, 4]
+    assert [entry["any_of_n_success"]["count"] for entry in summary] == [1, 1, 2, 2]
+    assert summary[2]["any_of_n_success"]["rate"] == pytest.approx(2.0 / 3.0)
+    assert summary[2]["any_of_n_success"]["interval"] == pytest.approx(
+        wilson_interval(2.0 / 3.0, 3, 0.95)
+    )
+    # All three candidates: 21, 12 and 3 ms. Up to the first that passes: 10, 12 and 3 ms,
+    # after 1, 3 and 3 candidates.
+    three = summary[2]
+    assert three["check_time_all_s"] == pytest.approx((0.021 + 0.012 + 0.003) / 3.0)
+    assert three["check_time_to_first_success_s"] == pytest.approx((0.010 + 0.012 + 0.003) / 3.0)
+    assert three["candidates_checked_to_first_success"] == pytest.approx(7.0 / 3.0)
+    # One candidate: checking all of them is checking up to the first success.
+    one = summary[0]
+    assert one["check_time_all_s"] == one["check_time_to_first_success_s"]
+    assert one["candidates_checked_to_first_success"] == 1.0
+    # More candidates never solve fewer scenes, and cost more to check in full.
+    solved = [entry["any_of_n_success"]["count"] for entry in summary]
+    assert solved == sorted(solved)
+    assert [entry["check_time_all_s"] for entry in summary] == sorted(
+        entry["check_time_all_s"] for entry in summary
+    )
+
+
+def test_candidates_must_be_those_of_the_pass() -> None:
+    report = ValidationReport(
+        requested_samples=2,
+        scenes=(
+            outcome(1, [("left", True), ("left", False)], ("left",)),
+            outcome(2, [("left", False)], ("left",)),
+        ),
+    )
+    checks = [(True, 0.01), (False, 0.001), (False, 0.001)]
+
+    # One scene has a single sample: two candidates per scene cannot be counted.
+    with pytest.raises(ValueError, match="between 1 and the 1 samples"):
+        summarize_candidates(report, checks, (1, 2), 0.95)
+    with pytest.raises(ValueError, match="between 1 and the 1 samples"):
+        summarize_candidates(report, checks, (0,), 0.95)
+    with pytest.raises(ValueError, match="the checks are those of 2"):
+        summarize_candidates(report, checks[:2], (1,), 0.95)
+    # Checks in another order than the samples are those of another pass.
+    with pytest.raises(ValueError, match="scene seed 1: the checks are not those of the pass"):
+        summarize_candidates(report, [checks[1], checks[0], checks[2]], (1,), 0.95)
+    assert summarize_candidates(report, checks, (1,), 0.95)[0]["any_of_n_success"]["count"] == 1
