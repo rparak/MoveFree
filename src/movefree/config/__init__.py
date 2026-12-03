@@ -1,6 +1,6 @@
 """YAML configuration loaded into typed dataclasses with strict validation."""
 
-from movefree.config.analysis import ModelAnalysisConfig, OverfitCheckConfig
+from movefree.config.analysis import ClassSpreadConfig, ModelAnalysisConfig, OverfitCheckConfig
 from movefree.config.collision import CollisionConfig
 from movefree.config.dataset import DatasetConfig, SplitConfig
 from movefree.config.evaluation import METHODS, EvaluationConfig
@@ -52,6 +52,7 @@ __all__ = [
     "MAX_OBSTACLES",
     "METHODS",
     "CameraConfig",
+    "ClassSpreadConfig",
     "CollisionConfig",
     "ConfigError",
     "DatasetConfig",

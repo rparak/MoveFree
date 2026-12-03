@@ -316,7 +316,7 @@ def summarize_deviations(
     )
     of_expert = np.array([straight_line_deviation(path) for path in expert_paths])
     summary: dict[str, Any] = {
-        "expert": {"paths": len(of_expert), "deviation_rad": _quartiles(of_expert)},
+        "expert": {"paths": len(of_expert), "deviation_rad": quartiles(of_expert)},
         "samples_left_out_as_not_finite": not_finite,
     }
     groups = {
@@ -330,9 +330,9 @@ def summarize_deviations(
         smallest = np.array([sample.expert_smallest for sample in group])
         summary[name] = {
             "paths": len(group),
-            "deviation_rad": _quartiles(deviation),
-            "ratio_to_the_mean_of_the_expert": _quartiles(deviation / mean),
-            "ratio_to_the_smallest_of_the_expert": _quartiles(deviation / smallest),
+            "deviation_rad": quartiles(deviation),
+            "ratio_to_the_mean_of_the_expert": quartiles(deviation / mean),
+            "ratio_to_the_smallest_of_the_expert": quartiles(deviation / smallest),
             "below_every_expert_path": int(np.sum(deviation < smallest)),
         }
     return summary
@@ -495,7 +495,7 @@ def check_inputs(
             ),
         },
         "other_obstacle": {
-            "largest_waypoint_shift_rad": _quartiles(np.array(moved)),
+            "largest_waypoint_shift_rad": quartiles(np.array(moved)),
             "scenes_with_an_unchanged_path": int(np.sum(np.array(moved) == 0.0)),
         },
     }
@@ -570,10 +570,10 @@ def summarize_failures(
             "without_a_link_through": {
                 "paths": len(measured),
                 "not_touching": int(np.sum(clearances >= 0.0)),
-                "smallest_distance_m": _quartiles(clearances),
+                "smallest_distance_m": quartiles(clearances),
                 "smallest_distance_bins": bins,
             },
-            "share_of_path_closer_than_the_margin": _quartiles(shares),
+            "share_of_path_closer_than_the_margin": quartiles(shares),
         },
     }
 
@@ -693,8 +693,15 @@ def _mean_with_interval(rate: float, cases: int, confidence_level: float) -> dic
     }
 
 
-def _quartiles(values: np.ndarray) -> dict[str, float] | None:
-    """Minimum, quartiles and maximum of some values; ``None`` without any."""
+def quartiles(values: np.ndarray) -> dict[str, float] | None:
+    """Minimum, quartiles and maximum of some values, as plain data.
+
+    Args:
+        values: The values, shape ``(n,)``.
+
+    Returns:
+        ``min``, ``p25``, ``median``, ``p75`` and ``max``; ``None`` without a value.
+    """
     if not len(values):
         return None
     first, median, third = np.percentile(values, _QUARTILES)

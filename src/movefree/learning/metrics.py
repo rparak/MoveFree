@@ -303,7 +303,7 @@ class Validator:
                 )
             lengths: dict[str, float] = {}
             for row in rows:
-                name = _class_name(
+                name = class_name(
                     PASSAGE_NAMES[code] for code in expert.passages[row] if code != EMPTY_SLOT
                 )
                 lengths[name] = min(float(expert.lengths[row]), lengths.get(name, np.inf))
@@ -450,7 +450,7 @@ class Validator:
                 tool = tool_path(
                     rebuilt.model, rebuilt.robot, rebuilt.checker.path_configurations(path)
                 )
-                name = _class_name(
+                name = class_name(
                     passage.value for passage in homotopy_class(tool, rebuilt.scene.obstacles)
                 )
                 times["labelling"] += time.perf_counter() - checked
@@ -535,8 +535,16 @@ def wilson_interval(rate: float, total: int, confidence_level: float) -> tuple[f
     return (lower, upper)
 
 
-def _class_name(labels: Iterable[str]) -> str:
-    """Name of a homotopy class: its labels, one per obstacle, joined by commas."""
+def class_name(labels: Iterable[str]) -> str:
+    """Names a homotopy class by its labels.
+
+    Args:
+        labels: The labels of a path, one per obstacle of its scene, in the
+            order of the obstacle slots.
+
+    Returns:
+        The labels joined by commas; with one obstacle, the label itself.
+    """
     return _CLASS_SEPARATOR.join(labels)
 
 

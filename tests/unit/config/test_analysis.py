@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from movefree.config import (
+    ClassSpreadConfig,
     CollisionConfig,
     ConfigError,
     ModelAnalysisConfig,
@@ -87,3 +88,46 @@ def test_shipped_overfit_check_learns_scenes_of_one_class_of_the_baseline(repo_r
     assert load_config(configs / config.training, TrainingConfig).model == "mse"
     # A pass after the last epoch at least, which is the one that is judged.
     assert config.validation_every_epochs <= config.epochs
+
+
+def class_spread(**changes: object) -> dict:
+    return {
+        "robot": "robots/ur5e.yaml",
+        "collision": "collision/checker.yaml",
+        "analysis": "analysis/model.yaml",
+        "dataset": "2026-12-01_1514_development",
+        "splits": ["train", "validation"],
+        "waypoints": 16,
+    } | changes
+
+
+def test_shipped_class_spread_measures_every_split_at_the_waypoints_of_the_training(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+
+    config = load_config(configs / "analysis" / "class_spread.yaml", ClassSpreadConfig)
+
+    training = load_config(configs / "training" / "mse.yaml", TrainingConfig)
+    # The targets that are averaged are those a model is trained on: same dataset, same K.
+    assert config.dataset == training.data.dataset
+    assert config.waypoints == training.data.waypoints
+    assert config.collision == training.collision
+    assert config.splits == ("train", "validation", "test")
+    for path in (config.robot, config.collision, config.analysis):
+        assert (configs / path).is_file()
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"splits": []}, "at least one split and none twice"),
+        ({"splits": ["train", "train"]}, "at least one split and none twice"),
+        ({"splits": ["train", "../test"]}, "splits must hold names"),
+        ({"dataset": "data/development"}, "dataset must hold names"),
+        ({"waypoints": 1}, "waypoints must be at least 2"),
+    ],
+)
+def test_invalid_class_spread_config_is_rejected(changes: dict, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(ClassSpreadConfig, class_spread(**changes))

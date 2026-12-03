@@ -592,3 +592,71 @@ def test_picture_of_the_mse_problem_is_made_of_a_scene_chosen_by_the_rule(
     assert refused.returncode == 1
     assert "no validation scene qualifies" in refused.stderr
     assert not any(path.name.endswith("_none") for path in (tmp_path / "runs").iterdir())
+
+
+def test_means_of_pairs_of_expert_paths_are_judged_within_and_across_classes(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    (dataset_dir,) = data_dir.iterdir()
+    config_file = tmp_path / "spread.yaml"
+    config_file.write_text(
+        yaml.safe_dump(
+            {
+                "robot": "robots/ur5e.yaml",
+                "collision": "collision/checker.yaml",
+                "analysis": "analysis/model.yaml",
+                "dataset": dataset_dir.name,
+                "splits": ["train", "validation"],
+                "waypoints": 16,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    done = run_script(
+        repo_root,
+        "measure_class_spread.py",
+        *("--name", "spread", "--config", str(config_file)),
+        *("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir)),
+    )
+
+    assert done.returncode == 0, done.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    manifest = json.loads((dataset_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert config["script"] == "measure_class_spread.py"
+    assert config["dataset"] == {"name": dataset_dir.name, "content_hash": manifest["content_hash"]}
+    assert config["collision"]["safety_margin"] == 0.01
+    assert metrics["waypoints"] == 16 and metrics["confidence_level"] == 0.95
+    # Two planner seeds per scene: one pair per scene with two solved paths.
+    pairs = metrics["pairs"]
+    for split in ("train", "validation"):
+        paths = load_split(dataset_dir, split, waypoints=16)
+        seeds, counts = np.unique(paths.scene_seeds, return_counts=True)
+        of_split = [pair for pair in pairs if pair["split"] == split]
+        assert [pair["scene_seed"] for pair in of_split] == [
+            int(seed) for seed, count in zip(seeds, counts, strict=True) if count == 2
+        ]
+        summary = metrics["splits"][split]
+        within, across = summary["within_class"]["all"], summary["across_classes"]["all"]
+        same = [pair for pair in of_split if pair["classes"][0] == pair["classes"][1]]
+        assert within["pairs"] == len(same)
+        assert across["pairs"] == len(of_split) - len(same)
+        assert within["valid"]["count"] == sum(pair["valid"] for pair in same)
+        assert (
+            across["valid"]["count"]
+            == sum(pair["valid"] for pair in of_split) - (within["valid"]["count"])
+        )
+        for pair in of_split:
+            # A mean that fails has a reason, a valid one has none; the paths differ.
+            assert pair["valid"] == (pair["reasons"] == [])
+            assert (
+                0.0
+                < pair["largest_joint_difference_rad"]
+                <= (pair["largest_waypoint_distance_rad"])
+            )
+    everything = metrics["all_splits"]
+    assert everything["within_class"]["all"]["pairs"] + (
+        everything["across_classes"]["all"]["pairs"]
+    ) == len(pairs)

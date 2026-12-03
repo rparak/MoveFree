@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from movefree.config.training import NAME
+
 
 @dataclass(frozen=True)
 class ModelAnalysisConfig:
@@ -36,6 +38,55 @@ class ModelAnalysisConfig:
             raise ValueError(f"clearance_edges must list at least one finite edge, got {edges}")
         if any(low >= high for low, high in zip(edges[:-1], edges[1:], strict=True)):
             raise ValueError(f"clearance_edges must ascend, got {list(edges)}")
+
+
+# A target has a start and a goal.
+_MIN_WAYPOINTS = 2
+
+
+@dataclass(frozen=True)
+class ClassSpreadConfig:
+    """A measurement of what the mean of two expert paths of one scene is worth.
+
+    Every pair of stored paths of a scene is averaged waypoint by waypoint and
+    the mean path is judged, apart for the pairs within one homotopy class
+    and for those across classes.
+
+    Attributes:
+        robot: Robot config, as a path relative to ``configs/``.
+        collision: Collision checker config of the evaluation, relative to
+            ``configs/``; the mean paths are judged with it.
+        analysis: Model analysis config, relative to ``configs/``: the level
+            of the intervals and the bins of the failures are taken from it.
+        dataset: Name of the folder of the dataset in the data directory.
+        splits: Names of the splits that are measured, each reported apart;
+            at least one, and none twice.
+        waypoints: Number K of waypoints of the targets that are averaged.
+    """
+
+    robot: Path
+    collision: Path
+    analysis: Path
+    dataset: str
+    splits: tuple[str, ...]
+    waypoints: int
+
+    def __post_init__(self) -> None:
+        for field, value in (
+            ("dataset", self.dataset),
+            *(("splits", name) for name in self.splits),
+        ):
+            if not NAME.fullmatch(value):
+                raise ValueError(
+                    f"{field} must hold names of letters, digits, underscores and hyphens, "
+                    f"got {value!r}"
+                )
+        if not self.splits or len(set(self.splits)) != len(self.splits):
+            raise ValueError(
+                f"splits must name at least one split and none twice, got {list(self.splits)}"
+            )
+        if self.waypoints < _MIN_WAYPOINTS:
+            raise ValueError(f"waypoints must be at least {_MIN_WAYPOINTS}, got {self.waypoints}")
 
 
 @dataclass(frozen=True)

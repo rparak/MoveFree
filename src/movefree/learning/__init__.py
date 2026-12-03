@@ -11,6 +11,7 @@ from movefree.learning.analysis import (
     diagnose_pass,
     diagnose_path,
     paths_through_the_obstacle,
+    quartiles,
     rate_with_interval,
     sample_deviations,
     straight_line_deviation,
@@ -74,6 +75,7 @@ from movefree.learning.metrics import (
 )
 from movefree.learning.models import MseModel, PathNetwork
 from movefree.learning.runtime import DeviceError, select_device, stream_seed
+from movefree.learning.spread import PairOutcome, average_pairs, path_distances, summarize_pairs
 from movefree.learning.trained import (
     CHECKPOINTS,
     TrainedRun,
@@ -121,6 +123,7 @@ __all__ = [
     "ExpertPaths",
     "MseModel",
     "Normalization",
+    "PairOutcome",
     "PathDiagnosis",
     "PathNetwork",
     "PathSampler",
@@ -135,6 +138,7 @@ __all__ = [
     "TrainingResult",
     "ValidationReport",
     "Validator",
+    "average_pairs",
     "base_position_of",
     "build_mse_model",
     "check_inputs",
@@ -151,9 +155,11 @@ __all__ = [
     "load_split",
     "load_trained_run",
     "load_training_data",
+    "path_distances",
     "paths_from_outputs",
     "paths_through_the_obstacle",
     "paths_of_scenes",
+    "quartiles",
     "rate_with_interval",
     "rebuild_scene",
     "sample_deviations",
@@ -166,6 +172,7 @@ __all__ = [
     "stream_seed",
     "summarize_deviations",
     "summarize_failures",
+    "summarize_pairs",
     "summarize_paths",
     "summarize_rates",
     "train",

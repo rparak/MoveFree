@@ -17,7 +17,8 @@ Selection = Literal["all", "one_per_class", "shortest_per_class"]
 Device = Literal["cpu", "mps", "cuda"]
 Model = Literal["mse"]
 
-_NAME = re.compile(r"[A-Za-z0-9]+([_-][A-Za-z0-9]+)*")
+NAME = re.compile(r"[A-Za-z0-9]+([_-][A-Za-z0-9]+)*")
+"""A name of a dataset folder or of a split: letters, digits, underscores and hyphens."""
 # A path with fewer waypoints has no inner waypoint for a model to predict.
 _MIN_WAYPOINTS = 3
 
@@ -58,7 +59,7 @@ class TrainingDataConfig:
             ("train_split", self.train_split),
             ("validation_split", self.validation_split),
         ):
-            if not _NAME.fullmatch(value):
+            if not NAME.fullmatch(value):
                 raise ValueError(
                     f"{field} must be a name of letters, digits, underscores and hyphens, "
                     f"got {value!r}"

@@ -195,6 +195,12 @@ Before a low success rate is read as a property of a model, check the way from t
 python scripts/check_overfit.py --name overfit_mse_development
 ```
 
+How much of this is in the data itself is measured without a model: every pair of stored expert paths of a scene is averaged waypoint by waypoint and the mean path is judged like the path of a model, apart for the pairs within one homotopy class and for those across classes.
+
+```bash
+python scripts/measure_class_spread.py --name class_spread_development
+```
+
 The picture of what the baseline does wrong is made from its training run:
 
 ```bash

@@ -1,0 +1,25 @@
+# The spread of the expert paths: what the mean of two stored paths of one scene
+# is worth, within a homotopy class and across classes.
+# Schema: movefree.config.ClassSpreadConfig. Paths are relative to configs/.
+# Run by: python scripts/measure_class_spread.py --name class_spread_development
+# No model and no training: every pair of stored paths of a scene is averaged
+# waypoint by waypoint, as targets of `waypoints` waypoints, and the mean path
+# is judged by the judge of the benchmark with the checker below. Within a class
+# this is what a model that tells the classes apart still averages, the decoder
+# of the CVAE among them; across classes it is the problem of the MSE baseline.
+
+robot: robots/ur5e.yaml
+# The checker of the evaluation (safety margin 0.01 m).
+collision: collision/checker.yaml
+# The level of the Wilson intervals and the bins of the failures, as for a model.
+# The cases of an interval are scenes, not pairs: the pairs of a scene share its
+# paths.
+analysis: analysis/model.yaml
+
+# Folder of the dataset in the data directory (data/), and its splits; the
+# shares are reported per split.
+dataset: 2026-12-01_1514_development
+splits: [train, validation, test]
+
+# Number K of waypoints of a target, that of the training configs.
+waypoints: 16
