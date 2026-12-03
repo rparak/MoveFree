@@ -121,9 +121,11 @@ def test_every_setting_and_seed_is_trained_and_analyzed_as_a_run_of_its_own(
     base = yaml.safe_load((repo_root / "configs" / "training" / "mse.yaml").read_text())
     assert last["optimization"] == base["optimization"] | {"epochs": 20, "batch_size": 64}
     assert last["seed"] == 1
-    assert {key: value for key, value in last.items() if key not in ("optimization", "seed")} == {
-        key: value for key, value in base.items() if key not in ("optimization", "seed")
-    } | {"cvae": None}
+    # Everything else is the base config, with the values that it leaves to their defaults.
+    changed = ("optimization", "seed")
+    assert {key: value for key, value in last.items() if key not in changed} == {
+        key: value for key, value in base.items() if key not in changed
+    } | {"cvae": None, "data": base["data"] | {"target": "absolute"}}
     # Every model is trained from its config and its training run is then analyzed.
     for name in names:
         trained = json.loads((runs / f"2026-01-01_0000_{name}" / "arguments.json").read_text())

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 Selection = Literal["all", "one_per_class", "shortest_per_class"]
+Target = Literal["absolute", "offsets"]
 Device = Literal["cpu", "mps", "cuda"]
 Model = Literal["mse", "cvae"]
 
@@ -46,6 +47,11 @@ class TrainingDataConfig:
             are used, in (0, 1]: the scenes with the lowest seeds, their
             number rounded to the nearest whole scene, a half up. Every scene keeps all
             of its selected paths. The validation split is always used whole.
+        target: What a model predicts for an inner waypoint. ``absolute``,
+            the default: its joint angles. ``offsets``: its offset from the
+            straight joint-space motion from the start to the goal, at the
+            same fraction of the way; a prediction of zero is then the
+            straight motion. For one comparison.
     """
 
     dataset: str
@@ -54,6 +60,7 @@ class TrainingDataConfig:
     waypoints: int
     selection: Selection
     train_scene_fraction: float
+    target: Target = "absolute"
 
     def __post_init__(self) -> None:
         for field, value in (

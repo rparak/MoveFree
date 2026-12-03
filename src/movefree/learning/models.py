@@ -1,9 +1,11 @@
 """The learned path models: the network they share, the MSE baseline and the CVAE.
 
 A model maps the encoding of a scene to a whole path in one forward pass. The
-network predicts the K - 2 inner waypoints in normalized joint angles; the
-first and the last waypoint are the start and the goal of the input
-(``movefree.learning.paths_from_outputs``).
+network predicts the K - 2 inner waypoints, normalized: as joint angles or,
+if the training config asks for it, as offsets from the straight motion from
+start to goal (``Normalization.normalize_targets``). "Normalized inner
+waypoints" below means either. The first and the last waypoint are the start
+and the goal of the input (``movefree.learning.paths_from_outputs``).
 
 Every model exposes ``sample(x, n, seed)``, which returns ``m <= n`` candidate
 paths for one scene. The MSE baseline is deterministic and returns one path,
@@ -490,8 +492,9 @@ class CvaeModel(nn.Module):
         count = len(paths)
         if count == 0:
             return paths
+        scenes_raw = np.repeat(x[None, :], count, axis=0)
         targets = torch.as_tensor(
-            self.normalization.normalize_joints(paths[:, 1:-1]), dtype=torch.float32
+            self.normalization.normalize_targets(scenes_raw, paths), dtype=torch.float32
         ).to(inputs.device)
         was_training = self.training
         self.eval()
@@ -500,7 +503,7 @@ class CvaeModel(nn.Module):
             mean, _ = self.encoder(scenes, targets)
             outputs = self.decode(scenes, mean).cpu().numpy()
         self.train(was_training)
-        return paths_from_outputs(self.normalization, np.repeat(x[None, :], count, axis=0), outputs)
+        return paths_from_outputs(self.normalization, scenes_raw, outputs)
 
     def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
         """Returns candidate paths of the model for one scene, one per draw of z from the prior.

@@ -29,6 +29,10 @@ data:
   # lowest seeds, their number rounded to the nearest whole scene. 0.25 and 0.5
   # are the other points of the learning curve.
   train_scene_fraction: 1.0
+  # What a model predicts for an inner waypoint. absolute, the default: its
+  # joint angles. Option for one comparison: offsets, its offset from the
+  # straight joint-space motion from the start to the goal.
+  target: absolute
 
 # Seed of the run. Every source of randomness draws from its own stream, which
 # is derived from this seed and the name of the source.

@@ -1024,3 +1024,110 @@ def test_two_runs_that_finish_the_same_check_at_once_both_succeed(
     blocked.write_text("", encoding="utf-8")
     with pytest.raises(DatasetError, match="cannot make the directory"):
         check_targets_once(other, "train", arm3, EVALUATION, fixtures_root, blocked / "checks")
+
+
+def test_offsets_are_measured_from_the_straight_motion_and_turned_back() -> None:
+    split = hand_made_split()
+    dof = split.targets.shape[-1]
+    waypoints = split.targets.shape[1]
+
+    absolute = Normalization.fit(split)
+    normalization = Normalization.fit(split, "offsets")
+
+    assert (absolute.target, normalization.target) == ("absolute", "offsets")
+    assert absolute.offset_mean is None and absolute.offset_std is None
+    # The statistics of the joint angles and of the obstacles are those of every model.
+    for field in ("joint_mean", "joint_std", "obstacle_mean", "obstacle_std"):
+        assert np.array_equal(getattr(normalization, field), getattr(absolute, field))
+    # By hand: the inner waypoints against the points at the fractions k / (K - 1) of the
+    # straight motion from the start to the goal of the input.
+    start, goal = split.inputs[:, None, :dof], split.inputs[:, None, dof : 2 * dof]
+    fractions = (np.arange(1, waypoints - 1) / (waypoints - 1))[:, None]
+    away = split.targets[:, 1:-1] - (start + fractions * (goal - start))
+    assert normalization.offset_mean == pytest.approx(away.reshape(-1, dof).mean(axis=0))
+    # A joint whose offset does not vary is only shifted: its divisor is 1.
+    deviation = away.reshape(-1, dof).std(axis=0)
+    assert normalization.offset_std == pytest.approx(np.where(deviation > 1e-12, deviation, 1.0))
+    targets = normalization.normalize_targets(split.inputs, split.targets)
+    assert targets.shape == (len(split.targets), waypoints - 2, dof)
+    assert targets == pytest.approx((away - normalization.offset_mean) / normalization.offset_std)
+    # There and back, for all paths and for one.
+    back = normalization.denormalize_targets(split.inputs, targets)
+    assert back == pytest.approx(split.targets[:, 1:-1], abs=1e-12)
+    one = normalization.denormalize_targets(split.inputs[0], targets[0])
+    assert one == pytest.approx(split.targets[0, 1:-1], abs=1e-12)
+    # A path on the straight motion has no offset: it is the mean, normalized.
+    straight = np.linspace(split.inputs[0, :dof], split.inputs[0, dof : 2 * dof], waypoints)
+    on_the_line = normalization.normalize_targets(split.inputs[0], straight)
+    expected = np.broadcast_to(
+        -normalization.offset_mean / normalization.offset_std, on_the_line.shape
+    )
+    assert on_the_line == pytest.approx(expected, abs=1e-9)
+    # A model that predicts joint angles normalizes its targets as joint angles.
+    assert np.array_equal(
+        absolute.normalize_targets(split.inputs, split.targets),
+        absolute.normalize_joints(split.targets[:, 1:-1]),
+    )
+    assert np.array_equal(
+        absolute.denormalize_targets(split.inputs, targets), absolute.denormalize_joints(targets)
+    )
+
+
+def test_paths_of_a_model_of_offsets_are_built_around_the_straight_motion() -> None:
+    split = hand_made_split()
+    dof = split.targets.shape[-1]
+    waypoints = split.targets.shape[1]
+    normalization = Normalization.fit(split, "offsets")
+    targets = normalization.normalize_targets(split.inputs, split.targets)
+
+    paths = paths_from_outputs(normalization, split.inputs, targets)
+
+    # The targets come back as the paths they were made from, with the ends bit for bit.
+    assert paths == pytest.approx(split.targets, abs=1e-12)
+    assert np.array_equal(paths[:, 0], split.inputs[:, :dof])
+    assert np.array_equal(paths[:, -1], split.inputs[:, dof : 2 * dof])
+    # An output that stands for an offset of zero is the straight motion.
+    zero = np.broadcast_to(-normalization.offset_mean / normalization.offset_std, targets.shape)
+    straight = paths_from_outputs(normalization, split.inputs, zero)
+    for path, x in zip(straight, split.inputs, strict=True):
+        assert path == pytest.approx(np.linspace(x[:dof], x[dof : 2 * dof], waypoints), abs=1e-12)
+
+
+def test_normalization_of_offsets_needs_both_statistics_and_a_known_target() -> None:
+    split = hand_made_split()
+    fitted = Normalization.fit(split, "offsets")
+
+    with pytest.raises(DatasetError, match="target must be one of absolute, offsets"):
+        Normalization.fit(split, "relative")
+    with pytest.raises(DatasetError, match="the mean and the deviation of the offsets, or neither"):
+        dataclasses.replace(fitted, offset_std=None)
+    with pytest.raises(DatasetError, match="scene encodings of a robot"):
+        fitted.normalize_targets(split.inputs[:, :-1], split.targets)
+    with pytest.raises(DatasetError, match="scene encodings of a robot"):
+        fitted.denormalize_targets(split.inputs[:, :-1], split.targets[:, 1:-1])
+
+
+def test_training_data_of_a_model_of_offsets_has_offsets_as_its_targets(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    offsets = load_training_data(
+        data_config(target="offsets"), data_dir, arm3, EVALUATION, fixtures_root, CPU
+    )
+    absolute = load_training_data(data_config(), data_dir, arm3, EVALUATION, fixtures_root, CPU)
+
+    assert (offsets.normalization.target, absolute.normalization.target) == ("offsets", "absolute")
+    # The same paths and the same inputs for the model; other targets.
+    assert np.array_equal(offsets.train.paths.targets, absolute.train.paths.targets)
+    assert torch.equal(offsets.train.inputs, absolute.train.inputs)
+    assert not torch.allclose(offsets.train.targets, absolute.train.targets)
+    for split in (offsets.train, offsets.validation):
+        expected = offsets.normalization.normalize_targets(split.paths.inputs, split.paths.targets)
+        assert torch.equal(split.targets, torch.as_tensor(expected, dtype=torch.float32))
+        # The paths come back from the tensors up to the precision of float32.
+        paths = paths_from_outputs(offsets.normalization, split.paths.inputs, split.targets.numpy())
+        assert paths == pytest.approx(split.paths.targets, abs=1e-5)
+    # The offsets are fitted to the training paths: normalized, they have mean 0 and
+    # deviation 1 there.
+    flat = offsets.train.targets.reshape(-1, len(arm3.joints)).numpy()
+    assert flat.mean(axis=0) == pytest.approx(0.0, abs=1e-5)
+    assert flat.std(axis=0) == pytest.approx(1.0, abs=1e-4)

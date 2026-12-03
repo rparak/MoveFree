@@ -19,6 +19,7 @@ data:
   waypoints: 16
   selection: one_per_class
   train_scene_fraction: 1.0
+  target: absolute
 
 seed: 0
 device: cpu

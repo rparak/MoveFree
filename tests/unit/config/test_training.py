@@ -181,3 +181,16 @@ def test_shipped_cvae_differs_from_the_baseline_in_the_model_only(repo_root: Pat
     # A KL weight that is not zero, reached after a warm-up within the training.
     assert cvae.cvae.beta > 0.0
     assert 0 < cvae.cvae.beta_warmup_epochs < cvae.optimization.epochs
+
+
+def test_target_of_a_model_is_joint_angles_unless_the_config_asks_for_offsets() -> None:
+    default = from_dict(TrainingConfig, valid_training())
+    offsets = from_dict(TrainingConfig, with_value(("data", "target"), "offsets"))
+
+    # A config that was stored before the value existed predicts joint angles.
+    assert "target" not in valid_training()["data"]
+    assert (default.data.target, offsets.data.target) == ("absolute", "offsets")
+    assert to_data(default)["data"]["target"] == "absolute"
+    assert from_dict(TrainingConfig, to_data(offsets)) == offsets
+    with pytest.raises(ConfigError, match="expected one of 'absolute', 'offsets'"):
+        from_dict(TrainingConfig, with_value(("data", "target"), "relative"))

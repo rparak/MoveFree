@@ -84,5 +84,7 @@ def arm3_training_data(
         ),
     ]
     for array in shared:
-        array.flags.writeable = False
+        # A model of joint angles has no statistics of offsets.
+        if array is not None:
+            array.flags.writeable = False
     return data

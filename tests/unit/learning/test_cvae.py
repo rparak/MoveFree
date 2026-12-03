@@ -29,10 +29,12 @@ from movefree.learning import (
     EpochRecord,
     ExpertPaths,
     MseModel,
+    Normalization,
     PathNetwork,
     PosteriorMeans,
     PosteriorNetwork,
     SceneOutcome,
+    TensorSplit,
     TrainingData,
     TrainingResult,
     ValidationReport,
@@ -43,6 +45,7 @@ from movefree.learning import (
     kl_weight,
     load_checkpoint,
     path_distances,
+    paths_from_outputs,
     save_checkpoint,
     stream_seed,
     summarize_kl,
@@ -749,3 +752,113 @@ def test_decoder_at_the_posterior_mean_is_validated_like_a_model(
     unknown[0] += 0.5
     assert sampler.sample(unknown, 8, seed=0).shape == (0, WAYPOINTS, DOF)
     assert 0.0 <= report.per_sample_success <= report.any_of_n_success <= 1.0
+
+
+def test_models_of_offsets_train_sample_and_come_back_from_a_checkpoint(
+    arm3_training_data: TrainingData, tmp_path: Path
+) -> None:
+    paths = arm3_training_data.train.paths
+    normalization = Normalization.fit(paths, "offsets")
+
+    def tensors(split: TensorSplit) -> TensorSplit:
+        targets = normalization.normalize_targets(split.paths.inputs, split.paths.targets)
+        return dataclasses.replace(split, targets=torch.as_tensor(targets, dtype=torch.float32))
+
+    data = dataclasses.replace(
+        arm3_training_data,
+        train=tensors(arm3_training_data.train),
+        validation=tensors(arm3_training_data.validation),
+        normalization=normalization,
+    )
+    x = paths.inputs[0]
+    straight = np.linspace(x[:DOF], x[DOF : 2 * DOF], WAYPOINTS)
+    for index, model in enumerate(
+        (
+            build_cvae_model(NETWORK, CVAE, WAYPOINTS, normalization, 0, CPU),
+            build_mse_model(NETWORK, WAYPOINTS, normalization, 0, CPU),
+        )
+    ):
+        is_cvae = isinstance(model, CvaeModel)
+        history = fit(model, data, cvae=CVAE if is_cvae else None).history
+        assert history[-1].train_reconstruction < history[0].train_reconstruction
+
+        samples = model.sample(x, 3, seed=1)
+
+        # Paths from the start to the goal, bit for bit, built around the straight motion:
+        # the inner waypoints are the straight motion plus the denormalized outputs.
+        assert np.array_equal(samples[:, 0], np.repeat(x[None, :DOF], len(samples), axis=0))
+        assert np.array_equal(samples[:, -1], np.repeat(x[None, DOF : 2 * DOF], len(samples), 0))
+        away = samples[:, 1:-1] - straight[1:-1]
+        assert np.all(np.isfinite(away)) and np.abs(away).max() > 1e-6
+        # The checkpoint holds the statistics of the offsets, and the model comes back as one
+        # that predicts offsets, with the same paths.
+        file = tmp_path / f"offsets_{index}.pt"
+        save_checkpoint(file, model, **STORED)
+        content = torch.load(file, weights_only=True)
+        assert sorted(content["normalization"]) == [
+            "joint_mean",
+            "joint_std",
+            "obstacle_mean",
+            "obstacle_std",
+            "offset_mean",
+            "offset_std",
+        ]
+        restored = load_checkpoint(file, CPU).model
+        assert restored.normalization.target == "offsets"
+        assert np.array_equal(restored.sample(x, 3, seed=1), samples)
+        if is_cvae:
+            rows = np.flatnonzero(paths.scene_seeds == paths.scene_seeds[0])
+            decoded = model.reconstruct(x, paths.targets[rows])
+            assert np.array_equal(decoded[:, 0], paths.targets[rows][:, 0])
+            assert np.array_equal(restored.reconstruct(x, paths.targets[rows]), decoded)
+            # By hand: the encoder is given the offsets of the paths, as in training, not
+            # their joint angles; the decoder is given the mean of its posterior.
+            scenes = np.repeat(x[None, :], len(rows), axis=0)
+            offsets = torch.as_tensor(
+                normalization.normalize_targets(scenes, paths.targets[rows]), dtype=torch.float32
+            )
+            assert torch.equal(offsets, data.train.targets[rows])
+            with torch.no_grad():
+                mean, _ = model.encoder(data.train.inputs[rows], offsets)
+                outputs = model.decode(data.train.inputs[rows], mean).numpy()
+            assert np.array_equal(decoded, paths_from_outputs(normalization, scenes, outputs))
+            as_angles = torch.as_tensor(
+                normalization.normalize_joints(paths.targets[rows][:, 1:-1]), dtype=torch.float32
+            )
+            assert not torch.allclose(as_angles, offsets, atol=1e-3)
+            # The divergence is that of the training tensors, which hold offsets.
+            with torch.no_grad():
+                expected = model.kl_per_dimension(data.train.inputs, data.train.targets)
+            assert summarize_kl(model, paths)["total_nats"] == pytest.approx(
+                expected.sum(dim=1).mean().item(), rel=1e-5
+            )
+    # A model of joint angles has no such statistics in its file, as before.
+    plain = build_mse_model(NETWORK, WAYPOINTS, arm3_training_data.normalization, 0, CPU)
+    save_checkpoint(tmp_path / "absolute.pt", plain, **STORED)
+    content = torch.load(tmp_path / "absolute.pt", weights_only=True)
+    assert sorted(content["normalization"]) == [
+        "joint_mean",
+        "joint_std",
+        "obstacle_mean",
+        "obstacle_std",
+    ]
+    assert load_checkpoint(tmp_path / "absolute.pt", CPU).model.normalization.target == "absolute"
+    # Half of the statistics of the offsets, a value that no normalization has, statistics
+    # of another shape, and a deviation that nothing can be divided by: all refused.
+    content = torch.load(tmp_path / "offsets_0.pt", weights_only=True)
+    cases = {
+        "half": ("offset_std", None, "not what a checkpoint holds"),
+        "extra": ("extra", content["normalization"]["joint_mean"], "unknown value"),
+        "shape": ("offset_std", torch.ones(DOF + 1, dtype=torch.float64), "must be finite with"),
+        "zero": ("offset_std", torch.zeros(DOF, dtype=torch.float64), "must be positive"),
+        "missing": ("joint_mean", None, "lacks the value"),
+    }
+    for name, (field, value, message) in cases.items():
+        broken = dict(content) | {"normalization": dict(content["normalization"])}
+        if value is None:
+            del broken["normalization"][field]
+        else:
+            broken["normalization"][field] = value
+        torch.save(broken, tmp_path / f"{name}.pt")
+        with pytest.raises(CheckpointError, match=message):
+            load_checkpoint(tmp_path / f"{name}.pt", CPU)

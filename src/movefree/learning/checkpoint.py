@@ -11,7 +11,9 @@ its dataset, and to tell where it came from:
   number of latent dimensions and the hidden sizes of its encoder;
 * ``state``: the weights;
 * ``normalization``: the normalization of the data the model was trained on,
-  in float64;
+  in float64; for a model that predicts offsets from the straight motion
+  instead of joint angles, also the mean and the deviation of those offsets,
+  which say that it is such a model;
 * ``epoch``: the epoch after which the model was stored, the selected one;
 * ``validation``: the rates of the validation pass of that epoch;
 * ``training_config``: the whole training config of the run as plain data,
@@ -58,6 +60,9 @@ file of the MSE baseline is the same with and without it.
 """
 
 _NORMALIZATION_FIELDS = ("joint_mean", "joint_std", "obstacle_mean", "obstacle_std")
+# Only in the file of a model that predicts offsets from the straight motion.
+_OFFSET_FIELDS = ("offset_mean", "offset_std")
+_DEVIATION_SUFFIX = "_std"
 # What a checkpoint says about where its model came from, with the type of every value.
 _PROVENANCE_TYPES: dict[str, type] = {
     "epoch": int,
@@ -162,7 +167,10 @@ def save_checkpoint(
         # Float64, as the normalization is computed: a path is built in float64.
         "normalization": {
             field: torch.from_numpy(getattr(normalization, field).copy())
-            for field in _NORMALIZATION_FIELDS
+            for field in (
+                *_NORMALIZATION_FIELDS,
+                *(_OFFSET_FIELDS if normalization.offset_mean is not None else ()),
+            )
         },
         "epoch": epoch,
         "validation": dict(validation),
@@ -265,14 +273,20 @@ def _model_of(content: object) -> PathModel:
             dof=sizes["dof"],
             generator=generator,
         )
-        statistics = {
-            field: content["normalization"][field].numpy() for field in _NORMALIZATION_FIELDS
-        }
+        stored = content["normalization"]
+        missing = [field for field in _NORMALIZATION_FIELDS if field not in stored]
+        unknown = sorted(set(stored) - set(_NORMALIZATION_FIELDS) - set(_OFFSET_FIELDS))
+        if missing:
+            raise CheckpointError(f"the normalization lacks the value(s) {missing}")
+        if unknown:
+            raise CheckpointError(f"the normalization holds the unknown value(s) {unknown}")
+        statistics = {field: values.numpy() for field, values in stored.items()}
         shapes = {
             "joint_mean": (network.dof,),
             "joint_std": (network.dof,),
             "obstacle_mean": (_OBSTACLE_VALUES,),
             "obstacle_std": (_OBSTACLE_VALUES,),
+            **dict.fromkeys(_OFFSET_FIELDS, (network.dof,)),
         }
         for field, values in statistics.items():
             if values.shape != shapes[field] or not np.all(np.isfinite(values)):
@@ -280,6 +294,9 @@ def _model_of(content: object) -> PathModel:
                     f"the normalization value {field} must be finite with the shape "
                     f"{shapes[field]}, got the shape {values.shape}"
                 )
+            # A value is divided by its deviation.
+            if field.endswith(_DEVIATION_SUFFIX) and not np.all(values > 0.0):
+                raise CheckpointError(f"the normalization value {field} must be positive")
         model: PathModel
         if kind == CvaeModel.kind:
             encoder = PosteriorNetwork(

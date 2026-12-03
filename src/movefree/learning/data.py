@@ -11,7 +11,10 @@ What a model sees and predicts:
   normalized;
 * its output is the K - 2 inner waypoints of a path, normalized. The first
   and the last waypoint of a path are the start and the goal, which are
-  copied from the input and never predicted (``paths_from_outputs``).
+  copied from the input and never predicted (``paths_from_outputs``). By
+  default an inner waypoint is predicted as joint angles; as an option of the
+  training config it is predicted as its offset from the straight joint-space
+  motion from start to goal, with a normalization of its own.
 
 Normalization: a joint angle is shifted and scaled by the mean and the
 standard deviation of that joint over all waypoints of the training targets,
@@ -57,6 +60,7 @@ from movefree.config import (
     MAX_OBSTACLES,
     CollisionConfig,
     RobotConfig,
+    Target,
     TrainingDataConfig,
     to_data,
 )
@@ -78,6 +82,12 @@ from movefree.scenes import (
     decode_scene,
     encoding_size,
 )
+
+ABSOLUTE: Target = "absolute"
+OFFSETS: Target = "offsets"
+TARGETS = (ABSOLUTE, OFFSETS)
+"""What a model predicts for an inner waypoint: its joint angles, or its offset from the
+straight joint-space motion from start to goal."""
 
 TARGET_CHECKS_DIR = "target_checks"
 """Name of the folder in the data directory that holds the records of passed target checks."""
@@ -110,26 +120,47 @@ class Normalization:
             obstacles of the training inputs, shape ``(6,)`` [m].
         obstacle_std: Their standard deviation, shape ``(6,)`` [m]; 1 for a
             value that does not vary.
+        offset_mean: Only for a model that predicts offsets from the straight
+            motion (``target``): mean of the offset of every joint over the
+            inner waypoints of the training targets, shape ``(dof,)`` [rad];
+            ``None`` for a model that predicts joint angles.
+        offset_std: Their standard deviation, shape ``(dof,)`` [rad]; 1 for a
+            joint whose offset does not vary. ``None`` with ``offset_mean``.
     """
 
     joint_mean: np.ndarray
     joint_std: np.ndarray
     obstacle_mean: np.ndarray
     obstacle_std: np.ndarray
+    offset_mean: np.ndarray | None = None
+    offset_std: np.ndarray | None = None
+
+    def __post_init__(self) -> None:
+        if (self.offset_mean is None) != (self.offset_std is None):
+            raise DatasetError(
+                "a normalization has the mean and the deviation of the offsets, or neither"
+            )
 
     @classmethod
-    def fit(cls, split: DatasetSplit) -> Normalization:
+    def fit(cls, split: DatasetSplit, target: Target = "absolute") -> Normalization:
         """Measures the normalization on the paths of a split, the training paths.
 
         Args:
             split: The paths; at least one, with an obstacle in its scene.
+            target: What the model predicts for an inner waypoint: its joint
+                angles (``absolute``) or its offset from the straight motion
+                from start to goal (``offsets``), whose statistics are then
+                measured too.
 
         Returns:
             The normalization.
 
         Raises:
-            DatasetError: If the split has no path or no scene with an obstacle.
+            DatasetError: If the split has no path or no scene with an
+                obstacle, or the target is not one of the two.
         """
+        if target not in TARGETS:
+            raise DatasetError(f"target must be one of {', '.join(TARGETS)}, got {target!r}")
         dof = split.targets.shape[-1]
         _require_encoding(split.inputs, dof)
         if not len(split.targets):
@@ -142,12 +173,69 @@ class Normalization:
             )
         waypoints = split.targets.reshape(-1, dof)
         geometry = present[:, SLOT_GEOMETRY]
+        offsets = {}
+        if target == OFFSETS:
+            inner = split.targets[:, 1:-1]
+            away = (inner - _straight_motion(split.inputs, dof, inner.shape[1])).reshape(-1, dof)
+            offsets = {"offset_mean": away.mean(axis=0), "offset_std": _scale(away)}
         return cls(
             joint_mean=waypoints.mean(axis=0),
             joint_std=_scale(waypoints),
             obstacle_mean=geometry.mean(axis=0),
             obstacle_std=_scale(geometry),
+            **offsets,
         )
+
+    @property
+    def target(self) -> Target:
+        """What a model with this normalization predicts: ``absolute`` angles or ``offsets``."""
+        return ABSOLUTE if self.offset_mean is None else OFFSETS
+
+    def normalize_targets(self, inputs: np.ndarray, paths: np.ndarray) -> np.ndarray:
+        """Turns paths into what a model is trained to predict for their inner waypoints.
+
+        Args:
+            inputs: Raw scene encodings of the paths, shape ``(..., encoding size)``.
+            paths: Paths of K waypoints from the start to the goal of their
+                input, shape ``(..., K, dof)`` [rad].
+
+        Returns:
+            Shape ``(..., K - 2, dof)``: the normalized joint angles of the
+            inner waypoints, or, for a model that predicts offsets, their
+            normalized offsets from the point at the same fraction of the
+            straight joint-space motion from the start to the goal of the input.
+
+        Raises:
+            DatasetError: If the encodings do not have the size of this robot.
+        """
+        inner = np.asarray(paths, dtype=float)[..., 1:-1, :]
+        if self.offset_mean is None:
+            return self.normalize_joints(inner)
+        inputs = np.asarray(inputs, dtype=float)
+        _require_encoding(inputs, self.dof)
+        straight = _straight_motion(inputs, self.dof, inner.shape[-2])
+        return (inner - straight - self.offset_mean) / self.offset_std
+
+    def denormalize_targets(self, inputs: np.ndarray, outputs: np.ndarray) -> np.ndarray:
+        """Turns outputs of a model into inner waypoints; the inverse of ``normalize_targets``.
+
+        Args:
+            inputs: Raw scene encodings, shape ``(..., encoding size)``.
+            outputs: What a model predicts, shape ``(..., K - 2, dof)``.
+
+        Returns:
+            The inner waypoints, of the same shape [rad].
+
+        Raises:
+            DatasetError: If the encodings do not have the size of this robot.
+        """
+        outputs = np.asarray(outputs, dtype=float)
+        if self.offset_mean is None:
+            return self.denormalize_joints(outputs)
+        inputs = np.asarray(inputs, dtype=float)
+        _require_encoding(inputs, self.dof)
+        straight = _straight_motion(inputs, self.dof, outputs.shape[-2])
+        return straight + outputs * self.offset_std + self.offset_mean
 
     @property
     def dof(self) -> int:
@@ -238,7 +326,8 @@ class TensorSplit:
         paths: The paths as they were loaded: raw inputs, targets of K
             waypoints, labels and seeds.
         inputs: Normalized scene encodings, shape ``(n, encoding size)``.
-        targets: Normalized inner waypoints of the targets, shape
+        targets: What a model is to predict for the inner waypoints of the
+            targets (``Normalization.normalize_targets``), shape
             ``(n, K - 2, dof)``.
     """
 
@@ -355,15 +444,18 @@ def paths_from_outputs(
 ) -> np.ndarray:
     """Builds the paths that outputs of a model describe.
 
-    The inner waypoints are the denormalized outputs. The first and the last
+    The inner waypoints are the denormalized outputs: joint angles, or offsets
+    from the straight motion from start to goal, as the normalization says
+    (``Normalization.denormalize_targets``). The first and the last
     waypoint are the start and the goal of the raw input, copied bit for bit,
     so a path starts and ends exactly where its query does.
 
     Args:
         normalization: The normalization the model was trained with.
         inputs: Raw scene encodings, shape ``(..., encoding size)``; not normalized.
-        outputs: Normalized inner waypoints, shape ``(..., K - 2, dof)``, with
-            the same leading shape as ``inputs``.
+        outputs: What a model predicts for the inner waypoints
+            (``Normalization.normalize_targets``), shape ``(..., K - 2, dof)``,
+            with the same leading shape as ``inputs``.
 
     Returns:
         Paths of shape ``(..., K, dof)`` [rad].
@@ -386,7 +478,8 @@ def paths_from_outputs(
         )
     start = inputs[..., None, :dof]
     goal = inputs[..., None, dof : 2 * dof]
-    return np.concatenate([start, normalization.denormalize_joints(outputs), goal], axis=-2)
+    inner = normalization.denormalize_targets(inputs, outputs)
+    return np.concatenate([start, inner, goal], axis=-2)
 
 
 def first_scenes(split: DatasetSplit, fraction: float) -> DatasetSplit:
@@ -709,7 +802,7 @@ def load_training_data(
             checks[name] = check_targets_once(split, name, robot, collision, root, cache_dir)
         splits[name] = split
     train, validation = splits[config.train_split], splits[config.validation_split]
-    normalization = Normalization.fit(train)
+    normalization = Normalization.fit(train, config.target)
     return TrainingData(
         train=_tensors(train, normalization, device),
         validation=_tensors(validation, normalization, device),
@@ -793,7 +886,7 @@ def load_memorization_data(
         checks[config.train_split] = check_targets_once(
             paths, config.train_split, robot, collision, root, cache_dir
         )
-    normalization = Normalization.fit(paths)
+    normalization = Normalization.fit(paths, config.target)
     tensors = _tensors(paths, normalization, device)
     return TrainingData(
         train=tensors,
@@ -823,7 +916,7 @@ def _tensors(
 ) -> TensorSplit:
     """Normalizes the inputs and the inner waypoints of a split and puts them on a device."""
     inputs = normalization.normalize_inputs(split.inputs)
-    targets = normalization.normalize_joints(split.targets[:, 1:-1])
+    targets = normalization.normalize_targets(split.inputs, split.targets)
     return TensorSplit(
         paths=split,
         inputs=torch.as_tensor(inputs, dtype=torch.float32).to(device),
@@ -843,6 +936,20 @@ def _require_encoding(inputs: np.ndarray, dof: int) -> None:
 def _slots(inputs: np.ndarray, dof: int) -> np.ndarray:
     """The obstacle slots of scene encodings as a view of shape ``(..., slots, values)``."""
     return inputs[..., 2 * dof :].reshape(*inputs.shape[:-1], MAX_OBSTACLES, SLOT_SIZE)
+
+
+def _straight_motion(inputs: np.ndarray, dof: int, inner_waypoints: int) -> np.ndarray:
+    """The inner waypoints of the straight joint-space motion from start to goal of encodings.
+
+    Returns:
+        Shape ``(..., inner_waypoints, dof)`` [rad]: for a path of
+        ``inner_waypoints + 2`` waypoints, the points at the fractions
+        ``k / (inner_waypoints + 1)`` of the way, for k from 1.
+    """
+    start = inputs[..., None, :dof]
+    goal = inputs[..., None, dof : 2 * dof]
+    fractions = np.arange(1, inner_waypoints + 1)[:, None] / (inner_waypoints + 1)
+    return start + fractions * (goal - start)
 
 
 def _scale(values: np.ndarray) -> np.ndarray:

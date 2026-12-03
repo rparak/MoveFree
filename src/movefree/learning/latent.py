@@ -103,7 +103,7 @@ def summarize_kl(model: CvaeModel, paths: DatasetSplit) -> dict[str, Any]:
     device = next(model.parameters()).device
     inputs = torch.as_tensor(normalization.normalize_inputs(paths.inputs), dtype=torch.float32)
     targets = torch.as_tensor(
-        normalization.normalize_joints(paths.targets[:, 1:-1]), dtype=torch.float32
+        normalization.normalize_targets(paths.inputs, paths.targets), dtype=torch.float32
     )
     was_training = model.training
     model.eval()
