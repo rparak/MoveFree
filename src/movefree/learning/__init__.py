@@ -5,6 +5,7 @@ from movefree.learning.analysis import (
     STRAIGHT_MOTION_DEVIATION,
     AnalysisError,
     BlockedPath,
+    ObstacleOfAnotherScene,
     PathDiagnosis,
     SampleDeviation,
     check_inputs,
@@ -18,6 +19,7 @@ from movefree.learning.analysis import (
     summarize_candidates,
     summarize_deviations,
     summarize_failures,
+    summarize_obstacle_exchange,
     summarize_rates,
 )
 from movefree.learning.checkpoint import (
@@ -146,6 +148,7 @@ __all__ = [
     "LossTerms",
     "MseModel",
     "Normalization",
+    "ObstacleOfAnotherScene",
     "PairOutcome",
     "PathDiagnosis",
     "PathModel",
@@ -210,6 +213,7 @@ __all__ = [
     "summarize_failures",
     "summarize_kl",
     "summarize_model",
+    "summarize_obstacle_exchange",
     "summarize_pairs",
     "summarize_paths",
     "summarize_rates",

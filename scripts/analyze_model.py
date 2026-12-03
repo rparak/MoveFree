@@ -25,6 +25,10 @@ benchmark. The analysis adds, in a run folder of its own:
 * what the network is given of a scene (the stored encoding, up to float32)
   and by how much its path moves when it is given the box of another scene:
   a model that does not use the obstacle returns the same path;
+* the validation again with the box of another validation scene shown to the
+  model and the paths judged against the true box, next to the validation
+  with the true box, sample by sample: a model whose paths succeed as often
+  with the wrong box hardly reads the box;
 * the time of one validation pass by step: rebuilding the scenes, sampling,
   the check of the judge, the labelling; and the time of one check for a path
   that succeeds and for one that fails, since the judge stops at the first
@@ -87,6 +91,7 @@ from movefree.learning import (
     summarize_deviations,
     summarize_failures,
     summarize_kl,
+    summarize_obstacle_exchange,
     summarize_rates,
     summarize_sample_spread,
 )
@@ -312,6 +317,16 @@ def main(argv: list[str] | None = None) -> int:
         inputs = check_inputs(
             model.normalization, model, validation_expert.inputs[first_rows], seed
         )
+        # The same samples with the box of another scene, judged against the true box:
+        # a model that reads the box should then do clearly worse.
+        exchange = summarize_obstacle_exchange(
+            validator,
+            model,
+            report,
+            validation_expert.inputs[first_rows],
+            len(robot.joints),
+            analysis.confidence_level,
+        )
         training_report = training_validator(model)
         latent = candidates = None
         if isinstance(model, CvaeModel):
@@ -364,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
             "failures": failures,
             "deviation_from_the_straight_motion": deviations,
             "inputs": inputs,
+            "obstacle_of_another_scene": exchange,
         },
         "training_scenes": summarize_rates(training_report, analysis.confidence_level),
         "validation_pass_time": times,
@@ -385,6 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("failures on the validation scenes: %s", failures)
     logger.info("deviation from the straight motion: %s", deviations)
     logger.info("inputs: %s", inputs)
+    logger.info("with the obstacle of another scene: %s", exchange)
     logger.info("one validation pass: %s", times)
     if latent is not None:
         logger.info("latent variable: %s", latent)

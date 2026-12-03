@@ -501,6 +501,151 @@ def check_inputs(
     }
 
 
+class ObstacleOfAnotherScene:
+    """A model that is shown the obstacle of another scene than the one it is asked about.
+
+    A stand-in for a model in a validation pass (``PathSampler``): for a scene
+    it asks the model with the start and the goal of that scene but with the
+    obstacle slots of the next scene, in the order of the given scenes (the
+    last one gets those of the first), and with the same seed. The validation
+    judges the paths in the true scene. A model that reads the obstacle should
+    do clearly worse this way; one whose paths succeed as often as before
+    hardly uses it.
+    """
+
+    def __init__(self, model: PathSampler, inputs: np.ndarray, dof: int) -> None:
+        """Takes the model and the scenes whose obstacles are exchanged.
+
+        Args:
+            model: The model.
+            inputs: Raw scene encodings, one per scene, in the order of a
+                validation pass, shape ``(n, encoding size)`` with ``n >= 2``.
+            dof: Number of joints: the obstacle slots follow the start and
+                the goal in an encoding.
+
+        Raises:
+            ValueError: If fewer than two scenes are given.
+        """
+        inputs = np.asarray(inputs, dtype=float)
+        if len(inputs) < _MIN_SCENES:
+            raise ValueError(f"at least {_MIN_SCENES} scenes are needed, got {len(inputs)}")
+        self._model = model
+        self._inputs = inputs
+        self._slots = 2 * dof
+
+    def shown(self, x: np.ndarray) -> np.ndarray:
+        """The encoding that the model is given for a scene.
+
+        Args:
+            x: Raw encoding of one of the scenes, shape ``(encoding size,)``.
+
+        Returns:
+            Its start and goal with the obstacle slots of the next scene.
+
+        Raises:
+            ValueError: If the scene is not one of those that were given.
+        """
+        rows = np.flatnonzero((self._inputs == np.asarray(x, dtype=float)).all(axis=1))
+        if len(rows) != 1:
+            raise ValueError(f"the scene is {len(rows)} times among the scenes of the exchange")
+        shown = self._inputs[rows[0]].copy()
+        shown[self._slots :] = self._inputs[(rows[0] + 1) % len(self._inputs), self._slots :]
+        return shown
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        """Returns the paths of the model for a scene with the obstacle of the next one.
+
+        Args:
+            x: Raw encoding of one of the scenes, shape ``(encoding size,)``.
+            n: Largest number of candidates that are wanted.
+            seed: Seed of the query, passed on unchanged.
+
+        Returns:
+            What the model returns for the exchanged encoding. The start and
+            the goal are those of ``x``, so the paths belong to its scene.
+        """
+        return self._model.sample(self.shown(x), n, seed)
+
+
+def summarize_obstacle_exchange(
+    validator: Validator,
+    model: PathSampler,
+    report: ValidationReport,
+    inputs: np.ndarray,
+    dof: int,
+    confidence_level: float,
+) -> dict[str, Any]:
+    """Validates a model that is shown the obstacle of another scene, against its own pass.
+
+    Every scene of the pass is given to the model again with the obstacle of
+    the next scene (``ObstacleOfAnotherScene``) and the same seeds, so a model
+    with a latent variable draws the same values of it, and the paths are
+    judged in the true scenes.
+
+    Args:
+        validator: The validator of the pass.
+        model: The model of the pass.
+        report: The pass of the model with the true obstacles.
+        inputs: One raw scene encoding per scene of the pass, in its order.
+        dof: Number of joints.
+        confidence_level: Level of the Wilson intervals.
+
+    Returns:
+        JSON-serializable: ``true_obstacle`` and ``other_obstacle``, each
+        with the any-of-N success rate and the per-sample success rate of the
+        pass with their intervals (``summarize_rates``); ``samples``, the
+        number of samples that succeed with both obstacles, with the true
+        one only, with the other one only and with neither, sample by sample;
+        and ``largest_waypoint_shift_rad``, the minimum, quartiles and
+        maximum over all samples of the largest joint-space distance by which
+        a waypoint of a sample moves when the other obstacle is shown [rad],
+        with ``unchanged_samples``, the number that do not move at all.
+        Samples with a value that is not finite are left out of the shift.
+
+    Raises:
+        AnalysisError: If the model returns another number of samples for a
+            scene when it is shown the other obstacle.
+    """
+    exchanged = ObstacleOfAnotherScene(model, inputs, dof)
+    other = validator(exchanged)
+    pairs = {"both": 0, "true_obstacle_only": 0, "other_obstacle_only": 0, "neither": 0}
+    shifts = []
+    for own, shown, (scene_seed, _, own_paths), (_, _, other_paths) in zip(
+        report.scenes,
+        other.scenes,
+        validator.sampled_paths(model),
+        validator.sampled_paths(exchanged),
+        strict=True,
+    ):
+        if len(own.sample_success) != len(shown.sample_success):
+            raise AnalysisError(
+                f"scene seed {scene_seed}: {len(own.sample_success)} samples with its own "
+                f"obstacle, {len(shown.sample_success)} with that of another scene"
+            )
+        for with_own, with_other in zip(own.sample_success, shown.sample_success, strict=True):
+            name = (
+                ("both" if with_other else "true_obstacle_only")
+                if with_own
+                else ("other_obstacle_only" if with_other else "neither")
+            )
+            pairs[name] += 1
+        for own_path, other_path in zip(own_paths, other_paths, strict=True):
+            if np.all(np.isfinite(own_path)) and np.all(np.isfinite(other_path)):
+                shifts.append(float(np.linalg.norm(other_path - own_path, axis=1).max()))
+
+    def rates(of_pass: ValidationReport) -> dict[str, Any]:
+        summary = summarize_rates(of_pass, confidence_level)
+        return {name: summary[name] for name in ("any_of_n_success", "per_sample_success")}
+
+    return {
+        "true_obstacle": rates(report),
+        "other_obstacle": rates(other),
+        "samples": pairs,
+        "largest_waypoint_shift_rad": quartiles(np.array(shifts)),
+        "unchanged_samples": int(np.sum(np.array(shifts) == 0.0)),
+    }
+
+
 def summarize_failures(
     diagnoses: Sequence[PathDiagnosis], clearance_edges: Sequence[float], safety_margin: float
 ) -> dict[str, Any]:

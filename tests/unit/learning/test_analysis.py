@@ -18,6 +18,7 @@ from movefree.learning import (
     STRAIGHT_MOTION_DEVIATION,
     AnalysisError,
     ExpertPaths,
+    ObstacleOfAnotherScene,
     PathDiagnosis,
     RebuiltScene,
     SceneOutcome,
@@ -37,6 +38,7 @@ from movefree.learning import (
     summarize_candidates,
     summarize_deviations,
     summarize_failures,
+    summarize_obstacle_exchange,
     summarize_rates,
     wilson_interval,
 )
@@ -920,3 +922,107 @@ def test_candidates_must_be_those_of_the_pass() -> None:
     with pytest.raises(ValueError, match="scene seed 1: the checks are not those of the pass"):
         summarize_candidates(report, [checks[1], checks[0], checks[2]], (1,), 0.95)
     assert summarize_candidates(report, checks, (1,), 0.95)[0]["any_of_n_success"]["count"] == 1
+
+
+class ByQuery:
+    """A model of stored paths that it finds by the start and the goal of a scene.
+
+    With ``reads_the_obstacle`` it returns the stored paths only if it is shown the
+    obstacle that the scene has in the dataset, and the straight motion otherwise;
+    without, it returns them whatever obstacle it is shown.
+    """
+
+    def __init__(self, data: TrainingData, reads_the_obstacle: bool) -> None:
+        self.paths = data.train.paths
+        self.reads_the_obstacle = reads_the_obstacle
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        query = 2 * DOF
+        rows = np.flatnonzero((self.paths.inputs[:, :query] == x[:query]).all(axis=1))[:n]
+        stored = self.paths.targets[rows]
+        if self.reads_the_obstacle and not np.array_equal(self.paths.inputs[rows[0]], x):
+            return np.repeat(np.linspace(x[:DOF], x[DOF:query], WAYPOINTS)[None], len(rows), 0)
+        return stored
+
+
+def test_model_that_reads_the_obstacle_fails_with_that_of_another_scene_and_a_blind_one_does_not(
+    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    paths = arm3_training_data.train.paths
+    expert, _ = expert_and_validator(arm3_training_data, arm3, fixtures_root)
+    validator = Validator(expert, arm3, EVALUATION, fixtures_root, samples=3, seed=0)
+    _, first_rows = np.unique(paths.scene_seeds, return_index=True)
+    inputs = paths.inputs[first_rows]
+    samples = len(paths.targets)
+
+    blind = ByQuery(arm3_training_data, reads_the_obstacle=False)
+    of_blind = summarize_obstacle_exchange(validator, blind, validator(blind), inputs, DOF, 0.95)
+    reader = ByQuery(arm3_training_data, reads_the_obstacle=True)
+    of_reader = summarize_obstacle_exchange(validator, reader, validator(reader), inputs, DOF, 0.95)
+
+    assert json.loads(json.dumps(of_reader)) == of_reader
+    # The stored paths of the expert are valid in their own scenes, for both models.
+    for summary in (of_blind, of_reader):
+        assert summary["true_obstacle"]["any_of_n_success"]["rate"] == 1.0
+        assert summary["true_obstacle"]["per_sample_success"]["rate"] == 1.0
+        assert sum(summary["samples"].values()) == samples
+    # The blind model returns the same paths, so nothing changes and nothing moves.
+    assert of_blind["other_obstacle"] == of_blind["true_obstacle"]
+    assert of_blind["samples"] == {
+        "both": samples,
+        "true_obstacle_only": 0,
+        "other_obstacle_only": 0,
+        "neither": 0,
+    }
+    assert of_blind["unchanged_samples"] == samples
+    assert of_blind["largest_waypoint_shift_rad"]["max"] == 0.0
+    # The one that reads the obstacle gives the straight motion for another box, which
+    # passes through the true box: every sample is lost, and every path moves.
+    assert of_reader["other_obstacle"]["any_of_n_success"]["rate"] == 0.0
+    assert of_reader["samples"] == {
+        "both": 0,
+        "true_obstacle_only": samples,
+        "other_obstacle_only": 0,
+        "neither": 0,
+    }
+    assert of_reader["unchanged_samples"] == 0
+    assert of_reader["largest_waypoint_shift_rad"]["min"] > 0.0
+    # By hand for one scene: the largest distance of a waypoint from the straight motion.
+    row = int(first_rows[0])
+    expected = straight_line_deviation(paths.targets[row])
+    assert of_reader["largest_waypoint_shift_rad"]["max"] >= expected - 1e-12
+
+
+def test_exchange_shows_a_scene_the_obstacle_of_the_next_one_and_keeps_its_query(
+    arm3_training_data: TrainingData,
+) -> None:
+    paths = arm3_training_data.train.paths
+    _, first_rows = np.unique(paths.scene_seeds, return_index=True)
+    inputs = paths.inputs[first_rows]
+    seen: list[tuple[np.ndarray, int, int]] = []
+
+    class Recording:
+        def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+            seen.append((x, n, seed))
+            return np.zeros((n, WAYPOINTS, DOF))
+
+    exchanged = ObstacleOfAnotherScene(Recording(), inputs, DOF)
+
+    for index in (0, len(inputs) - 1):
+        exchanged.sample(inputs[index], 4, seed=9)
+        shown, n, seed = seen[-1]
+        # Start and goal of the scene itself, the obstacle slots of the next one; the last
+        # scene gets those of the first. Number and seed are passed on.
+        following = (index + 1) % len(inputs)
+        assert np.array_equal(shown[: 2 * DOF], inputs[index, : 2 * DOF])
+        assert np.array_equal(shown[2 * DOF :], inputs[following, 2 * DOF :])
+        assert not np.array_equal(shown, inputs[index])
+        assert (n, seed) == (4, 9)
+    # The given encodings are not written to, and a scene that is not among them is refused.
+    assert np.array_equal(inputs, paths.inputs[first_rows])
+    unknown = inputs[0].copy()
+    unknown[0] += 0.25
+    with pytest.raises(ValueError, match="0 times among the scenes"):
+        exchanged.sample(unknown, 1, seed=0)
+    with pytest.raises(ValueError, match="at least 2 scenes"):
+        ObstacleOfAnotherScene(Recording(), inputs[:1], DOF)

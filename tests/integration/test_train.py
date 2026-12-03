@@ -311,6 +311,19 @@ def test_analysis_of_a_run_reports_rates_with_intervals_failure_reasons_and_time
     assert metrics["confidence_level"] == 0.95
     # The baseline has no latent variable, and its analysis no check for posterior collapse.
     assert "latent" not in metrics
+    # The same validation with the box of another scene shown to the model: the rates
+    # with the true box are those of the pass, and every sample is counted once.
+    exchange = metrics["validation_scenes"]["obstacle_of_another_scene"]
+    assert (
+        exchange["true_obstacle"]["any_of_n_success"]
+        == (metrics["validation_scenes"]["any_of_n_success"])
+    )
+    assert sum(exchange["samples"].values()) == 3
+    assert (
+        exchange["samples"]["both"] + exchange["samples"]["other_obstacle_only"]
+        == (exchange["other_obstacle"]["any_of_n_success"]["count"])
+    )
+    assert exchange["largest_waypoint_shift_rad"]["min"] >= 0.0
     on_validation, on_training = metrics["validation_scenes"], metrics["training_scenes"]
     # The stored model gives the rates that its run recorded, now with an interval.
     rate = on_validation["any_of_n_success"]
