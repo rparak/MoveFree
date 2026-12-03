@@ -11,8 +11,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-Value = int | float | str
-"""A value that a tuning run puts into a training config."""
+Value = bool | int | float | str
+"""A value that a tuning run puts into a training config; a YAML boolean stays a boolean."""
 
 _KEY = re.compile(r"[a-z_]+(\.[a-z_]+)*")
 

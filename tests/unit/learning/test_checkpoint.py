@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -122,6 +124,46 @@ def test_checkpoint_is_read_without_running_code_of_the_file(
         "work_tree_modified",
     ]
     assert content["torch_version"] == str(torch.__version__)
+
+
+def test_model_that_is_shown_no_obstacle_stays_so_after_it_is_stored(
+    tmp_path: Path, trained: MseModel, arm3_training_data: TrainingData
+) -> None:
+    hidden = MseModel(
+        copy.deepcopy(trained.network),
+        dataclasses.replace(trained.normalization, hide_obstacles=True),
+    )
+    save(tmp_path / "seen.pt", trained)
+    save(tmp_path / "hidden.pt", hidden)
+
+    model = load_checkpoint(tmp_path / "hidden.pt", CPU).model
+
+    assert model.normalization.hide_obstacles
+    assert not load_checkpoint(tmp_path / "seen.pt", CPU).model.normalization.hide_obstacles
+    # The flag is written only for such a model: the file of any other is as before.
+    assert (
+        "hide_obstacles" not in torch.load(tmp_path / "seen.pt", weights_only=True)["normalization"]
+    )
+    # Its paths do not depend on the obstacles of a scene.
+    x = arm3_training_data.validation.paths.inputs[0]
+    without = x.copy()
+    without[6:] = 0.0
+    assert x[6:].any()
+    assert np.array_equal(model.sample(x, 1, seed=0), model.sample(without, 1, seed=0))
+    assert np.array_equal(model.sample(x, 1, seed=0), hidden.sample(x, 1, seed=0))
+    content = torch.load(tmp_path / "hidden.pt", weights_only=True)
+    for name, flag in {
+        "false.pt": torch.tensor(False),
+        "number.pt": torch.tensor(1),
+        "plain.pt": True,
+        "two.pt": torch.tensor([True, True]),
+    }.items():
+        torch.save(
+            content | {"normalization": content["normalization"] | {"hide_obstacles": flag}},
+            tmp_path / name,
+        )
+        with pytest.raises(CheckpointError, match="hide_obstacles must be a true boolean"):
+            load_checkpoint(tmp_path / name, CPU)
 
 
 def test_checkpoint_is_never_overwritten(tmp_path: Path, trained: MseModel) -> None:

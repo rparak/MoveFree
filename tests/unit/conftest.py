@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
@@ -84,7 +85,8 @@ def arm3_training_data(
         ),
     ]
     for array in shared:
-        # A model of joint angles has no statistics of offsets.
-        if array is not None:
+        # A model of joint angles has no statistics of offsets; the flag of the obstacles
+        # is not an array.
+        if isinstance(array, np.ndarray):
             array.flags.writeable = False
     return data

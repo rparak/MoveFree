@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -15,8 +16,10 @@ from movefree.config import (
     TuningConfig,
     from_dict,
     load_config,
+    load_yaml,
     to_data,
 )
+from movefree.learning import expand_settings
 
 
 def tuning(**changes: object) -> dict:
@@ -48,6 +51,19 @@ def test_valid_tuning_config_is_loaded_and_survives_the_way_back() -> None:
     assert type(config.grid[0].values[0]) is float
     assert config.settings == ()
     assert from_dict(TuningConfig, to_data(config)) == config
+    # A YAML boolean stays a boolean, and an integer does not become one.
+    switches = from_dict(
+        TuningConfig,
+        tuning(
+            fixed=[
+                {"key": "data.hide_obstacles", "value": True},
+                {"key": "cvae.latent_size", "value": 1},
+            ]
+        ),
+    )
+    assert type(switches.fixed[0].value) is bool
+    assert type(switches.fixed[1].value) is int
+    assert from_dict(TuningConfig, to_data(switches)) == switches
     # Settings that are named one by one, in place of the grid.
     listed = from_dict(
         TuningConfig,
@@ -119,6 +135,33 @@ def test_shipped_tuning_configs_name_configs_that_exist(repo_root: Path) -> None
         config = load_config(file, TuningConfig)
         load_config(configs / config.base, TrainingConfig)
         load_config(configs / config.analysis, ModelAnalysisConfig)
+        # Every model of the run has a valid training config.
+        assert expand_settings(load_yaml(configs / config.base), config, str(file))
+
+
+def test_shipped_no_box_control_hides_the_obstacles_and_changes_nothing_else(
+    repo_root: Path,
+) -> None:
+    tuning_dir = repo_root / "configs" / "tuning"
+    control = load_config(tuning_dir / "large_no_box_cvae.yaml", TuningConfig)
+    curve = load_config(tuning_dir / "large_curve_cvae.yaml", TuningConfig)
+    base = load_yaml(repo_root / "configs" / control.base)
+
+    hidden = expand_settings(base, control, "control")
+    seen = {setting.name: setting for setting in expand_settings(base, curve, "curve")}
+
+    # 700 and 20,000 scenes, one seed, each the model of the curve but for the obstacles.
+    assert [setting.name for setting in hidden] == [
+        "train_scene_fraction0p035_s0",
+        "train_scene_fraction1p0_s0",
+    ]
+    for setting in hidden:
+        assert setting.training.data.hide_obstacles
+        reference = seen[setting.name].training
+        assert setting.training == dataclasses.replace(
+            reference, data=dataclasses.replace(reference.data, hide_obstacles=True)
+        )
+    assert not any(setting.training.data.hide_obstacles for setting in seen.values())
 
 
 def test_shipped_grid_is_the_one_the_owner_set(repo_root: Path) -> None:

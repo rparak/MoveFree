@@ -15,7 +15,14 @@ import torch
 import yaml
 
 from movefree.config import RobotConfig
-from movefree.learning import PASSAGE_NAMES, load_checkpoint, load_expert_paths, load_split
+from movefree.learning import (
+    PASSAGE_NAMES,
+    TrainedRunError,
+    load_checkpoint,
+    load_expert_paths,
+    load_split,
+    load_trained_run,
+)
 
 # Eight training scenes and three validation scenes with two planner seeds each. The
 # expert plans at 0.02 m, as for the development dataset, so that every target passes
@@ -1032,3 +1039,56 @@ def test_cvae_selected_on_one_scene_reports_its_latent_diagnostics_on_the_held_o
     assert validation_kl["paths"] <= len(held_out)
     assert [entry["candidates"] for entry in on_validation["candidates"]] == [1, 6]
     assert all(entry["any_of_n_success"]["total"] == 2 for entry in on_validation["candidates"])
+
+
+def test_cvae_shown_no_obstacle_is_judged_against_the_true_one(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    cvae = {"latent_size": 2, "encoder_hidden_sizes": [32], "beta": 0.1, "beta_warmup_epochs": 2}
+    data = yaml.safe_load(training_config(tmp_path, dataset_of(data_dir).name).read_text())["data"]
+    config_file = training_config(
+        tmp_path,
+        dataset_of(data_dir).name,
+        model="cvae",
+        cvae=cvae,
+        data=data | {"hide_obstacles": True},
+    )
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+    trained = run_script(
+        repo_root, "train.py", *("--config", str(config_file), "--name", "no_box"), *directories
+    )
+    assert trained.returncode == 0, trained.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+
+    analyzed = run_script(
+        repo_root, "analyze_model.py", *("--run", str(run_dir), "--name", "analysis"), *directories
+    )
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    model = load_checkpoint(run_dir / "checkpoint.pt", torch.device("cpu")).model
+    assert model.normalization.hide_obstacles
+    (analysis_dir,) = (
+        path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_analysis")
+    )
+    on_validation = json.loads((analysis_dir / "metrics.json").read_text(encoding="utf-8"))[
+        "validation_scenes"
+    ]
+    # The model is given no box...
+    assert not on_validation["inputs"]["round_trip"]["presence_flags_equal"]
+    assert (
+        on_validation["inputs"]["other_obstacle"]["scenes_with_an_unchanged_path"]
+        == (on_validation["inputs"]["scenes"])
+    )
+    # ...so the box of another scene changes none of its samples, which are judged
+    # against the true box either way and succeed or fail alike.
+    exchange = on_validation["obstacle_of_another_scene"]
+    assert exchange["largest_waypoint_shift_rad"]["max"] == 0.0
+    assert exchange["true_obstacle"] == exchange["other_obstacle"]
+    assert exchange["samples"]["true_obstacle_only"] == 0
+    assert exchange["samples"]["other_obstacle_only"] == 0
+    # A run whose config and model disagree on what the model is shown is refused.
+    stored = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    stored["training"]["data"]["hide_obstacles"] = False
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(stored), encoding="utf-8")
+    with pytest.raises(TrainedRunError, match="disagree on whether the model is shown"):
+        load_trained_run(run_dir)

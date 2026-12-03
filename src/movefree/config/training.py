@@ -52,6 +52,11 @@ class TrainingDataConfig:
             straight joint-space motion from the start to the goal, at the
             same fraction of the way; a prediction of zero is then the
             straight motion. For one comparison.
+        hide_obstacles: Whether the model is shown every obstacle slot
+            empty, its flag zero, in training, in the selection and in every
+            evaluation, while its paths are judged against the true
+            obstacles: a control of whether the obstacle input adds anything.
+            ``False``, the default: the model sees the obstacles.
     """
 
     dataset: str
@@ -61,6 +66,7 @@ class TrainingDataConfig:
     selection: Selection
     train_scene_fraction: float
     target: Target = "absolute"
+    hide_obstacles: bool = False
 
     def __post_init__(self) -> None:
         for field, value in (

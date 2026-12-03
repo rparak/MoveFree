@@ -26,6 +26,12 @@ The sine and cosine of its yaw and the presence flag stay as they are, and an
 empty slot stays all zeros and is never divided by anything. A value that
 does not vary in the training data is only shifted.
 
+As an option of the training config, a model is shown no obstacle: the
+normalization of a model that hides the obstacles empties every slot of every
+input, so the model sees every scene as one without an obstacle wherever it
+is given one, in training, in the selection and in every evaluation. Its
+targets, their check and the judgment of its paths keep the true scene.
+
 The check of the targets is the slow part of loading. Its result can be kept
 in a cache directory (``check_targets_once``): a record per check, named by a
 key that holds everything the result depends on, so that a later run with the
@@ -126,6 +132,9 @@ class Normalization:
             ``None`` for a model that predicts joint angles.
         offset_std: Their standard deviation, shape ``(dof,)`` [rad]; 1 for a
             joint whose offset does not vary. ``None`` with ``offset_mean``.
+        hide_obstacles: Whether every obstacle slot of a normalized input is
+            empty, all zeros, whatever the scene holds: the model is shown no
+            obstacle. The obstacle statistics are measured all the same.
     """
 
     joint_mean: np.ndarray
@@ -134,6 +143,7 @@ class Normalization:
     obstacle_std: np.ndarray
     offset_mean: np.ndarray | None = None
     offset_std: np.ndarray | None = None
+    hide_obstacles: bool = False
 
     def __post_init__(self) -> None:
         if (self.offset_mean is None) != (self.offset_std is None):
@@ -142,7 +152,9 @@ class Normalization:
             )
 
     @classmethod
-    def fit(cls, split: DatasetSplit, target: Target = "absolute") -> Normalization:
+    def fit(
+        cls, split: DatasetSplit, target: Target = "absolute", *, hide_obstacles: bool = False
+    ) -> Normalization:
         """Measures the normalization on the paths of a split, the training paths.
 
         Args:
@@ -151,6 +163,7 @@ class Normalization:
                 angles (``absolute``) or its offset from the straight motion
                 from start to goal (``offsets``), whose statistics are then
                 measured too.
+            hide_obstacles: Whether the model is shown every obstacle slot empty.
 
         Returns:
             The normalization.
@@ -184,6 +197,7 @@ class Normalization:
             obstacle_mean=geometry.mean(axis=0),
             obstacle_std=_scale(geometry),
             **offsets,
+            hide_obstacles=hide_obstacles,
         )
 
     @property
@@ -274,7 +288,8 @@ class Normalization:
             The normalized encodings, of the same shape. Start and goal are
             normalized as joint angles; the position and the size of every
             obstacle are normalized, the sine and cosine of its yaw and its
-            flag are kept, and an empty slot stays all zeros.
+            flag are kept, and an empty slot stays all zeros. With
+            ``hide_obstacles`` every slot is all zeros.
 
         Raises:
             DatasetError: If the encodings do not have the size of this robot.
@@ -286,6 +301,9 @@ class Normalization:
         normalized[..., :dof] = self.normalize_joints(inputs[..., :dof])
         normalized[..., dof : 2 * dof] = self.normalize_joints(inputs[..., dof : 2 * dof])
         slots = _slots(normalized, dof)
+        if self.hide_obstacles:
+            slots[...] = 0.0
+            return normalized
         present = slots[..., SLOT_FLAG : SLOT_FLAG + 1]
         slots[..., SLOT_GEOMETRY] = (
             (slots[..., SLOT_GEOMETRY] - self.obstacle_mean) / self.obstacle_std * present
@@ -299,7 +317,9 @@ class Normalization:
             normalized: Normalized encodings of shape ``(..., encoding_size(dof))``.
 
         Returns:
-            Scene encodings of the same shape. An empty slot stays all zeros.
+            Scene encodings of the same shape. An empty slot stays all zeros:
+            with ``hide_obstacles`` the encodings are those of the scenes
+            that the model was shown, without obstacles.
 
         Raises:
             DatasetError: If the encodings do not have the size of this robot.
@@ -802,7 +822,7 @@ def load_training_data(
             checks[name] = check_targets_once(split, name, robot, collision, root, cache_dir)
         splits[name] = split
     train, validation = splits[config.train_split], splits[config.validation_split]
-    normalization = Normalization.fit(train, config.target)
+    normalization = Normalization.fit(train, config.target, hide_obstacles=config.hide_obstacles)
     return TrainingData(
         train=_tensors(train, normalization, device),
         validation=_tensors(validation, normalization, device),
@@ -886,7 +906,7 @@ def load_memorization_data(
         checks[config.train_split] = check_targets_once(
             paths, config.train_split, robot, collision, root, cache_dir
         )
-    normalization = Normalization.fit(paths, config.target)
+    normalization = Normalization.fit(paths, config.target, hide_obstacles=config.hide_obstacles)
     tensors = _tensors(paths, normalization, device)
     return TrainingData(
         train=tensors,

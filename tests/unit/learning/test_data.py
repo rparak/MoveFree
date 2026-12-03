@@ -246,6 +246,58 @@ def test_inputs_are_normalized_but_yaw_flag_and_empty_slots_are_kept() -> None:
     assert np.array_equal(normalization.normalize_inputs(split.inputs[2]), normalized[2])
 
 
+def test_normalization_that_hides_the_obstacles_empties_every_slot() -> None:
+    split = hand_made_split()
+    seen = Normalization.fit(split)
+
+    hidden = Normalization.fit(split, hide_obstacles=True)
+
+    assert hidden.hide_obstacles and not seen.hide_obstacles
+    # The statistics are measured as before; only what the model is shown differs.
+    for field in ("joint_mean", "joint_std", "obstacle_mean", "obstacle_std"):
+        assert np.array_equal(getattr(hidden, field), getattr(seen, field))
+    normalized = hidden.normalize_inputs(split.inputs)
+    assert np.array_equal(
+        normalized[:, : 2 * DOF], seen.normalize_inputs(split.inputs)[:, : 2 * DOF]
+    )
+    assert not normalized[:, SLOTS].any()
+    # Every scene looks like the same scene without an obstacle.
+    without = split.inputs.copy()
+    without[:, SLOTS] = 0.0
+    assert np.array_equal(normalized, seen.normalize_inputs(without))
+    assert np.array_equal(hidden.denormalize_inputs(normalized)[:, SLOTS], without[:, SLOTS])
+    # The raw inputs and the targets are not changed.
+    assert np.array_equal(split.inputs, hand_made_split().inputs)
+    assert np.array_equal(
+        hidden.normalize_targets(split.inputs, split.targets),
+        seen.normalize_targets(split.inputs, split.targets),
+    )
+
+
+def test_training_data_that_hides_the_obstacles_keeps_the_true_scenes_beside_the_tensors(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    arguments = (data_dir, arm3, EVALUATION, fixtures_root, CPU)
+    seen = load_training_data(data_config(), *arguments)
+
+    hidden = load_training_data(data_config(hide_obstacles=True), *arguments)
+
+    assert hidden.normalization.hide_obstacles
+    for split, reference in ((hidden.train, seen.train), (hidden.validation, seen.validation)):
+        # The model is shown no obstacle in either split...
+        assert not split.inputs[:, SLOTS_OF_ARM3].any()
+        assert torch.equal(split.inputs[:, :6], reference.inputs[:, :6])
+        assert torch.equal(split.targets, reference.targets)
+        # ...while the paths keep their true scenes, for the judgment of the validation.
+        assert split.paths.inputs[:, SLOTS_OF_ARM3].any()
+        assert np.array_equal(split.paths.inputs, reference.paths.inputs)
+    memorized = load_memorization_data(
+        data_config(dataset=MIXED, hide_obstacles=True), *arguments, scenes=1, expert_classes=1
+    )
+    assert memorized.normalization.hide_obstacles
+    assert not memorized.train.inputs[:, SLOTS_OF_ARM3].any()
+
+
 def test_normalization_needs_paths_obstacles_and_encodings_of_its_robot() -> None:
     split = hand_made_split()
     empty = dataclasses.replace(split, inputs=split.inputs[:0], targets=split.targets[:0])

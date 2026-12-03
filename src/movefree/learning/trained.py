@@ -139,6 +139,11 @@ def load_trained_run(run_dir: Path, which: str = "selected") -> TrainedRun:
     robot = from_dict(RobotConfig, stored["robot"], source=source)
     collision = from_dict(CollisionConfig, stored["collision"], source=source)
     checkpoint = load_checkpoint(run_dir / checkpoint_file, torch.device("cpu"))
+    if checkpoint.model.normalization.hide_obstacles != training.data.hide_obstacles:
+        raise TrainedRunError(
+            f"{run_dir}: the training config and the model disagree on whether the model "
+            f"is shown the obstacles"
+        )
     try:
         recorded = recorded_rates(metrics_of_run, record, checkpoint.epoch)
     except (KeyError, TypeError) as err:

@@ -438,7 +438,10 @@ def check_inputs(
     * **what the network is given**: every scene encoding is normalized,
       turned into float32 as the tensors of a model are, and turned back. The
       result must be the stored encoding up to the precision of float32, so
-      the tensors carry the start, the goal and the box of the scene;
+      the tensors carry the start, the goal and the box of the scene. A
+      model that hides the obstacles (``Normalization.hide_obstacles``) is
+      given none: its flags differ and its obstacle difference is the box
+      itself, as intended;
     * **whether the path depends on the box**: every scene is given to the
       model once as it is and once with the obstacle slots of another scene
       (the next one, in the order of the scenes), with the same start, goal

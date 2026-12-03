@@ -33,6 +33,10 @@ data:
   # joint angles. Option for one comparison: offsets, its offset from the
   # straight joint-space motion from the start to the goal.
   target: absolute
+  # false, the default: the model sees the obstacles. true, for a control: it
+  # is shown every obstacle slot empty, in training, selection and evaluation,
+  # while its paths are judged against the true obstacles.
+  hide_obstacles: false
 
 # Seed of the run. Every source of randomness draws from its own stream, which
 # is derived from this seed and the name of the source.

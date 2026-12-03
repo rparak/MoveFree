@@ -20,6 +20,7 @@ data:
   selection: one_per_class
   train_scene_fraction: 1.0
   target: absolute
+  hide_obstacles: false
 
 seed: 0
 device: cpu

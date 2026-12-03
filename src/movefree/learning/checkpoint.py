@@ -13,7 +13,8 @@ its dataset, and to tell where it came from:
 * ``normalization``: the normalization of the data the model was trained on,
   in float64; for a model that predicts offsets from the straight motion
   instead of joint angles, also the mean and the deviation of those offsets,
-  which say that it is such a model;
+  which say that it is such a model; for a model that is shown no obstacle,
+  also ``hide_obstacles``, true;
 * ``epoch``: the epoch after which the model was stored, the selected one;
 * ``validation``: the rates of the validation pass of that epoch;
 * ``training_config``: the whole training config of the run as plain data,
@@ -62,6 +63,8 @@ file of the MSE baseline is the same with and without it.
 _NORMALIZATION_FIELDS = ("joint_mean", "joint_std", "obstacle_mean", "obstacle_std")
 # Only in the file of a model that predicts offsets from the straight motion.
 _OFFSET_FIELDS = ("offset_mean", "offset_std")
+# Only in the file of a model that is shown no obstacle, as a boolean tensor of one value.
+_HIDE_OBSTACLES = "hide_obstacles"
 _DEVIATION_SUFFIX = "_std"
 # What a checkpoint says about where its model came from, with the type of every value.
 _PROVENANCE_TYPES: dict[str, type] = {
@@ -171,7 +174,8 @@ def save_checkpoint(
                 *_NORMALIZATION_FIELDS,
                 *(_OFFSET_FIELDS if normalization.offset_mean is not None else ()),
             )
-        },
+        }
+        | ({_HIDE_OBSTACLES: torch.tensor(True)} if normalization.hide_obstacles else {}),
         "epoch": epoch,
         "validation": dict(validation),
         "training_config": dict(training_config),
@@ -273,13 +277,29 @@ def _model_of(content: object) -> PathModel:
             dof=sizes["dof"],
             generator=generator,
         )
-        stored = content["normalization"]
+        stored = dict(content["normalization"])
         missing = [field for field in _NORMALIZATION_FIELDS if field not in stored]
-        unknown = sorted(set(stored) - set(_NORMALIZATION_FIELDS) - set(_OFFSET_FIELDS))
+        unknown = sorted(
+            set(stored) - set(_NORMALIZATION_FIELDS) - set(_OFFSET_FIELDS) - {_HIDE_OBSTACLES}
+        )
         if missing:
             raise CheckpointError(f"the normalization lacks the value(s) {missing}")
         if unknown:
             raise CheckpointError(f"the normalization holds the unknown value(s) {unknown}")
+        hide_obstacles = _HIDE_OBSTACLES in stored
+        if hide_obstacles:
+            flag = stored.pop(_HIDE_OBSTACLES)
+            # Written only when it is true; anything else is not what this format writes.
+            if not (
+                isinstance(flag, torch.Tensor)
+                and flag.dtype == torch.bool
+                and flag.shape == ()
+                and bool(flag)
+            ):
+                raise CheckpointError(
+                    f"the normalization value {_HIDE_OBSTACLES} must be a true boolean, "
+                    f"got {flag!r}"
+                )
         statistics = {field: values.numpy() for field, values in stored.items()}
         shapes = {
             "joint_mean": (network.dof,),
@@ -297,6 +317,7 @@ def _model_of(content: object) -> PathModel:
             # A value is divided by its deviation.
             if field.endswith(_DEVIATION_SUFFIX) and not np.all(values > 0.0):
                 raise CheckpointError(f"the normalization value {field} must be positive")
+        normalization = Normalization(**statistics, hide_obstacles=hide_obstacles)
         model: PathModel
         if kind == CvaeModel.kind:
             encoder = PosteriorNetwork(
@@ -307,9 +328,9 @@ def _model_of(content: object) -> PathModel:
                 latent_size=latent_size,
                 generator=generator,
             )
-            model = CvaeModel(encoder, network, Normalization(**statistics))
+            model = CvaeModel(encoder, network, normalization)
         else:
-            model = MseModel(network, Normalization(**statistics))
+            model = MseModel(network, normalization)
         model.load_state_dict(content["state"])
         if not all(torch.isfinite(values).all() for values in model.state_dict().values()):
             raise CheckpointError("the weights of the model are not all finite")
