@@ -1,0 +1,28 @@
+# Learning curve of the CVAE: 25, 50 and 100 % of the training scenes of the
+# development dataset, three training seeds each, the validation scenes the same.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/learning_curve_cvae.yaml --name learning_curve_cvae
+# The owner decides from it whether a larger dataset is generated before more
+# tuning (docs/DECISIONS.md, 2026-12-02 and 2026-12-03).
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+
+# The setting of the curve: beta 0.1 with the latent size 4 of the base config.
+# Over three seeds no setting of the grid is told apart from the starting values
+# on the validation scenes (runs/2026-12-03_1233_seeds_cvae: any of 8 at 57.3,
+# 59.0 and 59.7 % for beta 0.02, 0.1 and 0.5, with ranges that overlap). Beta 0.1
+# is taken because it is the steadiest of them across seeds, its samples succeed
+# more often than those of the starting values on the training scenes in every
+# seed, and beta 0.5 loses two of its four latent dimensions by the end of a
+# training.
+fixed:
+  - {key: cvae.beta, value: 0.1}
+
+# The share of the training scenes: those with the lowest seeds, so the three
+# sets are nested.
+grid:
+  - key: data.train_scene_fraction
+    values: [0.25, 0.5, 1.0]
+
+seeds: [0, 1, 2]
