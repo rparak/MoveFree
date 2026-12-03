@@ -2,7 +2,7 @@
 Updated: 2026-12-03
 
 ## Current phase
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. `main` already holds the first part of the phase: the owner merged pull request #3 on 2 December with the branch at `3f2f02d` (steps 1 and 2 and one WIP status commit), as the merge commit `8280a8f`. The rest of the phase reaches `main` through pull request #4, a draft that is merged only at the end of the phase (see "Pull requests of phase 3"). The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. The owner accepted step 3 on 2026-12-03, after the MSE numbers on the validation set and the checks of the pipeline, which found no fault of it (see "Validation of the MSE baseline"), and gave the go-ahead for step 4, a measurement of the spread of the expert paths within a class, and step 5, the CVAE, up to its first stored run. Step 4, the picture of the MSE problem, is done: `scripts/render_mse_problem.py` with its stored run (see "The picture of the MSE problem"). Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. `main` already holds the first part of the phase: the owner merged pull request #3 on 2 December with the branch at `3f2f02d` (steps 1 and 2 and one WIP status commit), as the merge commit `8280a8f`. The rest of the phase reaches `main` through pull request #4, a draft that is merged only at the end of the phase (see "Pull requests of phase 3"). The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. The owner accepted step 3 on 2026-12-03, after the MSE numbers on the validation set and the checks of the pipeline, which found no fault of it (see "Validation of the MSE baseline"), and gave the go-ahead for step 4, a measurement of the spread of the expert paths within a class, and step 5, the CVAE, up to its first stored run. Step 4, the picture of the MSE problem, is done: `scripts/render_mse_problem.py` with its stored run (see "The picture of the MSE problem"). The spread of the expert within a class is measured (see "The spread of the expert within a class"). Step 5, the CVAE, is implemented and has its first stored run, with starting values that the owner has not confirmed (see "First stored run of the CVAE"); the work stops there for the owner's report, as asked. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ## Phases
 | Phase | Status | Note |
@@ -10,7 +10,7 @@ Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on th
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
-| 3. IL models | in progress | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through the draft pull request #4; the decisions and the plan of the phase are recorded; steps 1 to 4 of 7 are done (training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem), step 5, the CVAE, is next; CI runs on every push and, through pull request #4, with the integration tests |
+| 3. IL models | in progress | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through the draft pull request #4; the decisions and the plan of the phase are recorded; steps 1 to 5 of 7 are done (training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem; the CVAE with its first stored run, its starting values to be confirmed), step 6, the tuning, waits for the owner; CI runs on every push and, through pull request #4, with the integration tests |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
@@ -374,6 +374,60 @@ Why the means fail, and how far the paths of a pair are apart (all splits):
 - The small classes show why both shares are given: "under" on the validation split has 27 pairs in 8 scenes, 10 of them and all 7 failures in one scene, so 74.1 % of its pairs are valid but 91.2 % per scene.
 - To be confirmed by the owner: the test split is measured too ("per split"); nothing is fitted to it, but its numbers are known when the CVAE is designed.
 
+## First stored run of the CVAE (phase 3, step 5)
+All runs are from clean trees at commit `c79c6db`. Training: `runs/2026-12-03_0946_train_cvae_development` (`scripts/train.py --config configs/training/cvae.yaml --name train_cvae_development`). Analyses: `runs/2026-12-03_0949_analysis_cvae_development` (the selected model, epoch 280) and `runs/2026-12-03_0950_analysis_cvae_development_last_epoch` (epoch 300). The CVAE has the starting values of `configs/training/cvae.yaml`, which the session chose and the owner has not confirmed (`docs/DECISIONS.md`, 2026-12-03): latent size 4, encoder 2 × 512, beta 0.02 with a warm-up of 50 epochs; data, seed, decoder size (3 × 512), optimization and validation are those of the MSE baseline. Nothing is tuned. The numbers of the baseline are those of "Validation of the MSE baseline". Intervals are Wilson intervals at 95 %; the numbers are those of the development dataset and measure no criterion. Each selected rate on the validation scenes is the best of 30 passes and is optimistic, which its interval does not cover.
+
+| Selected models, validation scenes | MSE baseline, epoch 60 | CVAE, epoch 280 |
+|---|---|---|
+| Success at n = 8 (any of 8) | 11 of 100 = 11.0 % (6.3–18.6 %) | 58 of 100 = 58.0 % (48.2–67.2 %) |
+| Success at n = 1 (per sample) | 11.0 % (6.3–18.6 %) | 19.4 % (12.8–28.2 %) |
+| Paths returned per scene | 1 | 8 |
+| Any of 8, expert found one class / two or more | 6 of 34 = 17.6 % / 5 of 66 = 7.6 % | 18 of 34 = 52.9 % (36.7–68.5 %) / 40 of 66 = 60.6 % (48.5–71.5 %) |
+| Class coverage | 0.083 (0.043–0.154) | 0.427 (0.334–0.525) |
+| Covered: left / right / over / under | 1 of 53 / 1 of 60 / 9 of 47 / 0 of 15 | 26 of 53 / 18 of 60 / 24 of 47 / 1 of 15 |
+| Successful of the samples of a class: left / right / over / under | 1 of 14 / 1 of 7 / 9 of 62 / 0 of 17 | 59 of 181 / 40 of 134 / 55 of 378 / 1 of 107 |
+| Length of a successful path against the shortest expert path of its class: median | 1.096 (11 scenes) | 1.115 (58 scenes) |
+| Across the 30 validation passes of the training: any of 8 | 0.03 to 0.11 (mean 0.071) | 0.30 to 0.58 (mean 0.470); 0.51 to 0.58 from epoch 200 on |
+| **Training scenes:** any of 8 | 102 of 700 = 14.6 % (12.2–17.4 %) | 482 of 700 = 68.9 % (65.3–72.2 %) |
+| Training scenes: per sample | 14.6 % | 24.9 % (21.8–28.2 %) |
+| **Last epoch (300), validation:** any of 8 / per sample | 9 of 100 = 9.0 % (4.8–16.2 %) / 9.0 % | 56 of 100 = 56.0 % (46.2–65.3 %) / 18.0 % (11.7–26.7 %) |
+| Last epoch, training scenes: any of 8 / per sample | 270 of 700 = 38.6 % / 38.6 % | 489 of 700 = 69.9 % (66.4–73.1 %) / 25.0 % |
+| Weights | 588,884 | 921,180 (decoder 590,932; the encoder is used in training only) |
+
+Why the paths fail and how far they give way, selected models, validation scenes:
+
+| | MSE baseline | CVAE |
+|---|---|---|
+| Failed paths | 89 of 100 | 645 of 800 |
+| By reason: box / floor / robot itself / joint limits / not finite | 89 / 0 / 0 / 0 / 0 | 645 / 1 / 0 / 0 / 0 (one path fails at the box and at the floor) |
+| With a link whose axis passes through the box | 76 | 456 |
+| Without one: smallest distance to the box, minimum / median / maximum | 13 paths: −39 / −26 / −3 mm | 189 paths: −40 / −17 / +10 mm |
+| of them not touching the box (0 to 10 mm) | 0 | 36 |
+| Deviation from the straight motion: median (expert 0.60 rad) | 0.41 rad | 0.66 rad |
+| Ratio to the mean of the expert paths of the scene: median, all / successful / failed | 0.65 / 0.83 / 0.63 | 1.00 / 1.24 / 0.97 |
+| Paths that deviate less than every expert path of their scene | 52 of 100 | 140 of 800 |
+
+The check for posterior collapse (`latent` in the metrics of the analysis), selected model:
+
+| | CVAE, epoch 280 |
+|---|---|
+| KL from the posterior to the prior by latent dimension, training paths (1,220) | 2.50 / 2.55 / 2.74 / 2.62 nats, total 10.42 |
+| the same on the validation paths (175) | 2.46 / 2.48 / 2.75 / 2.56 nats, total 10.26 |
+| Mean largest joint difference between two samples of a scene: median over the 100 scenes (range) | 0.62 rad (0.36–0.97) |
+| the same between two stored expert paths of a scene | 0.60 rad (0.20–1.63) |
+| Ratio of the two, scene by scene: median (range) | 1.08 (0.38–2.72) |
+| Scenes whose 8 samples are one and the same path | 0 of 100 |
+| Different classes among the 8 samples of a scene, successful or not: mean | 2.52 (1 class in 8 scenes, 2 in 45, 3 in 34, 4 in 13) |
+| Different classes among the successful samples of a scene: mean | 0.74 (none in 42 scenes, 1 in 43, 2 in 14, 3 in 1) |
+| Different classes among the stored expert paths of a scene: mean | 1.75 (1 in 34 scenes, 2 in 57, 3 in 9) |
+
+- **No collapse.** All four latent dimensions carry about 2.5 nats each, the samples of a scene are as far apart as the paths of the expert, and no scene gets the same path twice. The encoding that the network is given is the stored one (within 1.6e-7 rad and 3.7e-8 m), and with the box of another scene a sample moves by 0.49 rad at the median, in every scene.
+- **Any of 8 is five times the baseline; one sample is not clearly better.** At n = 1 the intervals overlap (19.4 %, 12.8–28.2, against 11.0 %, 6.3–18.6). Four samples of five fail, 456 of the 645 failures with a link through the box.
+- **The samples are spread, but not onto the paths of the expert.** Their deviation from the straight motion is that of the expert (ratio 1.00, baseline 0.65), so the averaging of the baseline is gone. But a scene gets samples of 2.5 classes where the expert found 1.75, "under" is sampled 107 times and succeeds once, and on the training scenes, whose paths the decoder reproduces with an error of 0.0022 per value when it is given z from the encoder, a sample from the prior succeeds in 24.9 %. The posterior is 10.4 nats away from the prior: values of z that the prior draws are mostly ones the decoder was not trained on. Whether a larger beta, a smaller latent or a prior that depends on the scene closes that gap is a question for the tuning of step 6; nothing was tried.
+- **Against the bound of the expert:** the mean of two expert paths of one class is valid in 79 % ("The spread of the expert within a class"). The per-sample success of 19.4 % is far below that, so the CVAE of these starting values is limited by its samples from the prior, not yet by the spread of the expert within a class.
+- **Unlike the baseline, scenes with several classes of the expert are not harder:** 60.6 % against 52.9 % any of 8, with intervals that overlap.
+- **Time** (one run on a machine with other programs open, a load average of 2.5 at its start, read once and not stored; no benchmark timings): loading and checking the data 22.8 s; the training loop 126.5 s, of which the 30 validation passes take 114.6 s, 3.8 s per pass of 800 paths, and the 300 epochs about 12 s. In the analysis a pass takes 4.2 s: rebuilding a scene 1.1 ms, sampling 8 paths 0.35 ms per scene, the check 3.7 ms per path (16.9 ms for a path that passes, 0.52 ms for one that fails), the labelling 1.5 ms per path.
+
 ## Renders
 - The confirmed look (`docs/DECISIONS.md`, 2026-12-01), commit `d442615`, clean tree: `runs/2026-12-01_1432_example_renders_confirmed_train/figures/` (training scenes 8 and 7) and `runs/2026-12-01_1432_example_renders_confirmed_ood/figures/` (OOD scenes 388 and 569). These still show the path after shortcut and prune; since `6f1ecf1` the line is the spline and the motion the timed trajectory, as in the images of the survey scenes (section "Scene surveys") and in the animation.
 - The animation of the README, `docs/assets/motion.gif`: training scene 8 with planner seed 0 (the arm passes the box on the left), 800 × 450 px, 20 frames per second in real time, 58 frames of 50 ms with the last one held 1.0 s longer, 3.9 s per loop (0.5 s at rest, the trajectory of 1.83 s, 0.5 s at rest, then the hold), 0.79 MB, looping. The file stores 38 frames, since identical frames at rest are merged. Made by `scripts/make_readme_assets.py` from the frames of `runs/2026-12-01_1727_readme_motion_frames` (commit `6f1ecf1`, clean tree). All frames share one palette of 256 colours built from the colours of the scene and refined, every pixel has the palette entry nearest to its colour, and a fixed pattern of 3 levels hides the steps of the floor gradient (`docs/DECISIONS.md`, 2026-12-01, the last three entries). `docs/assets/assets.json` records how far the colours are from the frames of the run: for single pixels the largest difference of a channel is 1.5 of 255 levels in the mean, 6 at the 99th percentile and 27 at most; the mean colour of a patch of 9 × 9 pixels is shifted by 6.4 levels at most. Throwaway check on five frames across the motion: no patch inside a blue joint cap is shifted by more than 6 levels, no neutral pixel is drawn pink, neutral pixels are 1.5 to 4.9 levels bluer than red, and no pixel changes between two frames where the frames of the run are the same. Four earlier versions were each found faulty by a review: shifted colours (a palette per frame through matplotlib), flicker behind the moving arm (the error of the palette carried from pixel to pixel), blue-tinted grey links and a visible texture (the colour lookup of Pillow with a pattern of 8 levels), teal patches on the blue caps and a pink band on a grey link (a palette without refinement).
@@ -439,6 +493,15 @@ Read from GitHub on 3 December 2026; times are UTC.
   - `CollisionChecker.clearances`: the distances of a configuration by kind (obstacles, floor, the robot itself), a measurement that changes no verdict.
   - `movefree.learning.analysis` (`diagnose_path`, `summarize_failures`, `summarize_rates`), `wilson_interval`, and the step times and `sampled_paths` of the validator.
 
+- Step 5 of phase 3, reviewed by the reviewer agent:
+  - `movefree.learning.CvaeModel` with `configs/training/cvae.yaml`: the decoder is the network of the baseline with z appended, the encoder gives the posterior of z in training, `sample(x, n, seed)` draws z from the prior. One loop for both models through `loss_terms`, with the noise of z from a stream of the seed, a validation loss that depends on no draw, and the reconstruction, the KL and its weight recorded per epoch. Checkpoint format 2 with the kind `cvae`.
+  - The check for posterior collapse in `scripts/analyze_model.py` (`movefree.learning.latent`): the KL by latent dimension, the spread of the samples of a scene next to the expert, the classes of the samples.
+  - The baseline is unchanged: its config gives the losses and rates of its stored run in all 300 epochs (throwaway run).
+
+- Before step 5, asked for by the owner, reviewed by the reviewer agent: `scripts/measure_class_spread.py` with `configs/analysis/class_spread.yaml` and `movefree.learning.spread`, the mean of two expert paths of a scene, judged within a class and across classes.
+
+- CI run #18 failed on ubuntu-latest in one unit test; fixed in two small reviewed commits (`2fd431f`, `1c405b6`), see "Open points" and `docs/DECISIONS.md` (2026-12-03). The owner's merge of pull request #3 and the draft pull request #4 are recorded (`0a1fb98`).
+
 - Step 4 of phase 3, reviewed by the reviewer agent:
   - `scripts/render_mse_problem.py` with `configs/viz/mse_problem.yaml`: from a training run of the MSE baseline, one validation scene chosen by the owner's rule (the expert found "left" and "right", the path of the model has a link through the box, the lowest scene seed) with the expert paths of both classes and the path of the model, and the plot of the deviation from the straight motion, model against expert, apart for the scenes with one class of the expert and with several. The run stores the rule, every scene that qualifies and the chosen one.
   - `movefree.learning.load_trained_run`: the one way in which a script reads a training run back; `paths_through_the_obstacle` and `sample_deviations` in the analysis; `class_path_overlay` and `plot_deviations` in `movefree.viz`.
@@ -452,6 +515,8 @@ Read from GitHub on 3 December 2026; times are UTC.
 - The judge of the benchmark, reviewed by the reviewer agent: `path_is_valid` checks the waypoints of a path before its segments, so a path outside the joint limits fails for every method in one place and at once. No verdict of the stored evaluation run of RRT-Connect changes (its 200 queries planned again), nor any count of the two analyses of the MSE baseline (1,600 paths, 1,208 of them refused). A refused path is refused sooner, so check and pass times of analyses before and after this change are not comparable.
 
 ## Open points
+- The section "First stored run of the CVAE" was written after the review of the commit it reports on and is committed as "WIP: pending review"; it is status text and is reviewed with step 6. The same holds for the times of a validation pass with 8 samples in `docs/DECISIONS.md` ("A validation pass every 10 epochs").
+- Still owed: the review of the section "Validation of the MSE baseline", the status text of the WIP commit `b36df67`, which was due with step 4. The review of step 4 was not asked to read it, and the open point was dropped from this file by mistake; the numbers of the section were written from the stored runs it names. It is reviewed with step 6, together with the section on the CVAE.
 - Still marked "to be confirmed" in `docs/DECISIONS.md` (2026-12-02, "The validation success rate", consequences 4 to 6), and not among the four choices of step 3 that the owner confirmed on 2026-12-03: the tolerance of 0 at the ends of a generated path, the seed stream of the samples of a validation scene, and the validation scenes rebuilt from their stored input. The last two apply to the validation what the owner confirmed for the data module.
 - The check of the targets costs 22 s per training run with the default selection and 61 s with all paths (throwaway timing). The owner accepted this for now; a cache of the result is to be made before step 6, the tuning (`docs/BACKLOG.md`).
 - CI of the branch, read from GitHub on 2 and 3 December 2026 (runs named by their id, from #18 on also by their number):
@@ -471,7 +536,7 @@ The plan of phase 3, set by the owner on 2026-12-02: seven steps, each reviewed 
 2. **MSE baseline and `scripts/train.py`** (done), with run folders that record the dataset version.
 3. **Validation metrics** (done) with the shared checker at 0.01 m. The validation success rate is defined explicitly and recorded as a decision: the per-sample success rate and the any-of-N success rate for a fixed N from the config are both reported; the model is selected by any-of-N, not by the loss; for C4 the MSE baseline is reported against the CVAE at n = 1 and at n = N. Every metric is computed per scene, each validation scene counted once, whatever the number of its paths in the dataset. Success and class coverage are reported per homotopy class, "under" in particular.
 4. **Picture of the MSE problem** (done): an averaged path through the box, in a scene chosen by a stored rule, and a plot of the deviation from the straight motion, model against expert (`docs/DECISIONS.md`, 2026-12-03).
-5. **CVAE:** encoder, decoder, β · KL, sampling from the prior, a check for posterior collapse.
+5. **CVAE** (done, starting values to be confirmed): encoder, decoder, β · KL, sampling from the prior, a check for posterior collapse.
 6. **Tuning on the development dataset**, after the learning curve on 25 / 50 / 100 % of the training scenes, on which the owner decides whether a larger set is generated first. With one config switch for the parametrization of the target: offsets from the straight joint-space line from start to goal instead of absolute joint angles; not the default, compared once. Two selections of the paths are compared once each, for both models: all paths, and the shortest path of a class in joint space (`shortest_per_class`).
 7. **Final dataset and full training:** only on the owner's word.
 
@@ -483,8 +548,8 @@ Notes of the session, not part of the owner's plan:
 - Carried over from the status before this plan: the final test and OOD sets start at scene seed 100,000 and are not generated yet, and the baseline evaluation is to be repeated on a quiet machine before its times are used for C2.
 - `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`) and no place for the shared metrics module; it is updated with the steps that add the files.
 
-- Next, on the owner's go-ahead of 2026-12-03: a measurement, without training, of what the mean of two expert paths of one scene is worth within a class and across classes, as a small reviewed commit with its stored run; then step 5, the CVAE, with starting values chosen by the session and listed as "to be confirmed", up to its first stored run, which is reported next to the MSE numbers.
-- Owner: push each reviewed commit when the session says it is ready; confirm consequences 4 to 6 of the validation success rate ("Open points").
+- Next: nothing is started. Step 6, the tuning, begins with the learning curve on 25 / 50 / 100 % of the training scenes and waits for the owner, who asked for a stop after the first stored run of the CVAE. Due before it: the cache of the target check (`docs/BACKLOG.md`).
+- Owner: push the commits since `2fd431f`; confirm or change the starting values of the CVAE (`docs/DECISIONS.md`, 2026-12-03: latent size 4, encoder 2 × 512, beta 0.02, warm-up 50 epochs); confirm consequences 4 to 6 of the validation success rate and the measurement on the test split ("Open points"); decide on step 6.
 - Step 5, the CVAE, is implemented on the points that the review of step 2 had noted for it: the loop gives a model the noise of its latent variable, drawn from a stream of the seed; the loss on the validation paths depends on no draw; an epoch records the reconstruction error and the KL divergence apart; `train` and `Checkpoint` take either model (`docs/DECISIONS.md`, 2026-12-03). Its first stored run follows the commit of the code.
 
 ## Known issues
