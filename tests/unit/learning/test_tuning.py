@@ -172,6 +172,15 @@ def metrics_of(any_of_n: float, kl: float | None) -> tuple[dict, dict]:
     analysis: dict[str, Any] = {
         "validation_scenes": {
             **rates,
+            "scenes": 900,
+            "held_out": True,
+            "obstacle_of_another_scene": {
+                "other_obstacle": {
+                    "any_of_n_success": rate(any_of_n - 0.05),
+                    "per_sample_success": rate(any_of_n / 2 + 0.05),
+                },
+                "largest_waypoint_shift_rad": {"median": 0.44},
+            },
             "class_coverage": rate(0.4),
             "classes": {
                 "left": {"coverage": {"count": 5, "total": 20}},
@@ -184,9 +193,14 @@ def metrics_of(any_of_n: float, kl: float | None) -> tuple[dict, dict]:
             "failures": {"paths": 800, "obstacle": {"link_through_obstacle": 200}},
         },
         "training_scenes": {
+            "scenes": 700,
             "any_of_n_success": rate(any_of_n + 0.1),
             "per_sample_success": rate(any_of_n / 2 + 0.1),
         },
+    }
+    analysis["selection_scenes"] = {
+        "any_of_n_success": rate(any_of_n + 0.02),
+        "per_sample_success": rate(any_of_n / 2 + 0.02),
     }
     if kl is not None:
         analysis["validation_scenes"]["candidates"] = [
@@ -247,6 +261,23 @@ def test_row_of_a_model_is_read_from_its_training_and_its_analysis() -> None:
     assert row["deviation_ratio_to_the_expert"] == 0.9
     assert row["share_of_samples_with_a_link_through_the_box"] == 0.25
     assert row["validation_pass_time_s"] == 3.5
+    # Which scenes the rates are of: 900 that the selection did not see, and 700 that the
+    # model was trained on.
+    assert (row["validation_scenes"], row["validation_held_out"]) == (900, True)
+    assert row["training_scenes_rated"] == 700
+    # The rates on the scenes that the model was selected on, which settings are compared by.
+    assert row["selection_any_of_n"] == pytest.approx(0.52)
+    assert row["selection_per_sample_interval"] == pytest.approx([0.17, 0.37])
+    # Without held-out scenes they are the rates on all validation scenes.
+    training, analysis = metrics_of(0.5, kl=None)
+    del analysis["selection_scenes"]
+    plain = summarize_model(training, analysis)
+    assert plain["selection_any_of_n"] == plain["validation_any_of_n"] == 0.5
+    # The model shown the box of another scene, judged against the true one.
+    assert row["box_swap_any_of_n"] == pytest.approx(0.45)
+    assert row["box_swap_per_sample"] == pytest.approx(0.30)
+    assert row["box_swap_per_sample_interval"] == pytest.approx([0.2, 0.4])
+    assert row["box_swap_shift_rad"] == 0.44
     # The latent variable: divergence in total and by dimension, spread and classes.
     assert (row["kl_training_nats"], row["kl_validation_nats"]) == (10.0, 9.5)
     assert (row["kl_training_dimension_1_nats"], row["kl_training_dimension_2_nats"]) == (5.0, 5.0)

@@ -45,6 +45,7 @@ from movefree.learning.data import (
     load_training_data,
     paths_from_outputs,
     rebuild_scene,
+    split_of_scenes,
     target_check_key,
 )
 from movefree.learning.dataset import (
@@ -64,6 +65,7 @@ from movefree.learning.dataset import (
     load_expert_paths,
     load_split,
     paths_of_scenes,
+    selection_and_held_out,
     split_arrays,
     summarize_paths,
     write_dataset,
@@ -204,8 +206,10 @@ __all__ = [
     "recorded_rates",
     "save_checkpoint",
     "select_device",
+    "selection_and_held_out",
     "selection_key",
     "split_arrays",
+    "split_of_scenes",
     "straight_line_deviation",
     "stream_seed",
     "summarize_candidates",

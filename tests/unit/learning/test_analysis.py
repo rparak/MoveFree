@@ -17,6 +17,7 @@ from movefree.learning import (
     REASONS,
     STRAIGHT_MOTION_DEVIATION,
     AnalysisError,
+    DatasetError,
     ExpertPaths,
     ObstacleOfAnotherScene,
     PathDiagnosis,
@@ -34,6 +35,8 @@ from movefree.learning import (
     rate_with_interval,
     rebuild_scene,
     sample_deviations,
+    selection_and_held_out,
+    split_of_scenes,
     straight_line_deviation,
     summarize_candidates,
     summarize_deviations,
@@ -406,6 +409,36 @@ def test_paths_of_some_scenes_are_kept_in_their_order(arm3_training_data: Traini
     assert kept.dataset_version == paths.dataset_version
 
 
+def test_validation_scenes_are_divided_into_those_of_the_selection_and_the_held_out_ones(
+    arm3_training_data: TrainingData,
+) -> None:
+    expert = expert_of(arm3_training_data)
+    seeds = np.unique(expert.scene_seeds)
+
+    selection, held_out = selection_and_held_out(expert, 3)
+
+    # The three scenes with the lowest seeds, with all their paths, and the others: every
+    # scene on one side, none on both.
+    assert np.unique(selection.scene_seeds).tolist() == seeds[:3].tolist()
+    assert np.unique(held_out.scene_seeds).tolist() == seeds[3:].tolist()
+    assert len(selection.scene_seeds) + len(held_out.scene_seeds) == len(expert.scene_seeds)
+    rows = np.isin(expert.scene_seeds, seeds[:3])
+    assert np.array_equal(selection.inputs, expert.inputs[rows])
+    assert np.array_equal(held_out.planner_seeds, expert.planner_seeds[~rows])
+    # At least one scene on each side.
+    one, rest = selection_and_held_out(expert, len(seeds) - 1)
+    assert np.unique(rest.scene_seeds).tolist() == [int(seeds[-1])]
+    for scenes in (0, len(seeds), len(seeds) + 1):
+        with pytest.raises(DatasetError, match="leave none of the"):
+            selection_and_held_out(expert, scenes)
+    # The targets of a split are divided by the same seeds.
+    paths = arm3_training_data.train.paths
+    kept = split_of_scenes(paths, seeds[3:])
+    assert np.unique(kept.scene_seeds).tolist() == seeds[3:].tolist()
+    assert np.array_equal(kept.targets, paths.targets[np.isin(paths.scene_seeds, seeds[3:])])
+    assert kept.dataset_version == paths.dataset_version
+
+
 def test_deviation_is_the_largest_distance_from_the_straight_segment_between_the_ends() -> None:
     # From (0, 0) to (4, 0) over (1, 3) and (3, -1): 3 away at the most.
     path = np.array([[0.0, 0.0], [1.0, 3.0], [3.0, -1.0], [4.0, 0.0]])
@@ -481,6 +514,19 @@ class FirstStored:
         path = self.paths.targets[row]
         straight = np.linspace(path[0], path[-1], len(path))
         return (straight + self.scale * (path - straight))[None]
+
+
+def expert_of(data: TrainingData) -> ExpertPaths:
+    """The training paths of the fixture as the stored paths of an expert."""
+    paths = data.train.paths
+    return ExpertPaths(
+        inputs=paths.inputs,
+        passages=paths.passages,
+        scene_seeds=paths.scene_seeds,
+        planner_seeds=paths.planner_seeds,
+        lengths=np.ones(len(paths.scene_seeds)),
+        dataset_version=paths.dataset_version,
+    )
 
 
 def expert_and_validator(

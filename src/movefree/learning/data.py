@@ -504,7 +504,7 @@ def first_scenes(split: DatasetSplit, fraction: float) -> DatasetSplit:
         raise DatasetError(
             f"a share of {fraction} of the {len(seeds)} scenes of the split leaves no scene"
         )
-    return _of_scenes(split, seeds[:count])
+    return split_of_scenes(split, seeds[:count])
 
 
 def check_targets(
@@ -878,7 +878,7 @@ def load_memorization_data(
             f"the split {config.train_split!r} of {dataset_dir} has {len(seeds)} scenes in which "
             f"the expert found {expert_classes} class(es), {scenes} are asked for"
         )
-    paths = _of_scenes(split, seeds[:scenes])
+    paths = split_of_scenes(split, seeds[:scenes])
     checks: dict[str, TargetCheck] = {}
     if cache_dir is None:
         check_targets(paths, config.train_split, robot, collision, root)
@@ -898,8 +898,16 @@ def load_memorization_data(
     )
 
 
-def _of_scenes(split: DatasetSplit, scene_seeds: Sequence[int] | np.ndarray) -> DatasetSplit:
-    """The paths of some scenes of a split, in their order."""
+def split_of_scenes(split: DatasetSplit, scene_seeds: Sequence[int] | np.ndarray) -> DatasetSplit:
+    """Keeps the paths of some scenes of a split.
+
+    Args:
+        split: The paths of a split.
+        scene_seeds: Seeds of the scenes to keep.
+
+    Returns:
+        The paths of those scenes, in their order.
+    """
     keep = np.isin(split.scene_seeds, np.asarray(scene_seeds))
     return dataclasses.replace(
         split,

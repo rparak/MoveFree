@@ -3,7 +3,13 @@
 Reads a finished run of ``scripts/train.py``, loads its stored model (the
 selected one, or with ``--checkpoint last`` the one after the last epoch) and
 validates it again with the configuration that is stored in the run, on the
-validation scenes and on the scenes it was trained on. The verdict on a path
+validation scenes and on the scenes it was trained on. If the training set
+some validation scenes apart for its passes (``validation.scenes``), the model
+is first checked on those, where it must give the rates that its run recorded,
+and everything below is then measured on the other validation scenes, which
+the selection of the model never saw (``held_out`` in the metrics). The rates
+on training scenes are measured on at most ``training_scenes`` of them
+(``configs/analysis/model.yaml``), those with the lowest seeds. The verdict on a path
 is that of the validation (``movefree.learning.metrics``), the judge of the
 benchmark. The analysis adds, in a run folder of its own:
 
@@ -87,6 +93,8 @@ from movefree.learning import (
     load_split,
     load_trained_run,
     paths_of_scenes,
+    selection_and_held_out,
+    split_of_scenes,
     summarize_candidates,
     summarize_deviations,
     summarize_failures,
@@ -255,6 +263,18 @@ def main(argv: list[str] | None = None) -> int:
             waypoints=training.data.waypoints,
             selection=training.data.selection,
         )
+        # The scenes of the validation passes of the training, whose rates the run
+        # recorded, and the scenes that are reported on: the held-out ones if the
+        # training set some apart for the selection, otherwise the same.
+        held_out = training.validation.scenes is not None
+        selection_expert = validation_expert
+        if held_out:
+            selection_expert, validation_expert = selection_and_held_out(
+                validation_expert, training.validation.scenes
+            )
+            reported = np.unique(validation_expert.scene_seeds)
+            validation_paths = split_of_scenes(validation_paths, reported)
+            validation_selected = split_of_scenes(validation_selected, reported)
         # The scenes that the model was trained on: the share of the training split.
         trained_on = first_scenes(
             load_split(
@@ -265,12 +285,19 @@ def main(argv: list[str] | None = None) -> int:
             ),
             training.data.train_scene_fraction,
         )
+        # The rates on training scenes are measured on those with the lowest seeds.
+        rated = np.unique(trained_on.scene_seeds)[: analysis.training_scenes]
+        trained_and_rated = split_of_scenes(trained_on, rated)
         training_expert = paths_of_scenes(
-            load_expert_paths(dataset_dir, training.data.train_split),
-            np.unique(trained_on.scene_seeds),
+            load_expert_paths(dataset_dir, training.data.train_split), rated
         )
         samples, seed = training.validation.samples, training.seed
-        validator = Validator(validation_expert, robot, collision, REPO_ROOT, samples, seed)
+        selection_validator = Validator(
+            selection_expert, robot, collision, REPO_ROOT, samples, seed
+        )
+        validator = selection_validator
+        if held_out:
+            validator = Validator(validation_expert, robot, collision, REPO_ROOT, samples, seed)
         training_validator = Validator(training_expert, robot, collision, REPO_ROOT, samples, seed)
         config = {
             "script": Path(__file__).name,
@@ -297,12 +324,15 @@ def main(argv: list[str] | None = None) -> int:
 
     model = checkpoint.model
     try:
-        report = validator(model)
-        if report.rates() != recorded or report.rates() != dict(checkpoint.validation):
+        selection_report = selection_validator(model)
+        rates = selection_report.rates()
+        if rates != recorded or rates != dict(checkpoint.validation):
             raise AnalysisError(
-                f"the stored model gives the validation rates {report.rates()}; its run "
+                f"the stored model gives the validation rates {rates}; its run "
                 f"recorded {recorded} and its checkpoint {dict(checkpoint.validation)}"
             )
+        # What is reported: the scenes that the selection did not see, if there are any.
+        report = validator(model) if held_out else selection_report
         times = pass_times(validator, report) | check_times(validator)
         failures = summarize_failures(
             diagnose_pass(validator, model, report),
@@ -344,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
                 # the samples from the prior is what the prior costs.
                 "decoder_at_the_posterior_mean": {
                     "training_scenes": reconstruction_rates(
-                        training_validator(PosteriorMeans(model, trained_on)),
+                        training_validator(PosteriorMeans(model, trained_and_rated)),
                         analysis.confidence_level,
                     ),
                     "validation_scenes": reconstruction_rates(
@@ -375,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
     metrics = {
         "confidence_level": analysis.confidence_level,
         "validation_scenes": {
+            # Whether these are scenes that the selection of the model did not see.
+            "held_out": held_out,
             **summarize_rates(report, analysis.confidence_level),
             "failures": failures,
             "deviation_from_the_straight_motion": deviations,
@@ -384,6 +416,10 @@ def main(argv: list[str] | None = None) -> int:
         "training_scenes": summarize_rates(training_report, analysis.confidence_level),
         "validation_pass_time": times,
     }
+    if held_out:
+        # The scenes of the validation passes of the training, on which the model was
+        # selected: its rates there are the best of those passes.
+        metrics["selection_scenes"] = summarize_rates(selection_report, analysis.confidence_level)
     if latent is not None:
         metrics["latent"] = latent
         metrics["validation_scenes"]["candidates"] = candidates

@@ -119,7 +119,17 @@ def summarize_model(
     Returns:
         JSON-serializable values by name; a rate comes with its Wilson
         interval under the same name with ``_interval``. For every model:
-        the selected epoch; on the validation and on the training scenes the
+        the selected epoch; the any-of-N and the per-sample success rate on
+        the validation scenes that the model was selected on
+        (``selection_...``), which are all validation scenes if none are
+        held out; the number of validation scenes that the other rates
+        are measured on and whether they are scenes that the selection of
+        the model did not see (``validation_held_out``), and the number of
+        training scenes that are rated; the any-of-N and the per-sample
+        success rate when the model is shown the box of another scene and
+        judged against the true one (``box_swap_...``), with the median
+        distance by which a sample then moves [rad]; on the validation and
+        on the training scenes the
         any-of-N and the per-sample success rate; the class coverage and, by
         class, the number of scenes where the expert found the class
         (``expert_scenes_<class>``) and in how many of them a successful
@@ -151,7 +161,19 @@ def summarize_model(
     ratio = on_validation["deviation_from_the_straight_motion"]["all"][
         "ratio_to_the_mean_of_the_expert"
     ]
-    row: dict[str, Any] = {"selected_epoch": training_metrics["selected"]["epoch"]}
+    exchange = on_validation["obstacle_of_another_scene"]
+    row: dict[str, Any] = {
+        "selected_epoch": training_metrics["selected"]["epoch"],
+        "validation_scenes": on_validation["scenes"],
+        "validation_held_out": on_validation["held_out"],
+        "training_scenes_rated": on_training["scenes"],
+    }
+    # The scenes that the model was selected on. With held-out scenes, settings are compared
+    # on these: a choice made on the held-out scenes would make them part of the selection.
+    on_selection = analysis_metrics.get("selection_scenes", on_validation)
+    for short, rate in (("any_of_n", "any_of_n_success"), ("per_sample", "per_sample_success")):
+        row[f"selection_{short}"] = on_selection[rate]["rate"]
+        row[f"selection_{short}_interval"] = on_selection[rate]["interval"]
     for name, rates in (("validation", on_validation), ("training", on_training)):
         for short, rate in (("any_of_n", "any_of_n_success"), ("per_sample", "per_sample_success")):
             row[f"{name}_{short}"] = rates[rate]["rate"]
@@ -170,6 +192,14 @@ def summarize_model(
         ]
         / failures["paths"],
         "validation_pass_time_s": training_metrics["validation_passes"]["mean_time_s"],
+        # The model shown the box of another scene, judged against the true box.
+        "box_swap_any_of_n": exchange["other_obstacle"]["any_of_n_success"]["rate"],
+        "box_swap_any_of_n_interval": exchange["other_obstacle"]["any_of_n_success"]["interval"],
+        "box_swap_per_sample": exchange["other_obstacle"]["per_sample_success"]["rate"],
+        "box_swap_per_sample_interval": exchange["other_obstacle"]["per_sample_success"][
+            "interval"
+        ],
+        "box_swap_shift_rad": _median(exchange["largest_waypoint_shift_rad"]),
     }
     latent = analysis_metrics.get("latent")
     if latent is None:

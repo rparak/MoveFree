@@ -29,11 +29,16 @@ class ModelAnalysisConfig:
             which the any-of-N success rate of a model with several paths per
             scene is reported, with the time of their check; ascending, at
             least 1. The model is asked once for the largest number of paths.
+        training_scenes: Largest number of scenes that a model was trained on
+            for which its rates on training scenes are measured: those with
+            the lowest seeds, which models trained on nested shares of a
+            split have in common. At least 1.
     """
 
     confidence_level: float
     clearance_edges: tuple[float, ...]
     candidate_counts: tuple[int, ...]
+    training_scenes: int
 
     def __post_init__(self) -> None:
         if not 0.0 < self.confidence_level < 1.0:
@@ -52,6 +57,8 @@ class ModelAnalysisConfig:
             raise ValueError(
                 f"candidate_counts must list ascending numbers of at least 1, got {list(counts)}"
             )
+        if self.training_scenes < 1:
+            raise ValueError(f"training_scenes must be at least 1, got {self.training_scenes}")
 
 
 # A target has a start and a goal.

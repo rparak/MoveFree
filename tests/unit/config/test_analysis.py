@@ -23,6 +23,7 @@ def analysis(**changes: object) -> dict:
         "confidence_level": 0.9,
         "clearance_edges": [-0.02, 0.0],
         "candidate_counts": [1, 4, 16],
+        "training_scenes": 700,
     } | changes
 
 
@@ -32,6 +33,7 @@ def test_valid_analysis_config_is_loaded() -> None:
     assert config.confidence_level == 0.9
     assert config.clearance_edges == (-0.02, 0.0)
     assert config.candidate_counts == (1, 4, 16)
+    assert config.training_scenes == 700
 
 
 @pytest.mark.parametrize(
@@ -46,6 +48,7 @@ def test_valid_analysis_config_is_loaded() -> None:
         ({"candidate_counts": [0, 2]}, "candidate_counts must list ascending numbers"),
         ({"candidate_counts": [4, 2]}, "candidate_counts must list ascending numbers"),
         ({"candidate_counts": [2, 2]}, "candidate_counts must list ascending numbers"),
+        ({"training_scenes": 0}, "training_scenes must be at least 1"),
     ],
 )
 def test_invalid_values_are_rejected(changes: dict, message: str) -> None:

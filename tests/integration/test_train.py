@@ -138,6 +138,8 @@ def test_run_holds_the_model_the_dataset_version_and_the_losses(
     assert config["paths"] == {
         "train": {"paths": len(train.targets), "scenes": 8},
         "validation": {"paths": len(validation.targets), "scenes": 3},
+        # The passes of the training run on all three validation scenes; none is held out.
+        "validation_passes": {"scenes": 3, "held_out": False},
     }
 
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
@@ -808,6 +810,7 @@ def test_grid_of_two_settings_is_trained_analyzed_and_put_into_one_table(
                 "confidence_level": 0.95,
                 "clearance_edges": [-0.04, -0.02, -0.01, 0.0, 0.005],
                 "candidate_counts": [1, 2, 6],
+                "training_scenes": 4,
             }
         ),
         encoding="utf-8",
@@ -861,8 +864,15 @@ def test_grid_of_two_settings_is_trained_analyzed_and_put_into_one_table(
         analysis = json.loads(
             (tmp_path / "runs" / model["analysis_run"] / "metrics.json").read_text()
         )
-        # The row is read from those two runs.
+        # The row is read from those two runs. Nothing is held out here, and the rates
+        # on training scenes are those of the four with the lowest seeds, as the analysis
+        # config of this test says.
         on_validation = analysis["validation_scenes"]
+        assert (model["validation_scenes"], model["validation_held_out"]) == (3, False)
+        assert model["training_scenes_rated"] == analysis["training_scenes"]["scenes"] == 4
+        assert "selection_scenes" not in analysis
+        swap = on_validation["obstacle_of_another_scene"]["other_obstacle"]
+        assert model["box_swap_per_sample"] == swap["per_sample_success"]["rate"]
         assert model["validation_any_of_n"] == on_validation["any_of_n_success"]["rate"]
         by_dimension = [model[f"kl_training_dimension_{index}_nats"] for index in (1, 2, 3)]
         assert model["kl_training_nats"] == pytest.approx(sum(by_dimension))
@@ -898,3 +908,127 @@ def test_grid_of_two_settings_is_trained_analyzed_and_put_into_one_table(
     assert list(settings) == ["beta0p02", "beta2p0"]
     assert settings["beta2p0"]["values"] == {"cvae.beta": 2.0}
     assert settings["beta2p0"]["kl_training_nats"]["values"] == [high["kl_training_nats"]]
+
+
+def test_model_selected_on_one_validation_scene_is_reported_on_the_held_out_ones(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    dataset_dir = dataset_of(data_dir)
+    validation = {"samples": SAMPLES, "every_epochs": 3, "scenes": 1}
+    config_file = training_config(tmp_path, dataset_dir.name, validation=validation)
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+
+    trained = run_script(
+        repo_root, "train.py", *("--config", str(config_file), "--name", "model"), *directories
+    )
+
+    assert trained.returncode == 0, trained.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    stored = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    # The passes of the training ran on the validation scene with the lowest seed only.
+    assert stored["paths"]["validation_passes"] == {"scenes": 1, "held_out": True}
+    assert stored["paths"]["validation"]["scenes"] == 3
+    assert [scene["scene_seed"] for scene in metrics["selected"]["scenes"]] == [20]
+    assert metrics["selected"]["validation"]["scenes"] == 1
+
+    analyzed = run_script(
+        repo_root, "analyze_model.py", *("--run", str(run_dir), "--name", "analysis"), *directories
+    )
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    (analysis_dir,) = (
+        path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_analysis")
+    )
+    analysis = json.loads((analysis_dir / "metrics.json").read_text(encoding="utf-8"))
+    # The model gives the recorded rates on its selection scene, and everything else is
+    # measured on the two scenes that the selection did not see.
+    on_selection = analysis["selection_scenes"]
+    assert on_selection["scenes"] == 1
+    assert (
+        on_selection["any_of_n_success"]["rate"]
+        == (metrics["selected"]["validation"]["any_of_n_success"])
+    )
+    on_validation = analysis["validation_scenes"]
+    assert (on_validation["held_out"], on_validation["scenes"]) == (True, 2)
+    assert on_validation["failures"]["paths"] == 2
+    assert on_validation["deviation_from_the_straight_motion"]["all"]["paths"] == 2
+    assert on_validation["inputs"]["scenes"] == 2
+    assert sum(on_validation["obstacle_of_another_scene"]["samples"].values()) == 2
+    assert analysis["validation_pass_time"]["scenes"] == 2
+    assert analysis["training_scenes"]["scenes"] == 8
+    # More scenes for the selection than the split can spare: no training run is made.
+    validation["scenes"] = 3
+    refused = run_script(
+        repo_root,
+        "train.py",
+        *("--config", str(training_config(tmp_path, dataset_dir.name, validation=validation))),
+        *("--name", "none"),
+        *directories,
+    )
+    assert refused.returncode == 1
+    assert "leave none of the 3 scenes" in refused.stderr
+    assert not any(path.name.endswith("_none") for path in (tmp_path / "runs").iterdir())
+
+
+def test_cvae_selected_on_one_scene_reports_its_latent_diagnostics_on_the_held_out_ones(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    cvae = {"latent_size": 2, "encoder_hidden_sizes": [32], "beta": 0.1, "beta_warmup_epochs": 2}
+    config_file = training_config(
+        tmp_path,
+        dataset_of(data_dir).name,
+        model="cvae",
+        cvae=cvae,
+        validation={"samples": SAMPLES, "every_epochs": 3, "scenes": 1},
+    )
+    analysis_config = tmp_path / "analysis.yaml"
+    analysis_config.write_text(
+        yaml.safe_dump(
+            {
+                "confidence_level": 0.95,
+                "clearance_edges": [-0.04, -0.02, -0.01, 0.0, 0.005],
+                "candidate_counts": [1, 6],
+                "training_scenes": 4,
+            }
+        ),
+        encoding="utf-8",
+    )
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+    trained = run_script(
+        repo_root, "train.py", *("--config", str(config_file), "--name", "cvae"), *directories
+    )
+    assert trained.returncode == 0, trained.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+
+    analyzed = run_script(
+        repo_root,
+        "analyze_model.py",
+        *("--run", str(run_dir), "--name", "analysis", "--config", str(analysis_config)),
+        *directories,
+    )
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    (analysis_dir,) = (
+        path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_analysis")
+    )
+    analysis = json.loads((analysis_dir / "metrics.json").read_text(encoding="utf-8"))
+    on_validation = analysis["validation_scenes"]
+    # Every quantity of the validation is measured on the two held-out scenes, the latent
+    # diagnostics and the sweep over the number of candidates as well.
+    assert (on_validation["held_out"], on_validation["scenes"]) == (True, 2)
+    assert analysis["selection_scenes"]["scenes"] == 1
+    latent = analysis["latent"]
+    assert (
+        latent["samples_of_a_scene"]["scenes"] + latent["samples_of_a_scene"]["scenes_left_out"]
+        == 2
+    )
+    at_the_mean = latent["decoder_at_the_posterior_mean"]
+    assert at_the_mean["validation_scenes"]["scenes"] == 2
+    assert at_the_mean["training_scenes"]["scenes"] == 4
+    selected_validation = load_split(dataset_of(data_dir), "validation", waypoints=16)
+    held_out = selected_validation.scene_seeds[selected_validation.scene_seeds != 20]
+    validation_kl = latent["kl_from_the_posterior_to_the_prior"]["validation_paths"]
+    assert validation_kl["paths"] <= len(held_out)
+    assert [entry["candidates"] for entry in on_validation["candidates"]] == [1, 6]
+    assert all(entry["any_of_n_success"]["total"] == 2 for entry in on_validation["candidates"])

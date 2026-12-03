@@ -71,6 +71,8 @@ from movefree.learning import (
     load_trained_run,
     paths_through_the_obstacle,
     sample_deviations,
+    selection_and_held_out,
+    split_of_scenes,
     summarize_deviations,
 )
 from movefree.viz import (
@@ -280,6 +282,11 @@ def main(argv: list[str] | None = None) -> int:
         one_per_class = load_split(
             dataset_dir, split, waypoints=waypoints, selection="one_per_class"
         )
+        if training.validation.scenes is not None:
+            # The scenes of the validation passes of the run, whose rates it recorded; the
+            # expert paths that the deviations are compared with are those of these scenes.
+            expert, _ = selection_and_held_out(expert, training.validation.scenes)
+            all_paths = split_of_scenes(all_paths, np.unique(expert.scene_seeds))
         validator = Validator(
             expert, robot, collision, REPO_ROOT, training.validation.samples, training.seed
         )

@@ -19,6 +19,12 @@ def analysis_metrics(any_of_n: float) -> dict:
     rate = {"rate": any_of_n, "count": 0, "total": 10, "interval": [0.0, 1.0]}
     return {
         "validation_scenes": {
+            "scenes": 10,
+            "held_out": False,
+            "obstacle_of_another_scene": {
+                "other_obstacle": {"any_of_n_success": rate, "per_sample_success": rate},
+                "largest_waypoint_shift_rad": {"median": 0.3},
+            },
             "any_of_n_success": rate,
             "per_sample_success": rate,
             "class_coverage": rate,
@@ -28,7 +34,7 @@ def analysis_metrics(any_of_n: float) -> dict:
             },
             "failures": {"paths": 10, "obstacle": {"link_through_obstacle": 5}},
         },
-        "training_scenes": {"any_of_n_success": rate, "per_sample_success": rate},
+        "training_scenes": {"scenes": 20, "any_of_n_success": rate, "per_sample_success": rate},
     }
 
 
@@ -258,3 +264,29 @@ def test_metrics_that_are_not_those_of_an_analysis_stop_the_run_with_their_names
         caplog.text
     )
     assert "KeyError: 'training_scenes'" in caplog.text
+
+
+def test_dataset_of_all_runs_can_be_named_when_the_tuning_run_is_started(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    name = "other_batch_size32_s0"
+    prepare(tmp_path, {name: 0.5})
+    tuning_config(tmp_path, seeds=[0], grid=[{"key": "optimization.batch_size", "values": [32]}])
+
+    code = script.main([*arguments(tmp_path, "other"), "--dataset", "2026-12-03_2100_large"])
+
+    assert code == 0
+    (run_dir,) = (path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_other"))
+    # The folder replaces that of the base config in every training config, and the
+    # tuning run records it.
+    written = yaml.safe_load((run_dir / "configs" / "batch_size32_s0.yaml").read_text())
+    assert written["data"]["dataset"] == "2026-12-03_2100_large"
+    assert written["data"]["train_split"] == "train"
+    stored = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert stored["dataset"] == "2026-12-03_2100_large"
+    # A name that is no folder name is refused before anything is made, and so is a dataset
+    # that the tuning config names as well.
+    assert script.main([*arguments(tmp_path, "bad"), "--dataset", "../elsewhere"]) == 1
+    tuning_config(tmp_path, seeds=[0], grid=[{"key": "data.dataset", "values": ["a", "b"]}])
+    assert script.main([*arguments(tmp_path, "twice"), "--dataset", "c"]) == 1
+    assert not any(path.name.endswith(("_bad", "_twice")) for path in (tmp_path / "runs").iterdir())

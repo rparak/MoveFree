@@ -20,20 +20,31 @@ with one row of numbers per model, read from the metrics of its two runs
 the range of each number over the seeds.
 
 100 validation scenes are few: two settings whose intervals overlap are not
-told apart by these numbers. The stored model of every training is selected by
-its any-of-N rate on the validation scenes, with the very samples that the
-analysis draws again: that rate, and the sweep over the number of candidates
-up to N, are the best of the validation passes of a run and optimistic, while
-the decoder at the mean of the posterior is not selected on. The gap between
-the two on the validation scenes is therefore understated; on the training
-scenes it is not.
+told apart by these numbers. If the training configs hold some validation
+scenes out (``validation.scenes``), settings are compared by the rates on the
+scenes that the models were selected on (``selection_...`` in a row); the
+other numbers of a row come from the held-out scenes, which are only reported
+on, so that choosing a setting by them would make them part of the selection.
+The stored model of every training is selected by its any-of-N rate on the
+validation scenes, with the very samples that the analysis draws again: that
+rate, and the sweep over the number of candidates up to N, are the best of the
+validation passes of a run and optimistic, while the decoder at the mean of
+the posterior is not selected on. The gap between the two on the validation
+scenes is therefore understated; on the training scenes it is not.
 
 If a training or an analysis fails, this script stops with its error; the runs
 that are finished stay, and the folder of this script stays without
 ``metrics.json``.
 
+``--dataset`` names the dataset folder of all runs in place of the one of the
+base training config: a dataset folder carries the minute of its generation,
+which a config that is written before the generation cannot hold. The folder
+is recorded in the configuration of the tuning run and of every training run.
+
 Usage:
     python scripts/tune.py --config configs/tuning/cvae_beta_latent.yaml --name grid_cvae
+    python scripts/tune.py --config configs/tuning/<tuning config>.yaml --name <name> \
+        --dataset <folder of a dataset in data/>
 """
 
 from __future__ import annotations
@@ -66,6 +77,8 @@ RUNS_DIR = REPO_ROOT / "runs"
 DATA_DIR = REPO_ROOT / "data"
 SETTING_CONFIGS_DIR = "configs"
 LOGS_DIR = "logs"
+DATA_SECTION = "data"
+DATASET_KEY = "dataset"
 TRAINING_SCRIPT = "train.py"
 ANALYSIS_SCRIPT = "analyze_model.py"
 ANALYSIS_PREFIX = "analysis_"
@@ -128,6 +141,10 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--config", type=Path, required=True, help="tuning config")
     parser.add_argument("--name", required=True, help="name of the run, e.g. grid_cvae")
     parser.add_argument(
+        "--dataset",
+        help="folder of the dataset in the data directory, in place of that of the base config",
+    )
+    parser.add_argument(
         "--runs-dir", type=Path, default=RUNS_DIR, help="directory of all runs (default: runs/)"
     )
     parser.add_argument(
@@ -153,10 +170,28 @@ def main(argv: list[str] | None = None) -> int:
         analysis_file = CONFIGS_DIR / tuning.analysis
         # Read here, so that a config that does not load leaves no run behind.
         load_config(analysis_file, ModelAnalysisConfig)
-        settings = expand_settings(load_yaml(base_file), tuning, str(base_file))
+        base = load_yaml(base_file)
+        if args.dataset is not None:
+            dataset_key = f"{DATA_SECTION}.{DATASET_KEY}"
+            varied = [value.key for value in tuning.fixed] + [axis.key for axis in tuning.grid]
+            varied += [value.key for setting in tuning.settings for value in setting]
+            if dataset_key in varied:
+                raise TuningError(
+                    f"--dataset and the key {dataset_key} of the tuning config both name the "
+                    "dataset; give one of them"
+                )
+            if not isinstance(base.get(DATA_SECTION), dict):
+                raise TuningError(
+                    f"{base_file} has no section {DATA_SECTION!r} to name a dataset in"
+                )
+            # A dataset folder is named by the minute of its generation, which a config
+            # that was written before it cannot hold.
+            base[DATA_SECTION][DATASET_KEY] = args.dataset
+        settings = expand_settings(base, tuning, str(base_file))
         config = {
             "script": Path(__file__).name,
             "tuning": to_data(tuning),
+            "dataset": settings[0].training.data.dataset,
             "models": [
                 {"name": setting.name, "label": setting.label, "seed": setting.seed}
                 | {"values": dict(setting.values)}
@@ -165,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         run_dir = create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT)
     # Config errors are ValueErrors.
-    except (OSError, RunError, ValueError) as err:
+    except (OSError, RunError, TuningError, ValueError) as err:
         logger.error("error: %s", err)
         return 1
 

@@ -912,6 +912,32 @@ def paths_of_scenes(expert: ExpertPaths, scene_seeds: Sequence[int]) -> ExpertPa
     )
 
 
+def selection_and_held_out(expert: ExpertPaths, scenes: int) -> tuple[ExpertPaths, ExpertPaths]:
+    """Divides the scenes of a validation split into those a model is selected on and the rest.
+
+    Args:
+        expert: Every stored path of the validation split.
+        scenes: Number of scenes for the selection, at least 1 and fewer than
+            the split has.
+
+    Returns:
+        The stored paths of the ``scenes`` scenes with the lowest seeds, on
+        which the validation passes of a training run and its model is
+        selected, and those of the other scenes, which the selection never
+        sees and on which the selected model is reported.
+
+    Raises:
+        DatasetError: If the split has no scene left to hold out.
+    """
+    seeds = np.unique(expert.scene_seeds)
+    if not 1 <= scenes < len(seeds):
+        raise DatasetError(
+            f"{scenes} validation scenes for the selection leave none of the {len(seeds)} "
+            "scenes of the split to report on"
+        )
+    return paths_of_scenes(expert, seeds[:scenes]), paths_of_scenes(expert, seeds[scenes:])
+
+
 def _partial(path: Path) -> Path:
     """Name of a file while it is being written."""
     return path.with_name(path.name + ".partial")

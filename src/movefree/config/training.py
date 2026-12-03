@@ -142,16 +142,26 @@ class ValidationConfig:
         every_epochs: A validation pass runs after every this many epochs,
             and after the last epoch. The model is selected among the epochs
             with a pass.
+        scenes: Number of validation scenes that the passes of a training
+            run on: those with the lowest seeds. The model is selected on
+            them, and the other scenes of the validation split are held out:
+            the analysis of the selected model reports on them, so that its
+            rates are not the best of many passes on the same scenes. It
+            must leave at least one scene out. ``None``, the default: every
+            pass runs on all validation scenes, and nothing is held out.
     """
 
     samples: int
     every_epochs: int
+    scenes: int | None = None
 
     def __post_init__(self) -> None:
         if self.samples < 1:
             raise ValueError(f"samples must be at least 1, got {self.samples}")
         if self.every_epochs < 1:
             raise ValueError(f"every_epochs must be at least 1, got {self.every_epochs}")
+        if self.scenes is not None and self.scenes < 1:
+            raise ValueError(f"scenes must be at least 1 or null, got {self.scenes}")
 
 
 @dataclass(frozen=True)

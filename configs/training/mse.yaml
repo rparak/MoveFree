@@ -63,3 +63,9 @@ optimization:
 validation:
   samples: 8
   every_epochs: 10
+  # The passes of a training run on this many validation scenes, those with
+  # the lowest seeds, and the model is selected on them; the other validation
+  # scenes are held out, and the analysis of the selected model reports on
+  # them. null: all validation scenes, none held out, as for the development
+  # dataset with its 100 validation scenes.
+  scenes: null

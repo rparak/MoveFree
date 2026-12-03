@@ -40,6 +40,7 @@ optimization:
 validation:
   samples: 8
   every_epochs: 10
+  scenes: null
 
 # Starting values chosen by the session, to be confirmed by the owner and
 # tuned in step 6 (docs/DECISIONS.md, 2026-12-03).

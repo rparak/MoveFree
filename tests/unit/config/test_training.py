@@ -194,3 +194,16 @@ def test_target_of_a_model_is_joint_angles_unless_the_config_asks_for_offsets() 
     assert from_dict(TrainingConfig, to_data(offsets)) == offsets
     with pytest.raises(ConfigError, match="expected one of 'absolute', 'offsets'"):
         from_dict(TrainingConfig, with_value(("data", "target"), "relative"))
+
+
+def test_validation_passes_run_on_all_scenes_unless_some_are_set_apart() -> None:
+    default = from_dict(TrainingConfig, valid_training())
+    apart = from_dict(TrainingConfig, with_value(("validation", "scenes"), 100))
+
+    # A config that was stored before the value existed selects on all validation scenes.
+    assert "scenes" not in valid_training()["validation"]
+    assert (default.validation.scenes, apart.validation.scenes) == (None, 100)
+    assert to_data(default)["validation"]["scenes"] is None
+    assert from_dict(TrainingConfig, to_data(apart)) == apart
+    with pytest.raises(ConfigError, match="scenes must be at least 1 or null"):
+        from_dict(TrainingConfig, with_value(("validation", "scenes"), 0))

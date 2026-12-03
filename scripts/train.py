@@ -11,7 +11,10 @@ scene, and every path is judged as the benchmark judges the path of a planner
 (``movefree.learning.metrics``). The stored model is that of the epoch with
 the highest any-of-N success rate, the share of validation scenes with at
 least one successful path; a tie is broken by the per-sample success rate,
-then by the earlier epoch.
+then by the earlier epoch. With ``validation.scenes`` in the config the passes
+run on that many validation scenes, those with the lowest seeds, and the other
+validation scenes are held out: ``scripts/analyze_model.py`` reports the
+selected model on them.
 
 The run folder under ``runs/`` holds the resolved configuration, the git
 commit, the environment, ``dataset_version.txt`` (the content hash and the
@@ -76,6 +79,7 @@ from movefree.learning import (
     load_training_data,
     save_checkpoint,
     select_device,
+    selection_and_held_out,
     train,
 )
 
@@ -198,8 +202,19 @@ def main(argv: list[str] | None = None) -> int:
         }
         # Before the run folder is made: the inputs of all stored validation paths are
         # read here, and a dataset that fails leaves no run behind.
+        # The validation scenes of the passes: all of them, or the ones the config sets
+        # apart for the selection, with the rest held out for the analysis.
+        selection_expert = data.validation_expert
+        if training.validation.scenes is not None:
+            selection_expert, _ = selection_and_held_out(
+                data.validation_expert, training.validation.scenes
+            )
+        config["paths"]["validation_passes"] = {
+            "scenes": len(np.unique(selection_expert.scene_seeds)),
+            "held_out": training.validation.scenes is not None,
+        }
         validator = Validator(
-            data.validation_expert,
+            selection_expert,
             robot,
             collision,
             REPO_ROOT,
