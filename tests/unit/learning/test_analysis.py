@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from pathlib import Path
@@ -28,8 +29,10 @@ from movefree.learning import (
     check_inputs,
     diagnose_path,
     paths_of_scenes,
+    paths_through_the_obstacle,
     rate_with_interval,
     rebuild_scene,
+    sample_deviations,
     straight_line_deviation,
     summarize_deviations,
     summarize_failures,
@@ -731,3 +734,117 @@ def test_normalization_that_loses_the_obstacle_shows_in_the_round_trip(
     assert result["round_trip"]["largest_obstacle_difference_m"] > 0.01
     assert not result["round_trip"]["presence_flags_equal"]
     assert result["round_trip"]["largest_joint_difference_rad"] < 1e-6
+
+
+def test_deviation_of_every_sample_stands_next_to_the_expert_of_its_scene(
+    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    paths = arm3_training_data.train.paths
+    _, validator = expert_and_validator(arm3_training_data, arm3, fixtures_root)
+    model = FirstStored(arm3_training_data, scale=0.5)
+    report = validator(model)
+
+    deviations, not_finite = sample_deviations(
+        validator, model, report, paths.scene_seeds, paths.targets
+    )
+
+    assert not_finite == 0
+    assert [sample.scene_seed for sample in deviations] == list(validator.scene_seeds)
+    for sample, outcome in zip(deviations, report.scenes, strict=True):
+        rows = np.flatnonzero(paths.scene_seeds == sample.scene_seed)
+        of_expert = [straight_line_deviation(paths.targets[row]) for row in rows]
+        assert sample.success == outcome.sample_success[0]
+        assert sample.deviation == pytest.approx(
+            straight_line_deviation(model.sample(paths.inputs[rows[0]], 1, 0)[0])
+        )
+        assert sample.expert_mean == pytest.approx(np.mean(of_expert))
+        assert sample.expert_smallest == pytest.approx(min(of_expert))
+        assert sample.expert_largest == pytest.approx(max(of_expert))
+        assert sample.expert_classes == len(outcome.expert_classes) >= 1
+    # The summary is made of the same numbers.
+    summary = summarize_deviations(validator, model, report, paths.scene_seeds, paths.targets)
+    assert summary["all"]["deviation_rad"]["max"] == pytest.approx(
+        max(sample.deviation for sample in deviations)
+    )
+    assert summary["all"]["below_every_expert_path"] == sum(
+        sample.deviation < sample.expert_smallest for sample in deviations
+    )
+
+
+class Straight:
+    """A model of straight motions from start to goal; in the ``free`` scenes of a stored path."""
+
+    def __init__(self, data: TrainingData, free: tuple[int, ...] = (), paths: int = 1) -> None:
+        self.stored = FirstStored(data)
+        self.scene_seeds = data.train.paths.scene_seeds
+        self.inputs = data.train.paths.inputs
+        self.free = free
+        self.paths = paths
+
+    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
+        row = int(np.flatnonzero((self.inputs == x).all(axis=1))[0])
+        if int(self.scene_seeds[row]) in self.free:
+            return self.stored.sample(x, n, seed)
+        return np.repeat(np.linspace(x[:DOF], x[DOF : 2 * DOF], WAYPOINTS)[None], self.paths, 0)
+
+
+def test_scenes_with_a_link_through_the_box_are_found_among_those_with_the_classes_of_the_expert(
+    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    expert, validator = expert_and_validator(arm3_training_data, arm3, fixtures_root)
+    model = Straight(arm3_training_data)
+    report = validator(model)
+    classes = {outcome.scene_seed: outcome.expert_classes for outcome in report.scenes}
+    # By hand: the straight motion with a link through the box, scene by scene.
+    through_the_box = []
+    for scene_seed, scene, paths in validator.sampled_paths(model):
+        if diagnose_path(paths[0], scene).link_through_obstacle:
+            through_the_box.append(scene_seed)
+    assert len(through_the_box) > len(classes) / 2
+
+    def with_both(pair: tuple[str, str]) -> list[int]:
+        return [seed for seed in through_the_box if set(pair) <= set(classes[seed])]
+
+    # Two classes that the expert found together in some of these scenes, but not in all.
+    names = sorted({name for found in classes.values() for name in found})
+    pair = next(
+        pair
+        for pair in itertools.combinations(names, 2)
+        if 0 < len(with_both(pair)) < len(through_the_box)
+    )
+
+    found = paths_through_the_obstacle(validator, model, report, pair)
+
+    # Every scene where the expert found both classes and a link passes through the box,
+    # ordered by seed; a scene with only one of the classes does not qualify.
+    expected = with_both(pair)
+    assert [blocked.scene_seed for blocked in found] == expected
+    assert expected == sorted(expected)
+    for blocked in found:
+        assert blocked.expert_classes == classes[blocked.scene_seed]
+        assert blocked.diagnosis.reasons == ("obstacle",)
+        assert blocked.diagnosis.link_through_obstacle
+        assert blocked.path.shape == (WAYPOINTS, DOF)
+        # The samples of the dense check that have a link through the box, in their order.
+        dense = blocked.scene.checker.path_configurations(blocked.path)
+        flags = [blocked.scene.checker.clearances(q).link_through_obstacle for q in dense]
+        assert len(blocked.through) == sum(flags) >= 1
+        assert np.array_equal(blocked.through[0], dense[flags.index(True)])
+    # A scene whose path is free does not qualify, whatever the expert found there.
+    free = Straight(arm3_training_data, free=(expected[0],))
+    again = paths_through_the_obstacle(validator, free, validator(free), pair)
+    assert [blocked.scene_seed for blocked in again] == expected[1:]
+    # No class of the expert asked for: every scene with a link through the box.
+    everything = paths_through_the_obstacle(validator, model, report, ())
+    assert [blocked.scene_seed for blocked in everything] == through_the_box
+
+
+def test_scenes_are_chosen_for_a_model_with_one_path_per_scene(
+    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    expert = expert_and_validator(arm3_training_data, arm3, fixtures_root)[0]
+    validator = Validator(expert, arm3, EVALUATION, fixtures_root, samples=2, seed=0)
+    model = Straight(arm3_training_data, paths=2)
+
+    with pytest.raises(AnalysisError, match="returns 2 paths"):
+        paths_through_the_obstacle(validator, model, validator(model), ("left", "right"))

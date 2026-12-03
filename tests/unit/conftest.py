@@ -1,4 +1,4 @@
-"""Fixtures of the learning tests: the data of a small training run on the test arm."""
+"""Fixtures of the unit tests of learning and of the scripts on models: a small training run."""
 
 from __future__ import annotations
 

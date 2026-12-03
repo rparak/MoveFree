@@ -4,11 +4,15 @@ from movefree.learning.analysis import (
     REASONS,
     STRAIGHT_MOTION_DEVIATION,
     AnalysisError,
+    BlockedPath,
     PathDiagnosis,
+    SampleDeviation,
     check_inputs,
     diagnose_pass,
     diagnose_path,
+    paths_through_the_obstacle,
     rate_with_interval,
+    sample_deviations,
     straight_line_deviation,
     summarize_deviations,
     summarize_failures,
@@ -70,6 +74,13 @@ from movefree.learning.metrics import (
 )
 from movefree.learning.models import MseModel, PathNetwork
 from movefree.learning.runtime import DeviceError, select_device, stream_seed
+from movefree.learning.trained import (
+    CHECKPOINTS,
+    TrainedRun,
+    TrainedRunError,
+    load_trained_run,
+    recorded_rates,
+)
 from movefree.learning.training import (
     BATCH_ORDER_STREAM,
     INITIAL_WEIGHTS_STREAM,
@@ -82,6 +93,7 @@ from movefree.learning.training import (
 
 __all__ = [
     "BATCH_ORDER_STREAM",
+    "CHECKPOINTS",
     "CHECKPOINT_FORMAT",
     "EMPTY_SLOT",
     "END_TOLERANCE",
@@ -97,6 +109,7 @@ __all__ = [
     "STRAIGHT_MOTION_DEVIATION",
     "VALIDATION_STREAM",
     "AnalysisError",
+    "BlockedPath",
     "Checkpoint",
     "CheckpointError",
     "DatasetError",
@@ -112,8 +125,11 @@ __all__ = [
     "PathNetwork",
     "PathSampler",
     "RebuiltScene",
+    "SampleDeviation",
     "SceneOutcome",
     "TensorSplit",
+    "TrainedRun",
+    "TrainedRunError",
     "TrainingData",
     "TrainingError",
     "TrainingResult",
@@ -133,11 +149,15 @@ __all__ = [
     "load_expert_paths",
     "load_memorization_data",
     "load_split",
+    "load_trained_run",
     "load_training_data",
     "paths_from_outputs",
+    "paths_through_the_obstacle",
     "paths_of_scenes",
     "rate_with_interval",
     "rebuild_scene",
+    "sample_deviations",
+    "recorded_rates",
     "save_checkpoint",
     "select_device",
     "selection_key",

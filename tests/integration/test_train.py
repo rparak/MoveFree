@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import matplotlib.image
 import numpy as np
 import pytest
 import torch
@@ -465,3 +466,129 @@ def test_model_that_learns_a_few_scenes_by_heart_passes_the_validation_on_them(
     # Learned by heart: the loss is far below that of a model that only generalizes.
     assert metrics["train_loss"]["last_epoch"] < 1e-3 * metrics["train_loss"]["first_epoch"]
     assert metrics["epochs"] == 600
+
+
+def test_picture_of_the_mse_problem_is_made_of_a_scene_chosen_by_the_rule(
+    repo_root: Path, tmp_path: Path, data_dir: Path, offscreen_rendering: None
+) -> None:
+    (dataset_dir,) = data_dir.iterdir()
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+    trained = run_script(
+        repo_root,
+        "train.py",
+        *("--config", str(training_config(tmp_path, dataset_dir.name)), "--name", "model"),
+        *directories,
+    )
+    assert trained.returncode == 0, trained.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    # The classes that the expert found in every validation scene, among all its paths.
+    expert = load_expert_paths(dataset_dir, "validation")
+    classes: dict[int, set[str]] = {}
+    for scene_seed, passages in zip(expert.scene_seeds, expert.passages, strict=True):
+        classes.setdefault(int(scene_seed), set()).add(PASSAGE_NAMES[passages[0]])
+    # Two of the three validation scenes have two classes. In scene 22 the path of this
+    # short training has a link through the box; in scene 20 it has none.
+    assert {seed: sorted(names) for seed, names in classes.items() if len(names) > 1} == {
+        20: ["over", "right"],
+        22: ["left", "under"],
+    }
+    pair, pair_without_a_link_through = sorted(classes[22]), sorted(classes[20])
+    figure_config = tmp_path / "figure.yaml"
+    figure_config.write_text(
+        yaml.safe_dump(
+            {
+                "render": "viz/render.yaml",
+                "expert_classes": pair,
+                "obstacle_opacity": 0.45,
+                "collision_ghost_opacity": 0.5,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    done = run_script(
+        repo_root,
+        "render_mse_problem.py",
+        *("--run", str(run_dir), "--name", "picture", "--config", str(figure_config)),
+        *directories,
+    )
+
+    assert done.returncode == 0, done.stderr
+    (picture_dir,) = (
+        path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_picture")
+    )
+    config = yaml.safe_load((picture_dir / "config.yaml").read_text(encoding="utf-8"))
+    metrics = json.loads((picture_dir / "metrics.json").read_text(encoding="utf-8"))
+    # The run stores the rule and the scene that it chose: the lowest seed that qualifies.
+    assert config["script"] == "render_mse_problem.py"
+    assert config["training_run"] == run_dir.name
+    assert config["rule"] == {
+        "scenes": "the split 'validation' of the dataset; a class is the one label of a scene "
+        "with one obstacle",
+        "expert_classes": pair,
+        "path_of_the_model": "a link whose axis passes through the box",
+        "of_several": "the lowest scene seed",
+    }
+    qualifying = metrics["qualifying_scene_seeds"]
+    scene = metrics["scene"]
+    assert qualifying == sorted(qualifying)
+    assert scene["scene_seed"] == qualifying[0] == 22
+    assert all(set(pair) <= classes[seed] for seed in qualifying)
+    assert set(scene["expert_classes_in_the_scene"]) == classes[scene["scene_seed"]]
+    assert [path["class"] for path in scene["expert_paths_drawn"]] == pair
+    of_model = scene["path_of_the_model"]
+    assert of_model["link_through_obstacle"] is True
+    assert "obstacle" in of_model["reasons"]
+    assert np.array(of_model["waypoints_rad"]).shape == (16, 6)
+    # The scene is one of the selected model's failures in the record of the training.
+    selected = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["selected"]
+    (recorded,) = (
+        record for record in selected["scenes"] if record["scene_seed"] == scene["scene_seed"]
+    )
+    assert recorded["sample_success"] == [False]
+    assert recorded["sample_classes"] == [of_model["class"]]
+    # The picture in the size of the render config, and the plot as a vector file and an image.
+    image = matplotlib.image.imread(picture_dir / scene["image"])
+    assert image.shape[:2] == (720, 1280)
+    assert scene["image"] == f"figures/scene_{scene['scene_seed']:04d}.png"
+    plot = metrics["deviation_plot"]
+    assert plot["files"] == ["figures/deviation.pdf", "figures/deviation.png"]
+    assert all((picture_dir / file).stat().st_size > 0 for file in plot["files"])
+    assert plot["paths"] == len(plot["points"]) == metrics["validation_scenes"] == 3
+    assert plot["below_the_mean_of_the_expert"] == sum(
+        point["deviation"] < point["expert_mean"] for point in plot["points"]
+    )
+    # The paths by the number of classes of the expert in their scene: one class in
+    # scene 21, two in the other two. Both groups add up to all paths.
+    groups = plot["by_expert_classes"]
+    assert [groups[name]["paths"] for name in groups] == [1, 2]
+    assert (
+        sum(group["below_the_mean_of_the_expert"] for group in groups.values())
+        == (plot["below_the_mean_of_the_expert"])
+    )
+    assert [point["expert_classes"] for point in plot["points"]] == [2, 1, 2]
+    # The image has no legend: the run names what its colours stand for.
+    assert [name for name in scene["legend"] if "expert" in name] == [
+        f"path of the expert, {name}" for name in pair
+    ]
+    assert metrics["deviation_from_the_straight_motion"]["all"]["paths"] == 3
+
+    # The classes of the scene in which no link of the model's path passes through the box:
+    # no scene qualifies, and no folder is made.
+    figure_config.write_text(
+        figure_config.read_text(encoding="utf-8").replace(
+            yaml.safe_dump({"expert_classes": pair}),
+            yaml.safe_dump({"expert_classes": pair_without_a_link_through}),
+        ),
+        encoding="utf-8",
+    )
+    assert "over" in figure_config.read_text(encoding="utf-8")
+    refused = run_script(
+        repo_root,
+        "render_mse_problem.py",
+        *("--run", str(run_dir), "--name", "none", "--config", str(figure_config)),
+        *directories,
+    )
+    assert refused.returncode == 1
+    assert "no validation scene qualifies" in refused.stderr
+    assert not any(path.name.endswith("_none") for path in (tmp_path / "runs").iterdir())

@@ -195,6 +195,14 @@ Before a low success rate is read as a property of a model, check the way from t
 python scripts/check_overfit.py --name overfit_mse_development
 ```
 
+The picture of what the baseline does wrong is made from its training run:
+
+```bash
+python scripts/render_mse_problem.py --run runs/<training run> --name mse_problem_development
+```
+
+It draws one validation scene with the path of the baseline and the paths of the expert on the left and on the right of the box, and plots how far the paths of the baseline leave the straight motion against the expert, apart for the scenes in which the expert found one class and for those in which it found several. The scene is chosen by a rule that is stored with the run (`configs/viz/mse_problem.yaml`), not by eye: the expert found both classes there, the path of the baseline has a link through the box, and of such scenes it is the one with the lowest seed.
+
 ## Benchmark a method
 
 `scripts/evaluate.py` gives the planner of a method one query per scene of a scene set, with the time limit of 5 s, and judges every result itself: the path must start at the start, reach the goal and be collision-free for a checker that the evaluation builds, and the timed trajectory is checked for collisions and against the velocity and acceleration limits of the robot. The planning time is the time to the geometric path, by step; the time of the spline and of the time parametrization is reported apart from it. So far the method is RRT-Connect; the learned methods join in later phases.

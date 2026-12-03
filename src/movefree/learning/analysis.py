@@ -182,6 +182,96 @@ def straight_line_deviation(path: np.ndarray) -> float:
     return float(distances.max())
 
 
+@dataclass(frozen=True)
+class SampleDeviation:
+    """How far one path of a model leaves the straight motion, next to the expert in its scene.
+
+    Attributes:
+        scene_seed: Seed of the scene.
+        success: Whether the validation calls the path successful.
+        deviation: Largest distance of the path from the straight joint-space
+            motion between its ends [rad] (``straight_line_deviation``).
+        expert_mean: Mean of that distance over the stored paths of the
+            expert in the scene [rad].
+        expert_smallest: Smallest of them [rad].
+        expert_largest: Largest of them [rad].
+        expert_classes: Number of homotopy classes that the expert found in
+            the scene, among all its stored paths.
+    """
+
+    scene_seed: int
+    success: bool
+    deviation: float
+    expert_mean: float
+    expert_smallest: float
+    expert_largest: float
+    expert_classes: int
+
+
+def sample_deviations(
+    validator: Validator,
+    model: PathSampler,
+    report: ValidationReport,
+    expert_scene_seeds: np.ndarray,
+    expert_paths: np.ndarray,
+) -> tuple[list[SampleDeviation], int]:
+    """Measures how far every sample of a pass leaves the straight motion from start to goal.
+
+    Args:
+        validator: The validator of the pass.
+        model: The model of the pass; it is asked for the same samples again.
+        report: The pass, for the verdict on every sample.
+        expert_scene_seeds: Scene seed of every stored path of the expert,
+            shape ``(n,)``.
+        expert_paths: Those paths as waypoints, shape ``(n, K, dof)`` [rad].
+
+    Returns:
+        The deviation of every sample with finite values, in the order of the
+        pass, and the number of samples that are left out because a value is
+        not finite.
+
+    Raises:
+        AnalysisError: If a scene of the pass has no stored expert path, or
+            one that is on the straight motion itself (its deviation is below
+            ``STRAIGHT_MOTION_DEVIATION``), or one with a value that is not
+            finite.
+    """
+    of_expert = np.array([straight_line_deviation(path) for path in expert_paths])
+    deviations = []
+    not_finite = 0
+    for (scene_seed, _, paths), outcome in zip(
+        validator.sampled_paths(model), report.scenes, strict=True
+    ):
+        in_scene = of_expert[np.asarray(expert_scene_seeds) == scene_seed]
+        if not np.all(np.isfinite(in_scene)):
+            raise AnalysisError(
+                f"scene seed {scene_seed}: the deviation of a path cannot be compared with the "
+                "expert, which has a stored path there with a value that is not finite"
+            )
+        if not len(in_scene) or in_scene.min() < STRAIGHT_MOTION_DEVIATION:
+            raise AnalysisError(
+                f"scene seed {scene_seed}: the deviation of a path cannot be compared with the "
+                "expert, which has no stored path there or one on the straight motion itself "
+                f"(a deviation below {STRAIGHT_MOTION_DEVIATION} rad)"
+            )
+        for path, success in zip(paths, outcome.sample_success, strict=True):
+            if not np.all(np.isfinite(path)):
+                not_finite += 1
+                continue
+            deviations.append(
+                SampleDeviation(
+                    scene_seed=scene_seed,
+                    success=success,
+                    deviation=straight_line_deviation(path),
+                    expert_mean=float(in_scene.mean()),
+                    expert_smallest=float(in_scene.min()),
+                    expert_largest=float(in_scene.max()),
+                    expert_classes=len(outcome.expert_classes),
+                )
+            )
+    return deviations, not_finite
+
+
 def summarize_deviations(
     validator: Validator,
     model: PathSampler,
@@ -204,15 +294,16 @@ def summarize_deviations(
         expert_paths: Those paths as waypoints, shape ``(n, K, dof)`` [rad].
 
     Returns:
-        JSON-serializable statistics for all samples with finite values, for
-        the successful and for the failed ones: their number; the minimum,
-        quartiles and maximum of their deviation [rad], of its ratio to the
-        mean deviation of the stored expert paths of the same scene, and of
-        its ratio to the smallest deviation among them; and the number of
-        samples that deviate less than every expert path of their scene.
-        ``expert`` holds the same statistics of the deviation of all stored
-        expert paths [rad], and ``samples_left_out_as_not_finite`` the number
-        of samples that have no deviation. Statistics of no path are ``None``.
+        JSON-serializable statistics for all samples with finite values
+        (``sample_deviations``), for the successful and for the failed ones:
+        their number; the minimum, quartiles and maximum of their deviation
+        [rad], of its ratio to the mean deviation of the stored expert paths
+        of the same scene, and of its ratio to the smallest deviation among
+        them; and the number of samples that deviate less than every expert
+        path of their scene. ``expert`` holds the same statistics of the
+        deviation of all stored expert paths [rad], and
+        ``samples_left_out_as_not_finite`` the number of samples that have no
+        deviation. Statistics of no path are ``None``.
 
     Raises:
         AnalysisError: If a scene of the pass has no stored expert path, or
@@ -220,42 +311,23 @@ def summarize_deviations(
             ``STRAIGHT_MOTION_DEVIATION``), or one with a value that is not
             finite.
     """
+    deviations, not_finite = sample_deviations(
+        validator, model, report, expert_scene_seeds, expert_paths
+    )
     of_expert = np.array([straight_line_deviation(path) for path in expert_paths])
-    records: dict[str, list[tuple[float, float, float]]] = {
-        "all": [],
-        "successful": [],
-        "failed": [],
-    }
-    not_finite = 0
-    for (scene_seed, _, paths), outcome in zip(
-        validator.sampled_paths(model), report.scenes, strict=True
-    ):
-        in_scene = of_expert[np.asarray(expert_scene_seeds) == scene_seed]
-        if not np.all(np.isfinite(in_scene)):
-            raise AnalysisError(
-                f"scene seed {scene_seed}: the deviation of a path cannot be compared with the "
-                "expert, which has a stored path there with a value that is not finite"
-            )
-        if not len(in_scene) or in_scene.min() < STRAIGHT_MOTION_DEVIATION:
-            raise AnalysisError(
-                f"scene seed {scene_seed}: the deviation of a path cannot be compared with the "
-                "expert, which has no stored path there or one on the straight motion itself "
-                f"(a deviation below {STRAIGHT_MOTION_DEVIATION} rad)"
-            )
-        for path, success in zip(paths, outcome.sample_success, strict=True):
-            if not np.all(np.isfinite(path)):
-                not_finite += 1
-                continue
-            record = (straight_line_deviation(path), float(in_scene.mean()), float(in_scene.min()))
-            records["all"].append(record)
-            records["successful" if success else "failed"].append(record)
     summary: dict[str, Any] = {
         "expert": {"paths": len(of_expert), "deviation_rad": _quartiles(of_expert)},
         "samples_left_out_as_not_finite": not_finite,
     }
-    for name, group in records.items():
-        values = np.array(group).reshape(len(group), 3)
-        deviation, mean, smallest = values[:, 0], values[:, 1], values[:, 2]
+    groups = {
+        "all": list(deviations),
+        "successful": [sample for sample in deviations if sample.success],
+        "failed": [sample for sample in deviations if not sample.success],
+    }
+    for name, group in groups.items():
+        deviation = np.array([sample.deviation for sample in group])
+        mean = np.array([sample.expert_mean for sample in group])
+        smallest = np.array([sample.expert_smallest for sample in group])
         summary[name] = {
             "paths": len(group),
             "deviation_rad": _quartiles(deviation),
@@ -264,6 +336,94 @@ def summarize_deviations(
             "below_every_expert_path": int(np.sum(deviation < smallest)),
         }
     return summary
+
+
+@dataclass(frozen=True, eq=False)
+class BlockedPath:
+    """The one path of a model in a scene, with a link through the obstacle on its way.
+
+    Attributes:
+        scene_seed: Seed of the scene.
+        scene: The scene, rebuilt from its encoding, with its checker.
+        path: The path of the model, shape ``(K, dof)`` [rad].
+        path_class: Homotopy class of the path, as the validation labels it.
+        expert_classes: The classes that the expert found in the scene.
+        diagnosis: Why the path fails.
+        through: The dense samples of the path at which the axis of a link
+            passes through an obstacle, in their order, shape ``(n, dof)``
+            with ``n >= 1`` [rad].
+    """
+
+    scene_seed: int
+    scene: RebuiltScene
+    path: np.ndarray
+    path_class: str
+    expert_classes: tuple[str, ...]
+    diagnosis: PathDiagnosis
+    through: np.ndarray
+
+
+def paths_through_the_obstacle(
+    validator: Validator,
+    model: PathSampler,
+    report: ValidationReport,
+    expert_classes: Sequence[str],
+) -> list[BlockedPath]:
+    """Finds the scenes in which a model with one path per scene sends a link through the box.
+
+    A scene qualifies if the expert found every class of ``expert_classes``
+    there, among all its stored paths, and the path of the model has a
+    configuration at which the axis of a link passes through an obstacle: the
+    deepest kind of collision, and what the mean of two ways around a box
+    looks like. The classes are those of scenes with one obstacle, where a
+    class is one label; the class of a scene with several obstacles is named
+    by all its labels and matches no single one, so such a scene never
+    qualifies.
+
+    Args:
+        validator: The validator of the pass.
+        model: The model of the pass, which returns one path per scene; it is
+            asked for the same paths again.
+        report: The pass.
+        expert_classes: Names of the homotopy classes that the expert must
+            have found in the scene, for example ``left`` and ``right``.
+
+    Returns:
+        The scenes that qualify, ordered by scene seed.
+
+    Raises:
+        AnalysisError: If the model returns another number of paths than one
+            for a scene.
+    """
+    wanted = set(expert_classes)
+    found = []
+    for (scene_seed, scene, paths), outcome in zip(
+        validator.sampled_paths(model), report.scenes, strict=True
+    ):
+        if len(paths) != 1:
+            raise AnalysisError(
+                f"scene seed {scene_seed}: the model returns {len(paths)} paths; the scenes "
+                "are chosen for a model with one path per scene"
+            )
+        if not wanted <= set(outcome.expert_classes):
+            continue
+        diagnosis = diagnose_path(paths[0], scene)
+        if not diagnosis.link_through_obstacle:
+            continue
+        dense = scene.checker.path_configurations(paths[0])
+        through = np.array([q for q in dense if scene.checker.clearances(q).link_through_obstacle])
+        found.append(
+            BlockedPath(
+                scene_seed=scene_seed,
+                scene=scene,
+                path=paths[0],
+                path_class=outcome.sample_classes[0],
+                expert_classes=outcome.expert_classes,
+                diagnosis=diagnosis,
+                through=through,
+            )
+        )
+    return found
 
 
 def check_inputs(

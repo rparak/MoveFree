@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import json
 import logging
 import sys
 from pathlib import Path
@@ -56,37 +55,21 @@ from typing import Any
 
 import numpy as np
 import torch
-import yaml
 
-from movefree.bench.runs import (
-    CONFIG_FILE,
-    METRICS_FILE,
-    RunError,
-    create_run,
-    stored_git_state,
-    write_json,
-)
-from movefree.config import (
-    CollisionConfig,
-    ModelAnalysisConfig,
-    RobotConfig,
-    TrainingConfig,
-    from_dict,
-    load_config,
-    to_data,
-)
+from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
+from movefree.config import ModelAnalysisConfig, load_config, to_data
 from movefree.learning import (
+    CHECKPOINTS,
     PASS_STEPS,
-    RATE_NAMES,
     AnalysisError,
     ValidationReport,
     Validator,
     check_inputs,
     diagnose_pass,
     first_scenes,
-    load_checkpoint,
     load_expert_paths,
     load_split,
+    load_trained_run,
     paths_of_scenes,
     summarize_deviations,
     summarize_failures,
@@ -98,39 +81,7 @@ CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 DATA_DIR = REPO_ROOT / "data"
 ANALYSIS_CONFIG = CONFIGS_DIR / "analysis" / "model.yaml"
-# The stored models of a training run, and where its metrics record their validation.
-CHECKPOINTS = {
-    "selected": ("checkpoint.pt", "selected"),
-    "last": ("checkpoint_last.pt", "last_epoch"),
-}
-
 logger = logging.getLogger("analyze_model")
-
-
-def recorded_rates(metrics_of_run: dict[str, Any], record: str, epoch: int) -> dict[str, float]:
-    """Reads the validation rates that a training run recorded for one of its stored models.
-
-    Args:
-        metrics_of_run: The ``metrics.json`` of the training run.
-        record: Where it records the model: ``selected`` or ``last_epoch``.
-        epoch: The epoch that the checkpoint of the model names.
-
-    Returns:
-        The three rates of the validation pass of that model.
-
-    Raises:
-        AnalysisError: If the record is of another epoch than the checkpoint:
-            the file is not the model that the record describes.
-    """
-    recorded = metrics_of_run[record]
-    if recorded["epoch"] != epoch:
-        raise AnalysisError(
-            f"the checkpoint holds the model of epoch {epoch}, the record {record!r} of its "
-            f"run is that of epoch {recorded['epoch']}"
-        )
-    # The record of the selected epoch holds its full validation, that of the last epoch
-    # its rates; both name the three rates.
-    return {name: recorded["validation"][name] for name in RATE_NAMES}
 
 
 def check_times(validator: Validator) -> dict[str, Any]:
@@ -227,24 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     torch.use_deterministic_algorithms(True)
     try:
         analysis = load_config(args.config, ModelAnalysisConfig)
-        checkpoint_file, recorded_under = CHECKPOINTS[args.checkpoint]
-        if not (args.run / METRICS_FILE).is_file():
-            raise AnalysisError(f"{args.run} is not a finished run: {METRICS_FILE} is missing")
-        stored = yaml.safe_load((args.run / CONFIG_FILE).read_text(encoding="utf-8"))
-        metrics_of_run = json.loads((args.run / METRICS_FILE).read_text(encoding="utf-8"))
-        needed = ("training", "robot", "collision")
-        if (
-            not isinstance(stored, dict)
-            or stored.get("script") != "train.py"
-            or any(key not in stored for key in needed)
-            or recorded_under not in metrics_of_run
-        ):
-            raise AnalysisError(f"{args.run} is not a run of scripts/train.py")
-        training = from_dict(TrainingConfig, stored["training"], source=str(args.run))
-        robot = from_dict(RobotConfig, stored["robot"], source=str(args.run))
-        collision = from_dict(CollisionConfig, stored["collision"], source=str(args.run))
-        checkpoint = load_checkpoint(args.run / checkpoint_file, torch.device("cpu"))
-        recorded = recorded_rates(metrics_of_run, recorded_under, checkpoint.epoch)
+        trained = load_trained_run(args.run, args.checkpoint)
+        training, robot, collision = trained.training, trained.robot, trained.collision
+        checkpoint, recorded = trained.checkpoint, dict(trained.recorded)
         dataset_dir = args.data_dir / training.data.dataset
         validation_expert = load_expert_paths(dataset_dir, training.data.validation_split)
         # The same paths as waypoints, for how far they leave the straight motion.
@@ -280,13 +216,11 @@ def main(argv: list[str] | None = None) -> int:
             "script": Path(__file__).name,
             "analysis": to_data(analysis),
             "training_run": args.run.name,
-            "training_run_commit": stored_git_state(args.run).commit,
-            "training": stored["training"],
-            "robot": stored["robot"],
-            "collision": stored["collision"],
+            "training_run_commit": trained.commit,
+            **trained.stored,
             "dataset": {"name": training.data.dataset, "content_hash": checkpoint.dataset_version},
             "model": {
-                "checkpoint": checkpoint_file,
+                "checkpoint": trained.checkpoint_file,
                 "epoch": checkpoint.epoch,
                 "validation": dict(checkpoint.validation),
                 "git_commit": checkpoint.git_commit,
@@ -296,8 +230,8 @@ def main(argv: list[str] | None = None) -> int:
             "torch_threads": torch.get_num_threads(),
         }
         run_dir = create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT)
-    # Config, checkpoint, robot model and dataset errors are ValueErrors.
-    except (OSError, RunError, AnalysisError, yaml.YAMLError, ValueError) as err:
+    # Config, checkpoint, training run, robot model and dataset errors are ValueErrors.
+    except (OSError, RunError, AnalysisError, ValueError) as err:
         logger.error("error: %s", err)
         return 1
 

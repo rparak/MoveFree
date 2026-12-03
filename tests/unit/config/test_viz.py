@@ -11,6 +11,7 @@ import pytest
 
 from movefree.config import (
     ConfigError,
+    MseProblemFigureConfig,
     PlaybackConfig,
     ReadmeAssetsConfig,
     RenderConfig,
@@ -260,3 +261,42 @@ def luminance(color: str) -> float:
         for channel in hex_to_rgb(color)
     ]
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def mse_problem(**changes: object) -> dict:
+    return {
+        "render": "viz/render.yaml",
+        "expert_classes": ["left", "right"],
+        "obstacle_opacity": 0.45,
+        "collision_ghost_opacity": 0.5,
+    } | changes
+
+
+def test_shipped_figure_of_the_mse_problem_chooses_its_scene_by_left_and_right(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+
+    config = load_config(configs / "viz" / "mse_problem.yaml", MseProblemFigureConfig)
+
+    # The rule of the owner: a scene in which the expert passes the box on both sides.
+    assert config.expert_classes == ("left", "right")
+    assert (configs / config.render).is_file()
+    # The box is see-through, so the path inside it is seen.
+    assert 0.0 < config.obstacle_opacity < 1.0
+    assert from_dict(MseProblemFigureConfig, to_data(config)) == config
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"expert_classes": ["left"]}, "at least 2 different classes"),
+        ({"expert_classes": ["left", "left"]}, "at least 2 different classes"),
+        ({"expert_classes": ["left", "middle"]}, "of left, right, over, under, got"),
+        ({"obstacle_opacity": 1.5}, "obstacle_opacity must lie within"),
+        ({"collision_ghost_opacity": -0.1}, "collision_ghost_opacity must lie within"),
+    ],
+)
+def test_invalid_figure_of_the_mse_problem_is_rejected(changes: dict, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(MseProblemFigureConfig, mse_problem(**changes))

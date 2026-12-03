@@ -268,26 +268,3 @@ def test_paths_of_a_model_are_compared_with_the_expert_by_how_far_they_leave_the
     assert of_straight["all"]["ratio_to_the_mean_of_the_expert"]["max"] == pytest.approx(0.0)
     assert of_straight["all"]["below_every_expert_path"] == 6
     assert of_straight["successful"]["paths"] == 0
-
-
-def test_rates_of_a_stored_model_are_read_from_its_own_record(script: ModuleType) -> None:
-    rates = {"any_of_n_success": 0.5, "per_sample_success": 0.25, "class_coverage": 0.4}
-    other = {"any_of_n_success": 0.3, "per_sample_success": 0.3, "class_coverage": 0.2}
-    metrics = {
-        # The selected epoch with its full validation, the last one with its rates.
-        "selected": {"epoch": 60, "validation": rates | {"scenes": 100, "classes": {}}},
-        "last_epoch": {"epoch": 300, "validation": other},
-    }
-
-    assert script.recorded_rates(metrics, "selected", 60) == rates
-    assert script.recorded_rates(metrics, "last_epoch", 300) == other
-    # The two stored models of a run, each with its file and its record.
-    assert script.CHECKPOINTS == {
-        "selected": ("checkpoint.pt", "selected"),
-        "last": ("checkpoint_last.pt", "last_epoch"),
-    }
-    # A checkpoint of another epoch than its record is not the model that was recorded.
-    with pytest.raises(AnalysisError, match="epoch 300, the record 'selected' .* epoch 60"):
-        script.recorded_rates(metrics, "selected", 300)
-    with pytest.raises(AnalysisError, match="epoch 60, the record 'last_epoch' .* epoch 300"):
-        script.recorded_rates(metrics, "last_epoch", 60)
