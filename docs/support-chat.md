@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. Step 4, the picture of the MSE problem, is next and waits for the owner, who asked for the MSE numbers on the validation set and for checks of the pipeline first (see "Validation of the MSE baseline"); the checks found no fault of the pipeline. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. `main` already holds the first part of the phase: the owner merged pull request #3 on 2 December with the branch at `3f2f02d` (steps 1 and 2 and one WIP status commit), as the merge commit `8280a8f`. The rest of the phase reaches `main` through pull request #4, a draft that is merged only at the end of the phase (see "Pull requests of phase 3"). The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. Step 4, the picture of the MSE problem, is next and waits for the owner, who asked for the MSE numbers on the validation set and for checks of the pipeline first (see "Validation of the MSE baseline"); the checks found no fault of the pipeline. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
 
 ### Phases
 
@@ -43,7 +43,7 @@ Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on th
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
-| 3. IL models | in progress | branch `phase-3-il-models`; the decisions and the plan of the phase are recorded; steps 1 to 3 of 7 are done (training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection), step 4 is next; the changed CI workflow runs when the owner pushes the branch |
+| 3. IL models | in progress | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through the draft pull request #4; the decisions and the plan of the phase are recorded; steps 1 to 3 of 7 are done (training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection), step 4 is next; CI runs on every push and, through pull request #4, with the integration tests |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
@@ -77,7 +77,7 @@ Notes of the session, not part of the owner's plan:
 - Carried over from the status before this plan: the final test and OOD sets start at scene seed 100,000 and are not generated yet, and the baseline evaluation is to be repeated on a quiet machine before its times are used for C2.
 - `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`) and no place for the shared metrics module; it is updated with the steps that add the files.
 
-- Owner: decide on step 4 after the numbers of step 3 ("Validation of the MSE baseline"); confirm the points of step 3 under "Open points"; push the commits since `3f2f02d`.
+- Owner: decide on step 4 after the numbers of step 3 ("Validation of the MSE baseline"); confirm the points of step 3 under "Open points"; push `1c405b6` and the docs commit after it (the commits up to `2fd431f` are pushed).
 - For step 5, from the review of step 2: the loop calls `model.loss(inputs, targets)` without a generator, so the CVAE needs a seeded source of its latent noise (a generator on the CPU cannot draw on mps or cuda); its validation loss must not depend on a fresh draw; an epoch record has one loss, while the check for posterior collapse needs the reconstruction error and the KL term apart; `train` and `Checkpoint` are annotated for the MSE baseline.
 
 ### Known issues
@@ -192,3 +192,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-02 – Before step 4: an overfit check, the last-epoch model, the deviation from the straight motion
 - 2026-12-02 – The judge of the benchmark checks the waypoints of a path before its segments
 - 2026-12-03 – An expert path is on the straight motion below a deviation of 1e-9 rad
+- 2026-12-03 – Phase 3 reaches main in two parts; a draft pull request runs the integration tests on every push
