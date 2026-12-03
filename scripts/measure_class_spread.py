@@ -49,10 +49,11 @@ from movefree.config import (
     to_data,
 )
 from movefree.learning import (
+    TARGET_CHECKS_DIR,
     AnalysisError,
     PairOutcome,
     average_pairs,
-    check_targets,
+    check_targets_once,
     load_split,
     summarize_pairs,
 )
@@ -130,8 +131,12 @@ def main(argv: list[str] | None = None) -> int:
             for name in config.splits
         }
         # Every target is valid itself, so a mean that fails is lost by averaging.
-        for name, split in splits.items():
-            check_targets(split, name, robot, collision, REPO_ROOT)
+        checks = {
+            name: check_targets_once(
+                split, name, robot, collision, REPO_ROOT, args.data_dir / TARGET_CHECKS_DIR
+            )
+            for name, split in splits.items()
+        }
         version = next(iter(splits.values())).dataset_version
         resolved = {
             "script": Path(__file__).name,
@@ -169,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
         "splits": {name: summary_of(pairs) for name, pairs in outcomes.items()},
         ALL_SPLITS: summary_of(everything),
         "time_s": time.perf_counter() - started,
+        # Whether the targets were checked in this run or a record of the same check was found.
+        "target_checks": {
+            name: {"key": check.key, "reused": check.reused} for name, check in checks.items()
+        },
         "pairs": [pair_record(name, pair) for name, pairs in outcomes.items() for pair in pairs],
     }
     write_json(run_dir / METRICS_FILE, metrics)

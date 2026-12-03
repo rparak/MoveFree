@@ -22,7 +22,11 @@ selection) and, last, ``metrics.json``: the losses
 of every epoch, the rates of every validation pass, the full validation of
 the selected model with the outcome of every scene, and the times. An existing
 run is never overwritten. The data is loaded and checked before the folder is
-made, so a dataset that fails its check leaves no run behind.
+made, so a dataset that fails its check leaves no run behind. A check that
+passes leaves a record in ``<data directory>/target_checks/``, named by a hash
+of everything its result depends on (the paths, the configs, the robot model,
+the code), and a later run with the same key does not check again;
+``metrics.json`` says for each split whether its check was reused.
 
 A run on the CPU is deterministic: the initial weights, the order of the
 batches, the noise of the latent variable of a CVAE and the samples of the
@@ -60,6 +64,7 @@ import torch
 from movefree.bench.runs import METRICS_FILE, RunError, create_run, git_state, write_json
 from movefree.config import CollisionConfig, RobotConfig, TrainingConfig, load_config, to_data
 from movefree.learning import (
+    TARGET_CHECKS_DIR,
     DeviceError,
     EpochRecord,
     PathModel,
@@ -165,7 +170,15 @@ def main(argv: list[str] | None = None) -> int:
         collision = load_config(CONFIGS_DIR / training.collision, CollisionConfig)
         device = select_device(training.device)
         started = time.perf_counter()
-        data = load_training_data(training.data, args.data_dir, robot, collision, REPO_ROOT, device)
+        data = load_training_data(
+            training.data,
+            args.data_dir,
+            robot,
+            collision,
+            REPO_ROOT,
+            device,
+            cache_dir=args.data_dir / TARGET_CHECKS_DIR,
+        )
         loading_time = time.perf_counter() - started
         paths = {
             name: {
@@ -201,7 +214,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     with (run_dir / DATASET_VERSION_FILE).open("x", encoding="utf-8") as file:
         file.write(f"{data.dataset_version}\n{training.data.dataset}\n")
+    checks = {
+        name: {"key": check.key, "reused": check.reused}
+        for name, check in data.target_checks.items()
+    }
     logger.info("data: %s, loaded and checked in %.1f s", paths, loading_time)
+    logger.info("target checks: %s", checks)
 
     model = build_model(training, data.normalization, device)
     validation_times: list[float] = []
@@ -284,6 +302,8 @@ def main(argv: list[str] | None = None) -> int:
         training_time=training_time,
         validation_times=validation_times,
     )
+    # Whether the targets were checked in this run or a record of the same check was found.
+    metrics["target_checks"] = checks
     write_json(run_dir / METRICS_FILE, metrics)
     selected = metrics["selected"]
     logger.info(

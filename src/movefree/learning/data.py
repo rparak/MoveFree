@@ -23,6 +23,11 @@ The sine and cosine of its yaw and the presence flag stay as they are, and an
 empty slot stays all zeros and is never divided by anything. A value that
 does not vary in the training data is only shifted.
 
+The check of the targets is the slow part of loading. Its result can be kept
+in a cache directory (``check_targets_once``): a record per check, named by a
+key that holds everything the result depends on, so that a later run with the
+same paths, configs, robot model and code does not check again.
+
 Units: angles in radians, lengths in meters. Arrays are float64; tensors are
 float32, which is what a model computes in.
 """
@@ -30,8 +35,15 @@ float32, which is what a model computes in.
 from __future__ import annotations
 
 import dataclasses
+import datetime
+import functools
+import hashlib
+import json
 import math
-from collections.abc import Sequence
+import os
+import tempfile
+import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,8 +51,15 @@ import mujoco
 import numpy as np
 import torch
 
+import movefree
 from movefree.collision import CollisionChecker
-from movefree.config import MAX_OBSTACLES, CollisionConfig, RobotConfig, TrainingDataConfig
+from movefree.config import (
+    MAX_OBSTACLES,
+    CollisionConfig,
+    RobotConfig,
+    TrainingDataConfig,
+    to_data,
+)
 from movefree.learning.dataset import (
     DatasetError,
     DatasetSplit,
@@ -60,8 +79,19 @@ from movefree.scenes import (
     encoding_size,
 )
 
+TARGET_CHECKS_DIR = "target_checks"
+"""Name of the folder in the data directory that holds the records of passed target checks."""
+
+TARGET_CHECK_FORMAT = 1
+"""Version of what a key of a target check is made of; part of the key."""
+
 # Failed targets that an error names; their number is always given.
 _NAMED_FAILURES = 5
+# The libraries whose version is part of the key of a target check, as they are
+# imported: the collision distances come from MuJoCo, the arithmetic of a check from NumPy.
+_KEY_LIBRARIES = (("mujoco", mujoco), ("numpy", np))
+_SOURCE_PATTERN = "*.py"
+_PARTIAL_SUFFIX = ".partial"
 # Values of a column that are this many steps of float64 apart, at their size, or
 # closer, differ by rounding only: the column counts as one that does not vary.
 _ROUNDING_STEPS = 16
@@ -217,6 +247,20 @@ class TensorSplit:
     targets: torch.Tensor
 
 
+@dataclass(frozen=True)
+class TargetCheck:
+    """How the targets of a split were found to pass their check.
+
+    Attributes:
+        key: The key of the check: a hash of everything its result depends on.
+        reused: True if a record of an earlier check with this key was found
+            and the targets were not checked again.
+    """
+
+    key: str
+    reused: bool
+
+
 @dataclass(frozen=True, eq=False)
 class TrainingData:
     """Everything a training run reads from its dataset.
@@ -231,6 +275,9 @@ class TrainingData:
             the lengths of its paths.
         normalization: The normalization, fitted to the training paths.
         dataset_version: Content hash of the dataset.
+        target_checks: For every split that was loaded with a cache
+            directory, by its name: the key of the check of its targets and
+            whether the result was reused. Empty without a cache directory.
     """
 
     train: TensorSplit
@@ -238,6 +285,7 @@ class TrainingData:
     validation_expert: ExpertPaths
     normalization: Normalization
     dataset_version: str
+    target_checks: Mapping[str, TargetCheck] = dataclasses.field(default_factory=dict)
 
 
 @dataclass(frozen=True, eq=False)
@@ -445,6 +493,175 @@ def check_targets(
         )
 
 
+@functools.cache
+def code_fingerprint() -> str:
+    """A hash of the source code of this package, as it is installed.
+
+    Returns:
+        The SHA-256 hash of every Python file of the package ``movefree``,
+        by its path within the package and its content. Any change of the
+        code changes it, also one that the check of the targets does not
+        depend on: a record of a check is reused by the same code only.
+
+    Raises:
+        DatasetError: If the package has no source files, as an installation
+            of compiled files only: there is nothing to take a hash of.
+    """
+    package = Path(movefree.__file__).resolve().parent
+    sources = sorted(package.rglob(_SOURCE_PATTERN))
+    if not sources:
+        raise DatasetError(f"the package in {package} has no source files to take a hash of")
+    digest = hashlib.sha256()
+    for path in sources:
+        digest.update(path.relative_to(package).as_posix().encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def target_check_key(
+    split: DatasetSplit, robot: RobotConfig, collision: CollisionConfig, root: Path
+) -> str:
+    """The key of the check of the targets of some paths: everything its result depends on.
+
+    Args:
+        split: The paths, with their targets of K waypoints.
+        robot: Robot config.
+        collision: Parameters of the collision checker of the evaluation.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+
+    Returns:
+        A SHA-256 hash of: the inputs and the targets of the paths, with
+        their shapes, which stand for the dataset, the split, the number of
+        waypoints, the selection of the paths and the share of the scenes;
+        the collision and the robot config; the robot model as MuJoCo
+        compiles it for a scene without an obstacle, serialized, which holds
+        what was read from the model file and from every file that it
+        includes, wherever they lie; the versions of MuJoCo and NumPy that are
+        imported; and the source code of this package (``code_fingerprint``).
+        Not part of it: the name of the split and the seeds and labels of the
+        paths, which do not enter a verdict.
+
+    Raises:
+        DatasetError: If the robot model cannot be loaded.
+    """
+    digest = hashlib.sha256()
+
+    def add(name: str, content: bytes) -> None:
+        # Name and length before the content: no two lists of parts give the same bytes.
+        digest.update(f"{name}:{len(content)}:".encode())
+        digest.update(content)
+
+    add("format", str(TARGET_CHECK_FORMAT).encode())
+    for name in ("inputs", "targets"):
+        values = np.ascontiguousarray(getattr(split, name), dtype=np.float64)
+        add(f"{name}_shape", json.dumps(values.shape).encode())
+        add(name, values.tobytes())
+    for name, config in (("collision", collision), ("robot", robot)):
+        add(name, json.dumps(to_data(config), sort_keys=True).encode())
+    try:
+        # The model that a check is made with, but for the obstacles, which are in the inputs.
+        model = build_scene_model(robot, (), root)
+    except ValueError as err:
+        raise DatasetError(f"cannot read the robot model: {err}") from err
+    compiled = np.empty(mujoco.mj_sizeModel(model), dtype=np.uint8)
+    mujoco.mj_saveModel(model, None, compiled)
+    add("model", compiled.tobytes())
+    for name, library in _KEY_LIBRARIES:
+        add(name, library.__version__.encode())
+    add("code", code_fingerprint().encode())
+    return digest.hexdigest()
+
+
+def check_targets_once(
+    split: DatasetSplit,
+    name: str,
+    robot: RobotConfig,
+    collision: CollisionConfig,
+    root: Path,
+    cache_dir: Path,
+) -> TargetCheck:
+    """Checks the targets of a split unless a record says that this very check has passed.
+
+    The record of a check is the file ``<key>.json`` in the cache directory,
+    with the key of ``target_check_key``. Only a check that passes leaves a
+    record; a split with a target that fails is checked, and refused, every
+    time. A record that cannot be read, or is that of another key, counts as
+    missing and is replaced.
+
+    Args:
+        split: The paths, with their targets of K waypoints.
+        name: Name of the split, for the error message and the record.
+        robot: Robot config.
+        collision: Parameters of the collision checker of the evaluation.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+        cache_dir: Directory of the records; it is created if it is missing.
+
+    Returns:
+        The key of the check and whether a record was reused.
+
+    Raises:
+        DatasetError: If a target fails (``check_targets``), the robot model
+            cannot be loaded, or the cache directory or the record cannot be
+            written.
+    """
+    key = target_check_key(split, robot, collision, root)
+    cache_dir = Path(cache_dir)
+    record_file = cache_dir / f"{key}.json"
+    if _has_record(record_file, key):
+        return TargetCheck(key, reused=True)
+    try:
+        # Before the check: a directory that cannot be written to is found at once.
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as err:
+        raise DatasetError(
+            f"cannot make the directory {cache_dir} for target checks: {err}"
+        ) from err
+    started = time.perf_counter()
+    check_targets(split, name, robot, collision, root)
+    record = {
+        "key": key,
+        "format": TARGET_CHECK_FORMAT,
+        # The split and the dataset of the first check with this key; the same paths
+        # under another name reuse the record.
+        "split": name,
+        "dataset_version": split.dataset_version,
+        "targets": len(split.targets),
+        "waypoints": int(split.targets.shape[1]),
+        "safety_margin": collision.safety_margin,
+        "robot": robot.name,
+        "code": code_fingerprint(),
+        "checked_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "check_time_s": time.perf_counter() - started,
+    }
+    partial = None
+    try:
+        # A file of its own name, so that two runs that finish the same check at once do
+        # not write into each other; then in one step, so that no run reads half a record.
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=cache_dir, suffix=_PARTIAL_SUFFIX, delete=False
+        ) as file:
+            partial = Path(file.name)
+            file.write(json.dumps(record, indent=2) + "\n")
+        os.replace(partial, record_file)
+    except OSError as err:
+        if partial is not None:
+            partial.unlink(missing_ok=True)
+        # The targets passed; another run may have left the record in the meantime.
+        if not _has_record(record_file, key):
+            raise DatasetError(
+                f"cannot write the record of a target check to {record_file}: {err}"
+            ) from err
+    return TargetCheck(key, reused=False)
+
+
+def _has_record(record_file: Path, key: str) -> bool:
+    """Whether a file is the readable record of the check with a key."""
+    try:
+        return json.loads(record_file.read_text(encoding="utf-8")).get("key") == key
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def load_training_data(
     config: TrainingDataConfig,
     data_dir: Path,
@@ -452,6 +669,7 @@ def load_training_data(
     collision: CollisionConfig,
     root: Path,
     device: torch.device,
+    cache_dir: Path | None = None,
 ) -> TrainingData:
     """Loads the data of a training run.
 
@@ -463,6 +681,8 @@ def load_training_data(
             the check of the targets.
         root: Directory that ``robot.mjcf_path`` is relative to.
         device: Device that the tensors are put on.
+        cache_dir: Directory of the records of passed target checks
+            (``check_targets_once``), or ``None`` to check every time.
 
     Returns:
         The training and the validation paths with their tensors, and the
@@ -474,6 +694,7 @@ def load_training_data(
     """
     dataset_dir = Path(data_dir) / config.dataset
     splits = {}
+    checks: dict[str, TargetCheck] = {}
     for name in (config.train_split, config.validation_split):
         split = load_split(
             dataset_dir, name, waypoints=config.waypoints, selection=config.selection
@@ -482,7 +703,10 @@ def load_training_data(
             split = first_scenes(split, config.train_scene_fraction)
         if not len(split.targets):
             raise DatasetError(f"the split {name!r} of {dataset_dir} has no path")
-        check_targets(split, name, robot, collision, root)
+        if cache_dir is None:
+            check_targets(split, name, robot, collision, root)
+        else:
+            checks[name] = check_targets_once(split, name, robot, collision, root, cache_dir)
         splits[name] = split
     train, validation = splits[config.train_split], splits[config.validation_split]
     normalization = Normalization.fit(train)
@@ -492,6 +716,7 @@ def load_training_data(
         validation_expert=load_expert_paths(dataset_dir, config.validation_split),
         normalization=normalization,
         dataset_version=train.dataset_version,
+        target_checks=checks,
     )
 
 
@@ -505,6 +730,7 @@ def load_memorization_data(
     *,
     scenes: int,
     expert_classes: int,
+    cache_dir: Path | None = None,
 ) -> TrainingData:
     """Loads the data of a memorization check: a few training scenes, validated on themselves.
 
@@ -527,6 +753,8 @@ def load_memorization_data(
         scenes: Number of scenes, at least 1.
         expert_classes: Number of classes that the expert found in each of
             them, at least 1.
+        cache_dir: Directory of the records of passed target checks
+            (``check_targets_once``), or ``None`` to check every time.
 
     Returns:
         The data, with the same paths for training and validation.
@@ -558,7 +786,13 @@ def load_memorization_data(
             f"the expert found {expert_classes} class(es), {scenes} are asked for"
         )
     paths = _of_scenes(split, seeds[:scenes])
-    check_targets(paths, config.train_split, robot, collision, root)
+    checks: dict[str, TargetCheck] = {}
+    if cache_dir is None:
+        check_targets(paths, config.train_split, robot, collision, root)
+    else:
+        checks[config.train_split] = check_targets_once(
+            paths, config.train_split, robot, collision, root, cache_dir
+        )
     normalization = Normalization.fit(paths)
     tensors = _tensors(paths, normalization, device)
     return TrainingData(
@@ -567,6 +801,7 @@ def load_memorization_data(
         validation_expert=paths_of_scenes(expert, seeds[:scenes]),
         normalization=normalization,
         dataset_version=paths.dataset_version,
+        target_checks=checks,
     )
 
 

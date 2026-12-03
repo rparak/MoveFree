@@ -12,7 +12,13 @@ import pytest
 import torch
 
 from movefree.config import CollisionConfig, TrainingConfig, load_config, to_data
-from movefree.learning import EpochRecord, SceneOutcome, TrainingResult, ValidationReport
+from movefree.learning import (
+    EpochRecord,
+    SceneOutcome,
+    TargetCheck,
+    TrainingResult,
+    ValidationReport,
+)
 
 
 @pytest.fixture(scope="module")
@@ -153,6 +159,7 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
 
     class Data:
         dataset_version = "abc123"
+        target_checks = {"train": TargetCheck("k1", reused=True)}
         normalization = object()
         validation_expert = object()
         train = validation = SimpleNamespace(
@@ -185,7 +192,11 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
             last_state={"last": torch.ones(1)},
         )
 
-    monkeypatch.setattr(script, "load_training_data", lambda *arguments: Data())
+    def load(*arguments: object, cache_dir: Path) -> Data:
+        seen["cache_dir"] = cache_dir
+        return Data()
+
+    monkeypatch.setattr(script, "load_training_data", load)
     monkeypatch.setattr(script, "Validator", validator)
     monkeypatch.setattr(script, "build_model", lambda *arguments: Model())
     monkeypatch.setattr(script, "train", train)
@@ -200,10 +211,13 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
         [
             *("--config", str(repo_root / "configs" / "training" / "mse.yaml")),
             *("--name", "wiring", "--runs-dir", str(tmp_path / "runs")),
+            *("--data-dir", str(tmp_path / "data")),
         ]
     )
 
     assert code == 0
+    # The records of passed target checks live in the data directory, next to the datasets.
+    assert seen["cache_dir"] == tmp_path / "data" / "target_checks"
     # The validator gets the expert paths, the checker config of the evaluation as the
     # training config names it, N and the seed of the run.
     expert, robot, checker, root, samples, seed = seen["validator"]
@@ -243,6 +257,7 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
     assert metrics["selected"]["validation"]["any_of_n_success"] == 0.5
     assert metrics["parameters"] == 6
     assert metrics["validation_passes"]["count"] == 1
+    assert metrics["target_checks"] == {"train": {"key": "k1", "reused": True}}
     assert (run_dir / "dataset_version.txt").read_text(encoding="utf-8").split() == [
         "abc123",
         training.data.dataset,

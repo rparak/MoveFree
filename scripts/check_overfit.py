@@ -58,6 +58,7 @@ from movefree.config import (
     to_data,
 )
 from movefree.learning import (
+    TARGET_CHECKS_DIR,
     AnalysisError,
     DeviceError,
     EpochRecord,
@@ -168,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
             device,
             scenes=check.scenes,
             expert_classes=check.expert_classes,
+            cache_dir=args.data_dir / TARGET_CHECKS_DIR,
         )
         validator = Validator(
             data.validation_expert,
@@ -232,6 +234,11 @@ def main(argv: list[str] | None = None) -> int:
     metrics = summarize_check(
         result, failures, analysis.confidence_level, time.perf_counter() - started
     )
+    # Whether the targets were checked in this run or a record of the same check was found.
+    metrics["target_checks"] = {
+        name: {"key": check.key, "reused": check.reused}
+        for name, check in data.target_checks.items()
+    }
     write_json(run_dir / METRICS_FILE, metrics)
     logger.info("learned scenes: %s", metrics["learned_scenes"]["per_sample_success"])
     logger.info("failures: %s", failures["by_reasons"])

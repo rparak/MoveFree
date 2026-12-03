@@ -11,7 +11,13 @@ import numpy as np
 import pytest
 import torch
 
-from movefree.learning import EpochRecord, SceneOutcome, TrainingResult, ValidationReport
+from movefree.learning import (
+    EpochRecord,
+    SceneOutcome,
+    TargetCheck,
+    TrainingResult,
+    ValidationReport,
+)
 
 
 @pytest.fixture(scope="module")
@@ -116,6 +122,7 @@ def test_script_judges_the_model_after_the_last_epoch_on_the_learned_scenes(
 
     class Data:
         dataset_version = "abc123"
+        target_checks = {"train": TargetCheck("k1", reused=False)}
         normalization = object()
         validation_expert = object()
         train = SimpleNamespace(
@@ -151,11 +158,21 @@ def test_script_judges_the_model_after_the_last_epoch_on_the_learned_scenes(
     monkeypatch.setattr(script, "train", train)
     monkeypatch.setattr(script, "diagnose_pass", diagnose)
 
-    code = script.main(["--name", "wiring", "--runs-dir", str(tmp_path / "runs")])
+    code = script.main(
+        [
+            *("--name", "wiring", "--runs-dir", str(tmp_path / "runs")),
+            *("--data-dir", str(tmp_path / "data")),
+        ]
+    )
 
     assert code == 0
-    # 32 scenes of one class, as the shipped config says.
-    assert seen["data"][1] == {"scenes": 32, "expert_classes": 1}
+    # 32 scenes of one class, as the shipped config says, with the records of passed
+    # target checks in the data directory.
+    assert seen["data"][1] == {
+        "scenes": 32,
+        "expert_classes": 1,
+        "cache_dir": tmp_path / "data" / "target_checks",
+    }
     # The validator is on the expert paths of the learned scenes, with the checker of
     # the evaluation, N and the seed of the training config.
     expert, robot, collision, root, samples, seed = seen["validator"]
@@ -173,4 +190,5 @@ def test_script_judges_the_model_after_the_last_epoch_on_the_learned_scenes(
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["learned_scenes"]["per_sample_success"]["rate"] == pytest.approx(1 / 3)
     assert metrics["first_pass_with_every_path"] == 250
+    assert metrics["target_checks"] == {"train": {"key": "k1", "reused": False}}
     assert (run_dir / "dataset_version.txt").read_text(encoding="utf-8").split()[0] == "abc123"

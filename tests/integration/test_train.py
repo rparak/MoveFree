@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -61,6 +62,12 @@ def data_dir(ur5e: RobotConfig, repo_root: Path, tmp_path_factory: pytest.TempPa
     return root / "data"
 
 
+def dataset_of(data_dir: Path) -> Path:
+    """The one dataset of a data directory, which may also hold records of target checks."""
+    (dataset_dir,) = (path for path in data_dir.iterdir() if (path / "manifest.json").is_file())
+    return dataset_dir
+
+
 def training_config(tmp_path: Path, dataset: str, **changes: object) -> Path:
     config = {
         "model": "mse",
@@ -88,7 +95,7 @@ def training_config(tmp_path: Path, dataset: str, **changes: object) -> Path:
 def test_run_holds_the_model_the_dataset_version_and_the_losses(
     repo_root: Path, tmp_path: Path, data_dir: Path
 ) -> None:
-    (dataset_dir,) = data_dir.iterdir()
+    dataset_dir = dataset_of(data_dir)
     manifest = json.loads((dataset_dir / "manifest.json").read_text(encoding="utf-8"))
     config_file = training_config(tmp_path, dataset_dir.name)
     arguments = (
@@ -212,7 +219,7 @@ def test_run_holds_the_model_the_dataset_version_and_the_losses(
 def test_two_runs_of_one_config_give_the_same_model(
     repo_root: Path, tmp_path: Path, data_dir: Path
 ) -> None:
-    (dataset_dir,) = data_dir.iterdir()
+    dataset_dir = dataset_of(data_dir)
     config_file = training_config(tmp_path, dataset_dir.name)
     states = []
     histories = []
@@ -239,7 +246,7 @@ def test_two_runs_of_one_config_give_the_same_model(
 def test_run_that_cannot_load_its_data_leaves_no_folder(
     repo_root: Path, tmp_path: Path, data_dir: Path
 ) -> None:
-    (dataset_dir,) = data_dir.iterdir()
+    dataset_dir = dataset_of(data_dir)
     runs = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
 
     missing = run_script(
@@ -272,7 +279,7 @@ def test_run_that_cannot_load_its_data_leaves_no_folder(
 def test_analysis_of_a_run_reports_rates_with_intervals_failure_reasons_and_times(
     repo_root: Path, tmp_path: Path, data_dir: Path
 ) -> None:
-    (dataset_dir,) = data_dir.iterdir()
+    dataset_dir = dataset_of(data_dir)
     config_file = training_config(tmp_path, dataset_dir.name)
     directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
     trained = run_script(
@@ -411,7 +418,7 @@ def test_model_that_learns_a_few_scenes_by_heart_passes_the_validation_on_them(
     # The fast version of scripts/check_overfit.py with the shipped model: if a model that
     # has learned its training paths by heart does not pass the judge on their scenes,
     # something between the dataset and the judge is broken, whatever the model is.
-    (dataset_dir,) = data_dir.iterdir()
+    dataset_dir = dataset_of(data_dir)
     training = yaml.safe_load(training_config(tmp_path, dataset_dir.name).read_text())
     training["network"] = {"hidden_sizes": [128, 128]}
     configs = tmp_path / "configs"
@@ -473,7 +480,7 @@ def test_model_that_learns_a_few_scenes_by_heart_passes_the_validation_on_them(
 def test_picture_of_the_mse_problem_is_made_of_a_scene_chosen_by_the_rule(
     repo_root: Path, tmp_path: Path, data_dir: Path, offscreen_rendering: None
 ) -> None:
-    (dataset_dir,) = data_dir.iterdir()
+    dataset_dir = dataset_of(data_dir)
     directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
     trained = run_script(
         repo_root,
@@ -599,7 +606,7 @@ def test_picture_of_the_mse_problem_is_made_of_a_scene_chosen_by_the_rule(
 def test_means_of_pairs_of_expert_paths_are_judged_within_and_across_classes(
     repo_root: Path, tmp_path: Path, data_dir: Path
 ) -> None:
-    (dataset_dir,) = data_dir.iterdir()
+    dataset_dir = dataset_of(data_dir)
     config_file = tmp_path / "spread.yaml"
     config_file.write_text(
         yaml.safe_dump(
@@ -667,7 +674,7 @@ def test_means_of_pairs_of_expert_paths_are_judged_within_and_across_classes(
 def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
     repo_root: Path, tmp_path: Path, data_dir: Path
 ) -> None:
-    (dataset_dir,) = data_dir.iterdir()
+    dataset_dir = dataset_of(data_dir)
     cvae = {
         "latent_size": 2,
         "encoder_hidden_sizes": [32],
@@ -732,3 +739,40 @@ def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
     assert spread["scenes_with_one_path"] == 0
     assert spread["mean_largest_joint_difference_rad"]["samples"]["min"] > 0.0
     assert sum(spread["sample_classes_per_scene"].values()) == 3
+
+
+def test_second_run_on_the_same_data_does_not_check_the_targets_again(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    # A data directory of its own, without a record of a check.
+    own = tmp_path / "data"
+    shutil.copytree(dataset_of(data_dir), own / dataset_of(data_dir).name)
+    config_file = training_config(tmp_path, dataset_of(own).name)
+    checks = []
+    for name in ("first", "second"):
+        done = run_script(
+            repo_root,
+            "train.py",
+            *("--config", str(config_file), "--name", name),
+            *("--runs-dir", str(tmp_path / name), "--data-dir", str(own)),
+        )
+        assert done.returncode == 0, done.stderr
+        (run_dir,) = (tmp_path / name).iterdir()
+        checks.append(json.loads((run_dir / "metrics.json").read_text())["target_checks"])
+
+    # The first run checks both splits and leaves a record of each; the second finds them.
+    assert [check["reused"] for check in checks[0].values()] == [False, False]
+    assert [check["reused"] for check in checks[1].values()] == [True, True]
+    assert list(checks[0]) == ["train", "validation"]
+    keys = [check["key"] for check in checks[0].values()]
+    assert keys == [check["key"] for check in checks[1].values()]
+    assert sorted(path.name for path in (own / "target_checks").iterdir()) == sorted(
+        f"{key}.json" for key in keys
+    )
+    record = json.loads((own / "target_checks" / f"{keys[0]}.json").read_text())
+    assert record["split"] == "train" and record["waypoints"] == 16
+    assert record["safety_margin"] == 0.01
+    # The dataset folder itself is not written to.
+    assert sorted(path.name for path in dataset_of(own).iterdir()) == sorted(
+        path.name for path in dataset_of(data_dir).iterdir()
+    )

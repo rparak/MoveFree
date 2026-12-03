@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
+import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -28,15 +33,20 @@ from movefree.learning import (
     DatasetSplit,
     DatasetWorker,
     Normalization,
+    TargetCheck,
     check_targets,
+    check_targets_once,
+    code_fingerprint,
     first_scenes,
     load_expert_paths,
     load_memorization_data,
     load_split,
     load_training_data,
     paths_from_outputs,
+    target_check_key,
     write_dataset,
 )
+from movefree.learning import data as data_module
 from movefree.scenes import (
     SLOT_FLAG,
     SLOT_GEOMETRY,
@@ -733,3 +743,284 @@ def test_normalized_inputs_are_turned_back_into_the_encodings() -> None:
     assert normalization.denormalize_inputs(as_tensor) == pytest.approx(split.inputs, abs=1e-6)
     with pytest.raises(DatasetError, match="a robot with 2 joints have 31 values"):
         normalization.denormalize_inputs(np.zeros(encoding_size(3)))
+
+
+def test_check_that_passed_is_not_made_again_for_the_same_key(
+    data_dir: Path,
+    arm3: RobotConfig,
+    fixtures_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    cache = tmp_path / "data" / "target_checks"
+    calls: list[str] = []
+    original = check_targets
+
+    def counted(paths: DatasetSplit, name: str, *arguments: object) -> None:
+        calls.append(name)
+        original(paths, name, *arguments)
+
+    monkeypatch.setattr("movefree.learning.data.check_targets", counted)
+
+    first = check_targets_once(split, "train", arm3, EVALUATION, fixtures_root, cache)
+    second = check_targets_once(split, "train", arm3, EVALUATION, fixtures_root, cache)
+
+    # Checked once; the second call finds the record, which the first one left.
+    assert calls == ["train"]
+    key = target_check_key(split, arm3, EVALUATION, fixtures_root)
+    assert first == TargetCheck(key, reused=False)
+    assert second == TargetCheck(key, reused=True)
+    (record_file,) = cache.iterdir()
+    assert record_file.name == f"{key}.json"
+    record = json.loads(record_file.read_text(encoding="utf-8"))
+    assert record["key"] == key
+    assert (record["split"], record["targets"], record["waypoints"]) == (
+        "train",
+        len(split.targets),
+        WAYPOINTS,
+    )
+    assert record["dataset_version"] == split.dataset_version
+    assert record["safety_margin"] == EVALUATION.safety_margin
+    assert record["code"] == code_fingerprint()
+    # A record that cannot be read, or is that of another key, counts as missing.
+    for broken in ("{", json.dumps({"key": "another"}), json.dumps([key])):
+        record_file.write_text(broken, encoding="utf-8")
+        assert not check_targets_once(split, "train", arm3, EVALUATION, fixtures_root, cache).reused
+        assert json.loads(record_file.read_text(encoding="utf-8"))["key"] == key
+    assert calls == ["train"] * 4
+    assert [path.name for path in cache.iterdir()] == [f"{key}.json"]
+
+
+def test_check_that_fails_leaves_no_record_and_fails_every_time(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    strict = dataclasses.replace(EVALUATION, safety_margin=0.05)
+    cache = tmp_path / "target_checks"
+
+    for _ in range(2):
+        with pytest.raises(DatasetError, match="do not pass the check of the evaluation"):
+            check_targets_once(split, "train", arm3, strict, fixtures_root, cache)
+    assert not cache.exists() or not list(cache.iterdir())
+    # The record of the same paths at the margin of the evaluation does not help either.
+    check_targets_once(split, "train", arm3, EVALUATION, fixtures_root, cache)
+    with pytest.raises(DatasetError, match="safety margin of 0.05 m"):
+        check_targets_once(split, "train", arm3, strict, fixtures_root, cache)
+
+
+def test_key_of_a_check_holds_everything_its_result_depends_on(
+    data_dir: Path,
+    arm3: RobotConfig,
+    fixtures_root: Path,
+    arm3_offset_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    split = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    key = target_check_key(split, arm3, EVALUATION, fixtures_root)
+
+    assert len(key) == 64
+    assert target_check_key(split, arm3, EVALUATION, fixtures_root) == key
+    others = {
+        # Other paths: another split, another number of waypoints, another selection, fewer
+        # scenes, and one target moved by a hair.
+        "split": load_split(data_dir / DATASET, "validation", waypoints=WAYPOINTS),
+        "waypoints": load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS + 1),
+        "selection": load_split(
+            data_dir / DATASET, "train", waypoints=WAYPOINTS, selection="one_per_class"
+        ),
+        "scenes": first_scenes(split, 0.5),
+    }
+    moved = split.targets.copy()
+    moved[0, 3, 0] = np.nextafter(moved[0, 3, 0], 1.0)
+    others["target"] = dataclasses.replace(split, targets=moved)
+    keys = {
+        name: target_check_key(o, arm3, EVALUATION, fixtures_root) for name, o in others.items()
+    }
+    # Other configs, and the same robot from another model file.
+    keys["margin"] = target_check_key(
+        split, arm3, dataclasses.replace(EVALUATION, safety_margin=0.011), fixtures_root
+    )
+    keys["joint_step"] = target_check_key(
+        split, arm3, dataclasses.replace(EVALUATION, max_joint_step=0.02), fixtures_root
+    )
+    limited = dataclasses.replace(
+        arm3, joints=(dataclasses.replace(arm3.joints[0], velocity_max=1.9), *arm3.joints[1:])
+    )
+    keys["robot"] = target_check_key(split, limited, EVALUATION, fixtures_root)
+    keys["model"] = target_check_key(split, arm3, EVALUATION, arm3_offset_root)
+    # Other code, and another version of MuJoCo or of NumPy alone.
+    with monkeypatch.context() as patch:
+        patch.setattr("movefree.learning.data.code_fingerprint", lambda: "other code")
+        keys["code"] = target_check_key(split, arm3, EVALUATION, fixtures_root)
+    for name in ("mujoco", "numpy"):
+        libraries = tuple(
+            (library, SimpleNamespace(__version__="9.9.9") if library == name else module)
+            for library, module in data_module._KEY_LIBRARIES
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(data_module, "_KEY_LIBRARIES", libraries)
+            keys[name] = target_check_key(split, arm3, EVALUATION, fixtures_root)
+    assert len({key, *keys.values()}) == len(keys) + 1, keys
+    # Seeds and labels are not part of the result of a check: the same paths, the same key.
+    relabelled = dataclasses.replace(split, planner_seeds=split.planner_seeds + 7)
+    assert target_check_key(relabelled, arm3, EVALUATION, fixtures_root) == key
+    # The key is of the model that MuJoCo compiles, not of the folder of its file: the same
+    # robot in another folder has the same key, with a file of no meaning next to it too.
+    copy = tmp_path / "copy"
+    shutil.copytree(fixtures_root / "arm3", copy / "arm3")
+    (copy / "arm3" / "README.txt").write_text("not part of the model", encoding="utf-8")
+    assert target_check_key(split, arm3, EVALUATION, copy) == key
+    # A model whose body is in a file outside the folder of its model file: a change
+    # there changes the key.
+    included = tmp_path / "included"
+    (included / "arm3").mkdir(parents=True)
+    (included / "shared").mkdir()
+    body = (fixtures_root / "arm3" / "arm3.xml").read_text(encoding="utf-8")
+    (included / "shared" / "body.xml").write_text(body, encoding="utf-8")
+    (included / "arm3" / "arm3.xml").write_text(
+        '<mujoco model="arm3"><include file="../shared/body.xml"/></mujoco>', encoding="utf-8"
+    )
+    assert target_check_key(split, arm3, EVALUATION, included) == key
+    size = re.search(r'size="([0-9. ]+)"', body)
+    assert size is not None
+    changed = body.replace(size.group(0), 'size="0.3"', 1)
+    (included / "shared" / "body.xml").write_text(changed, encoding="utf-8")
+    assert target_check_key(split, arm3, EVALUATION, included) != key
+    # A robot model that is not there cannot be hashed.
+    with pytest.raises(DatasetError, match="cannot read the robot model"):
+        target_check_key(
+            split,
+            dataclasses.replace(arm3, mjcf_path=Path("none/arm.xml")),
+            EVALUATION,
+            fixtures_root,
+        )
+
+
+def test_fingerprint_of_the_code_follows_every_source_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "movefree"
+    (package / "learning").mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "learning" / "data.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr("movefree.learning.data.movefree.__file__", str(package / "__init__.py"))
+
+    def fingerprint() -> str:
+        code_fingerprint.cache_clear()
+        return code_fingerprint()
+
+    try:
+        first = fingerprint()
+        assert fingerprint() == first and len(first) == 64
+        # A changed file, a new file and a renamed file each change it; other files do not.
+        (package / "learning" / "data.py").write_text("x = 2\n", encoding="utf-8")
+        changed = fingerprint()
+        (package / "learning" / "new.py").write_text("", encoding="utf-8")
+        added = fingerprint()
+        (package / "learning" / "new.py").rename(package / "learning" / "newer.py")
+        renamed = fingerprint()
+        (package / "learning" / "notes.txt").write_text("not code", encoding="utf-8")
+        assert fingerprint() == renamed
+        assert len({first, changed, added, renamed}) == 4
+    finally:
+        code_fingerprint.cache_clear()
+    # A package without source files has nothing to take a hash of.
+    empty = tmp_path / "compiled" / "movefree"
+    empty.mkdir(parents=True)
+    monkeypatch.setattr("movefree.learning.data.movefree.__file__", str(empty / "__init__.pyc"))
+    code_fingerprint.cache_clear()
+    try:
+        with pytest.raises(DatasetError, match="no source files"):
+            code_fingerprint()
+    finally:
+        code_fingerprint.cache_clear()
+    # The real package: its own hash, which is not that of the small one above.
+    monkeypatch.undo()
+    assert len(code_fingerprint()) == 64
+    assert code_fingerprint() not in (first, changed, added, renamed)
+
+
+def test_training_data_remembers_which_checks_were_reused(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
+) -> None:
+    cache = tmp_path / "target_checks"
+
+    def load(**changes: object) -> dict[str, TargetCheck]:
+        return load_training_data(
+            data_config(**changes), data_dir, arm3, EVALUATION, fixtures_root, CPU, cache
+        ).target_checks
+
+    first, second = load(), load()
+
+    assert list(first) == ["train", "validation"]
+    assert [check.reused for check in first.values()] == [False, False]
+    assert [check.reused for check in second.values()] == [True, True]
+    assert {name: check.key for name, check in first.items()} == {
+        name: check.key for name, check in second.items()
+    }
+    # Half of the training scenes are other paths, with a check of their own; the
+    # validation split is the same and is not checked again.
+    half = load(train_scene_fraction=0.5)
+    assert (half["train"].reused, half["validation"].reused) == (False, True)
+    assert half["train"].key != first["train"].key
+    # Without a cache directory every load checks, and nothing is remembered.
+    plain = load_training_data(data_config(), data_dir, arm3, EVALUATION, fixtures_root, CPU)
+    assert plain.target_checks == {}
+    # The memorization data of the overfit check uses the same records.
+    kept = [
+        load_memorization_data(
+            data_config(dataset=MIXED),
+            data_dir,
+            arm3,
+            EVALUATION,
+            fixtures_root,
+            CPU,
+            scenes=2,
+            expert_classes=1,
+            cache_dir=cache,
+        ).target_checks["train"]
+        for _ in range(2)
+    ]
+    assert [check.reused for check in kept] == [False, True]
+
+
+def test_two_runs_that_finish_the_same_check_at_once_both_succeed(
+    data_dir: Path,
+    arm3: RobotConfig,
+    fixtures_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    split = load_split(data_dir / DATASET, "validation", waypoints=WAYPOINTS)
+    cache = tmp_path / "target_checks"
+    key = target_check_key(split, arm3, EVALUATION, fixtures_root)
+    replace = os.replace
+
+    def another_run_was_first(source: Path, target: Path) -> None:
+        # The other run has left the record; the step of this run then fails.
+        replace(source, target)
+        raise FileNotFoundError(source)
+
+    monkeypatch.setattr("movefree.learning.data.os.replace", another_run_was_first)
+    assert check_targets_once(split, "validation", arm3, EVALUATION, fixtures_root, cache) == (
+        TargetCheck(key, reused=False)
+    )
+    assert [path.name for path in cache.iterdir()] == [f"{key}.json"]
+
+    # No record after a failed step: the run says so, and leaves no partial file behind.
+    def never(source: Path, target: Path) -> None:
+        raise PermissionError(target)
+
+    monkeypatch.setattr("movefree.learning.data.os.replace", never)
+    other = load_split(data_dir / DATASET, "train", waypoints=WAYPOINTS)
+    with pytest.raises(DatasetError, match="cannot write the record of a target check"):
+        check_targets_once(other, "train", arm3, EVALUATION, fixtures_root, cache)
+    assert [path.name for path in cache.iterdir()] == [f"{key}.json"]
+    # A cache directory that cannot be made is found before the check.
+    monkeypatch.undo()
+    blocked = tmp_path / "a_file"
+    blocked.write_text("", encoding="utf-8")
+    with pytest.raises(DatasetError, match="cannot make the directory"):
+        check_targets_once(other, "train", arm3, EVALUATION, fixtures_root, blocked / "checks")
