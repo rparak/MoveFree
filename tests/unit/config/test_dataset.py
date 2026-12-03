@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from movefree.config import (
     CollisionConfig,
     ConfigError,
     DatasetConfig,
+    RRTConnectPlannerConfig,
     SceneConfig,
     SplitConfig,
     from_dict,
@@ -114,3 +116,30 @@ def test_shipped_development_config_is_valid(repo_root: Path) -> None:
     scenes = load_config(configs / config.scenes, SceneConfig)
     assert config.expert_safety_margin == 0.02 == 2.0 * collision.safety_margin
     assert scenes.endpoint_clearance >= config.expert_safety_margin
+
+
+@pytest.mark.parametrize("iterations", [50, 200, 500])
+def test_shipped_shortcut_samples_differ_from_the_development_dataset_in_the_shortcut_only(
+    repo_root: Path, iterations: int
+) -> None:
+    configs = repo_root / "configs"
+
+    sample = load_config(configs / "datasets" / f"shortcut_{iterations}.yaml", DatasetConfig)
+    development = load_config(configs / "datasets" / "development.yaml", DatasetConfig)
+
+    # The same robot, scenes, checker, planner seeds, margin of the expert and checked
+    # waypoints as the development dataset, on its first 200 training scenes.
+    for field in ("robot", "scenes", "collision", "planner_seeds", "checked_waypoints"):
+        assert getattr(sample, field) == getattr(development, field), field
+    assert sample.expert_safety_margin == development.expert_safety_margin == 0.02
+    (split,) = sample.splits
+    (train,) = (other for other in development.splits if other.name == "train")
+    assert (split.name, split.first_scene_seed) == ("train", train.first_scene_seed)
+    assert split.scene_count == 200 <= train.scene_count
+    # The planner is that of the development dataset but for its shortcut iterations.
+    planner = load_config(configs / sample.planner, RRTConnectPlannerConfig)
+    expert = load_config(configs / development.planner, RRTConnectPlannerConfig)
+    assert planner.shortcut.max_iterations == iterations
+    assert dataclasses.replace(planner, shortcut=expert.shortcut) == expert
+    assert expert.shortcut.max_iterations == 50
+    assert (sample.planner == development.planner) == (iterations == 50)
