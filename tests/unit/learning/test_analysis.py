@@ -421,6 +421,46 @@ def test_deviation_is_the_largest_distance_from_the_straight_segment_between_the
     assert straight_line_deviation(in_six) > 0.0
 
 
+@pytest.mark.parametrize(
+    ("start", "goal"),
+    [
+        # start + (goal - start) is not the goal in floating point: -0.8999999999999999.
+        ([-2.0], [-0.9]),
+        ([0.1, 0.2, 0.3], [0.7, -0.4, 1.1]),
+        # The first training scene of the test arm on the development machine, where its
+        # two dot products are rounded alike. A test with this path failed on the Linux
+        # runners of CI, which is consistent with a different rounding there.
+        (
+            [0.8217701239287258, -0.8255332155903242, -1.8361059042552212],
+            [-2.9008341868288254, 0.533175598000681, 1.6510223091108869],
+        ),
+    ],
+)
+def test_ends_of_a_path_have_no_distance_from_the_segment_between_them(
+    start: list[float], goal: list[float]
+) -> None:
+    # Exactly zero, not what rounding leaves: the check for an expert path that does not
+    # leave the straight motion compares with zero.
+    at_the_start = np.array([start, start, start, goal])
+    at_the_goal = np.array([start, goal, goal, goal])
+    assert straight_line_deviation(at_the_start) == 0.0
+    assert straight_line_deviation(at_the_goal) == 0.0
+    assert straight_line_deviation(np.array([start, goal])) == 0.0
+    assert straight_line_deviation(np.array([start])) == 0.0
+    # A waypoint that is not on the segment is measured as before: behind the start, where
+    # the start is the nearest point of the segment.
+    behind = np.array([start, np.subtract(start, 0.5), goal])
+    assert straight_line_deviation(behind) == pytest.approx(0.5 * np.sqrt(len(start)))
+
+
+def test_end_that_is_not_finite_gives_no_deviation_of_zero() -> None:
+    # Equal to an infinite end is not the same as lying on the segment.
+    with np.errstate(invalid="ignore"):
+        for path in ([[0.0, 0.0], [np.inf, 1.0]], [[0.0, 0.0], [0.0, 0.0], [np.inf, 1.0]]):
+            assert np.isnan(straight_line_deviation(np.array(path)))
+        assert np.isnan(straight_line_deviation(np.array([[0.0, 0.0], [np.nan, 1.0], [2.0, 0.0]])))
+
+
 class FirstStored:
     """A model that returns the first stored path of a scene, scaled about the straight motion."""
 

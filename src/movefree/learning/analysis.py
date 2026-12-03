@@ -149,7 +149,13 @@ def straight_line_deviation(path: np.ndarray) -> float:
         The largest distance of a point of the path from the straight segment
         between its first and its last waypoint, in joint space [rad]. The
         distance to a segment is convex along a straight piece, so the largest
-        one is at a waypoint.
+        one is at a waypoint. A finite waypoint that is one of the two ends of
+        the segment, as the first and the last waypoint are, has the distance
+        zero by definition, so a finite path whose waypoints all lie at its
+        ends has a deviation of exactly zero on every platform. For a
+        waypoint elsewhere on the segment the distance need not be exactly
+        zero: rounding can leave up to a few 1e-15 rad at the size of joint
+        angles.
     """
     path = np.asarray(path, dtype=float)
     start = path[0]
@@ -158,7 +164,16 @@ def straight_line_deviation(path: np.ndarray) -> float:
     # Where on the segment a waypoint is nearest, as a fraction from 0 (start) to 1 (goal).
     fractions = np.zeros(len(path)) if squared == 0.0 else (path - start) @ direction / squared
     nearest = start + np.clip(fractions, 0.0, 1.0)[:, None] * direction
-    return float(np.linalg.norm(path - nearest, axis=1).max())
+    distances = np.linalg.norm(path - nearest, axis=1)
+    # A waypoint at an end of the segment is not measured. At the goal the computation
+    # above can leave rounding instead of zero: the fraction is the quotient of two dot
+    # products of the same numbers, which a BLAS library need not round alike (a fraction
+    # one step below 1 is consistent with a failure of this on the Linux runners of CI,
+    # where no value was logged), and start + (goal - start) need not be the goal.
+    at_an_end = np.all(path == start, axis=1) | np.all(path == path[-1], axis=1)
+    # An end that is not finite is no point to be at: its row keeps what was computed.
+    distances[at_an_end & np.all(np.isfinite(path), axis=1)] = 0.0
+    return float(distances.max())
 
 
 def summarize_deviations(
