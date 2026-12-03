@@ -1,0 +1,21 @@
+# The CVAE on every stored path of the 20,000 training scenes of the large
+# development dataset, once: against one path per class at the same size
+# (configs/tuning/large_curve_cvae.yaml, train_scene_fraction 1.0, seed 0).
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/large_all_paths_cvae.yaml --name large_all_paths_cvae
+# On the small dataset "all paths" was the one comparison with a hint of a gain
+# (runs/2026-12-03_1618_comparisons_cvae). About 100,000 training paths: their
+# check when they are first loaded takes about 25 minutes.
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+
+fixed:
+  - {key: data.dataset, value: 2026-12-03_1741_development_large}
+  - {key: cvae.beta, value: 0.1}
+  - {key: validation.scenes, value: 100}
+  - {key: data.selection, value: all}
+
+grid: []
+
+seeds: [0]

@@ -1,0 +1,24 @@
+# The no-box control on the large development dataset: the CVAE of the learning
+# curve (configs/tuning/large_curve_cvae.yaml), trained, selected and evaluated
+# with every obstacle slot of its input emptied (presence flags zero), its
+# paths judged against the true box. At 700 and 20,000 training scenes, one
+# training seed; everything else as in the curve.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/large_no_box_cvae.yaml --name large_no_box_cvae
+# Decided by the owner (2026-12-03): if it reaches the rates of the model with
+# the box, the box input adds nothing.
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+
+fixed:
+  - {key: data.dataset, value: 2026-12-03_1741_development_large}
+  - {key: data.hide_obstacles, value: true}
+  - {key: cvae.beta, value: 0.1}
+  - {key: validation.scenes, value: 100}
+
+grid:
+  - key: data.train_scene_fraction
+    values: [0.035, 1.0]
+
+seeds: [0]
