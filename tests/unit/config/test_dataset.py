@@ -143,3 +143,32 @@ def test_shipped_shortcut_samples_differ_from_the_development_dataset_in_the_sho
     assert dataclasses.replace(planner, shortcut=expert.shortcut) == expert
     assert expert.shortcut.max_iterations == 50
     assert (sample.planner == development.planner) == (iterations == 50)
+
+
+def test_shipped_development_dataset_of_step_7(repo_root: Path) -> None:
+    configs = repo_root / "configs"
+    config = load_config(configs / "datasets" / "development_v2.yaml", DatasetConfig)
+    large = load_config(configs / "datasets" / "development_large.yaml", DatasetConfig)
+
+    # The scenes with the box along the motion, 20 planner seeds, the expert of before.
+    assert config.scenes == Path("scenes/train.yaml")
+    assert config.planner_seeds == 20
+    for field in ("robot", "collision", "planner", "checked_waypoints", "expert_safety_margin"):
+        assert getattr(config, field) == getattr(large, field), field
+    splits = {split.name: split for split in config.splits}
+    assert {
+        name: (split.first_scene_seed, split.scene_count) for name, split in splits.items()
+    } == {
+        "train": (40000, 20000),
+        "validation": (60000, 1000),
+        "test": (61000, 1000),
+    }
+    # Below the final sets and disjoint from the seeds of every other shipped dataset.
+    seeds = [seed for split in config.splits for seed in split.scene_seeds]
+    assert len(set(seeds)) == len(seeds) and max(seeds) < 100000
+    for other in sorted((configs / "datasets").glob("*.yaml")):
+        if other.name == "development_v2.yaml":
+            continue
+        dataset = load_config(other, DatasetConfig)
+        used = {seed for split in dataset.splits for seed in split.scene_seeds}
+        assert used.isdisjoint(seeds), other.name
