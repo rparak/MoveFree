@@ -482,6 +482,7 @@ def test_model_that_learns_a_few_scenes_by_heart_passes_the_validation_on_them(
     assert len(config["scene_seeds"]) == 4
     # One class per scene and one path per class: four paths.
     assert config["paths"] == 4
+    assert config["training"]["data"]["selection"] == "one_per_class"
     expert = load_expert_paths(dataset_dir, "train")
     for seed in config["scene_seeds"]:
         assert (

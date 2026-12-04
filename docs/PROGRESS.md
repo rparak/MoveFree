@@ -430,20 +430,20 @@ The check for posterior collapse (`latent` in the metrics of the analysis), sele
 - **Time** (one run on a machine with other programs open, a load average of 2.5 at its start, read once and not stored; no benchmark timings): loading and checking the data 22.8 s; the training loop 126.5 s, of which the 30 validation passes take 114.6 s, 3.8 s per pass of 800 paths, and the 300 epochs about 12 s. In the analysis a pass takes 4.2 s: rebuilding a scene 1.1 ms, sampling 8 paths 0.35 ms per scene, the check 3.7 ms per path (16.9 ms for a path that passes, 0.52 ms for one that fails), the labelling 1.5 ms per path.
 
 ## Tuning (phase 3, step 6)
-Every run is from a clean tree at the commit named with it. Intervals are Wilson intervals at 95 %; three seeds are given as their mean and, in brackets, their range. The decoder at the mean of the posterior ("PM") is the mean over the scenes of the share of their reconstructed expert paths that pass, the measure that compares with the per-sample rate of samples from the prior. On the development dataset every rate on the validation scenes is that of the scenes that selected the model (the best of 30 passes, optimistic); on the large development dataset it is that of 900 held-out scenes. All numbers are development numbers and measure no criterion.
+Every run is from a clean tree at the commit named with it. Three seeds are given as their mean and, in round brackets, their range; a single run or measurement has its Wilson interval at 95 % in square brackets. The decoder at the mean of the posterior ("PM") is the mean over the scenes of the share of their reconstructed expert paths that pass, the measure that compares with the per-sample rate of samples from the prior. On the development dataset every rate on the validation scenes is that of the scenes that selected the model (the best of 30 passes, optimistic); on the large development dataset it is that of 900 held-out scenes. All numbers are development numbers and measure no criterion.
 
 ### Grid and three seeds, development dataset
 Grid over beta {0.02, 0.1, 0.5, 2.0} and the latent size {2, 4}, one seed: `runs/2026-12-03_1100_grid_cvae` (`2da87d7`). Any of 8 lay between 51 % and 58 % for seven of the eight settings, with overlapping intervals (41 % for beta 2.0 with latent size 4). The repeats with three seeds, latent size 4: `runs/2026-12-03_1233_seeds_cvae` (`f9d4a50`); seed 0 reproduces the grid model in all three settings.
 
-| Beta | Any of 8 | Per sample | Any of 64 | Per sample, training scenes | PM training / validation |
+| Beta | Any of 8 | Per sample | Any of 64 | Per sample, training scenes | PM validation / training |
 |---|---|---|---|---|---|
-| 0.02 (starting values) | 57.3 % (56–58) | 19.2 % (18.6–19.5) | 81.7 % | 24.1 % | 65.3 / 27.5 % |
-| 0.1 | 59.0 % (57–61) | 20.6 % (19.9–21.2) | 79.7 % | 27.0 % | 58.8 / 28.0 % |
-| 0.5 | 59.7 % (57–62) | 22.2 % (18.9–24.7) | 78.3 % | 30.0 % | 46.1 / 24.2 % |
+| 0.02 (starting values) | 57.3 % (56–58) | 19.2 % (18.6–19.5) | 81.7 % | 24.1 % | 27.5 / 65.3 % |
+| 0.1 | 59.0 % (57–61) | 20.6 % (19.9–21.2) | 79.7 % | 27.0 % | 28.0 / 58.8 % |
+| 0.5 | 59.7 % (57–62) | 22.2 % (18.9–24.7) | 78.3 % | 30.0 % | 24.2 / 46.1 % |
 
 - The owner's reading (2026-12-03): "the grid does not close the gap, and the posterior-mean diagnostic shows why. With z from the encoder the decoder succeeds on about 28 % of validation paths against 59 to 65 % of training paths, so the limit is the decoder on unseen scenes, not the prior."
 - Any of N for the starting values, mean of three seeds: 17 % at N = 1, 30 % at 2, 43 % at 4, 57 % at 8, 70 % at 16, 77 % at 32, 82 % at 64; checking up to the first success takes 11 ms at N = 8 and 18 ms at N = 64 (all 64: 222 ms), on a machine with other programs open.
-- From beta 0.5 on latent dimensions collapse: at the end of training two of four carry 0.00 and 0.02 nats at 0.5 (total 1.6), and two are at zero at 2.0 (total 0.65) (`runs/2026-12-03_1307_analysis_grid_cvae_beta0p5_latent_size2_s0_last_epoch` and the three after it).
+- From beta 0.5 on latent dimensions collapse: at the end of training two of four carry 0.00 and 0.02 nats at 0.5 (total 1.6), and two are at zero at 2.0 (total 0.66) (`runs/2026-12-03_1307_analysis_grid_cvae_beta0p5_latent_size2_s0_last_epoch` and the three after it).
 - The owner chose beta 0.1 with latent size 4 for the curves (`docs/DECISIONS.md`, 2026-12-03).
 
 ### Learning curve, development dataset
@@ -465,7 +465,7 @@ On 100 validation scenes the curve shows no rise that the measurement can resolv
 | Path length, median | 3.92 rad | 3.88 rad | 3.87 rad |
 | Waypoints per path, mean (largest) | 4.3 (8) | 5.1 (11) | 6.0 (15) |
 | Largest joint difference of two paths of a class, median | 0.46 rad | 0.46 rad | 0.47 rad |
-| Mean of two paths of a class valid | 80.4 % (73.8–85.7) | 71.9 % (64.7–78.2) | 71.2 % (64.0–77.6) |
+| Mean of two paths of a class valid | 80.4 % [73.8–85.7] | 71.9 % [64.7–78.2] | 71.2 % [64.0–77.6] |
 | Planning time per query, median | 0.38 s | 0.80 s | 1.67 s |
 
 The expert keeps 50 iterations (`docs/DECISIONS.md`, 2026-12-01, "Shortcut iterations stay at 50").
@@ -473,17 +473,17 @@ The expert keeps 50 iterations (`docs/DECISIONS.md`, 2026-12-01, "Shortcut itera
 ### Three comparisons, development dataset
 Beta 0.1, latent size 4, three seeds each: `runs/2026-12-03_1618_comparisons_cvae` (`92c7bc8`), against the 700-scene row of the curve.
 
-| Setting | Any of 8 | Per sample | Any of 64 | Per sample, training scenes | PM training / validation |
+| Setting | Any of 8 | Per sample | Any of 64 | Per sample, training scenes | PM validation / training |
 |---|---|---|---|---|---|
-| Joint angles, one path per class (reference) | 59.0 % (57–61) | 20.6 % (19.9–21.2) | 79.7 % | 27.0 % | 58.8 / 28.0 % |
-| Offsets from the straight motion | 53.7 % (51–57) | 17.7 % (16.1–19.1) | 82.0 % | 21.4 % | 84.3 / 31.2 % |
-| All paths | 60.7 % (60–61) | 23.7 % (20.4–25.5) | 80.0 % | 41.8 % | 70.0 / 28.5 % |
-| Shortest path of a class | 60.3 % (57–64) | 21.3 % (17.9–23.9) | 79.3 % | 25.7 % | 45.0 / 24.7 % |
+| Joint angles, one path per class (reference) | 59.0 % (57–61) | 20.6 % (19.9–21.2) | 79.7 % | 27.0 % | 28.0 / 58.8 % |
+| Offsets from the straight motion | 53.7 % (51–57) | 17.7 % (16.1–19.1) | 82.0 % | 21.4 % | 31.2 / 84.3 % |
+| All paths | 60.7 % (60–61) | 23.7 % (20.4–25.5) | 80.0 % | 41.8 % | 28.5 / 70.0 % |
+| Shortest path of a class | 60.3 % (57–64) | 21.3 % (17.9–23.9) | 79.3 % | 25.7 % | 24.7 / 45.0 % |
 
 None differs from the reference on the validation scenes beyond the noise; "all paths" succeeds clearly more often on the training scenes. The losses of the offsets model are in other units and not comparable; its rates are.
 
 ### Box swap, development dataset
-The selected model of the 700-scene curve, seed 0, shown the box of the next validation scene with the same draws of z and judged against the true box: `runs/2026-12-03_1706_analysis_box_swap_cvae` (`c0de604`). With the true box any of 8 is 57.0 % (47.2–66.3) and per sample 20.8 % (14.0–29.7); with the other box 50.0 % (40.4–59.6) and 27.6 % (19.8–37.1). Of the 800 samples 97 succeed with both boxes, 69 with the true box only, 124 with the other box only and 510 with neither. Every sample moves, the largest waypoint shift at the median by 0.44 rad (0.10–1.13), about as far as two samples of a scene are apart. The owner's reading: "The box-swap result supports the hypothesis: samples move with the box, but success does not depend on it being the right box."
+The selected model of the 700-scene curve, seed 0, shown the box of the next validation scene with the same draws of z and judged against the true box: `runs/2026-12-03_1706_analysis_box_swap_cvae` (`c0de604`). With the true box any of 8 is 57.0 % [47.2–66.3] and per sample 20.8 % [14.0–29.7]; with the other box 50.0 % [40.4–59.6] and 27.6 % [19.8–37.1]. Of the 800 samples 97 succeed with both boxes, 69 with the true box only, 124 with the other box only and 510 with neither. Every sample moves, the largest waypoint shift at the median by 0.44 rad (from 0.09 to 1.13), about as far as two samples of a scene are apart. The owner's reading: "The box-swap result supports the hypothesis: samples move with the box, but success does not depend on it being the right box."
 
 ### The large development dataset
 `data/2026-12-03_1741_development_large`, generated from `be77c3f` (clean tree) in 4,409 s with 12 workers, not resumed (`configs/datasets/development_large.yaml`).
@@ -516,10 +516,10 @@ Box swap at every size (true box, box of another scene, and the difference; any 
 | 7,000 | 30.1 / 28.6 / +1.6 | 70.9 / 55.5 / +15.3 |
 | 20,000 | 32.8 / 27.5 / +5.3 | 75.1 / 51.7 / +23.4 |
 
-The model trained without the box (`data.hide_obstacles`, one seed): at 700 scenes 25.0 % per sample, 62.3 % any of 8, 80.8 % any of 64; at 20,000 scenes 30.6 % (27.7–33.7), 72.0 % (69.0–74.8) and 90.3 %. For both, the box swap changes no path. "All paths" at 20,000 scenes, one seed: 41.7 % (38.5–44.9), 79.8 % (77.0–82.3) and 94.3 %.
+The model trained without the box (`data.hide_obstacles`, one seed): at 700 scenes 25.0 % per sample, 62.3 % any of 8, 80.8 % any of 64; at 20,000 scenes 30.6 % [27.7–33.7], 72.0 % [69.0–74.8] and 90.3 %. For both, the box swap changes no path. "All paths" at 20,000 scenes, one seed: 41.7 % [38.5–44.9], 79.8 % [77.0–82.3] and 94.3 %.
 
-- Per-sample success still rises from 7,000 to 20,000 scenes, by 2.7 points for nearly three times the data, with seed ranges that just do not overlap; any of 8 and any of 64 rise by about 4 points. The decoder at the mean of the posterior gains 1.7 points on the validation scenes and is still the limit on unseen scenes.
-- The box-swap difference opens with data, from +5 to +23 points in any of 8: with more data the model uses the box more. The model without the box is only 2 to 3 points below the model with it at 20,000 scenes, and indistinguishable at 700.
+- Per-sample success still rises from 7,000 to 20,000 scenes, by 2.7 points for nearly three times the data, with seed ranges that just do not overlap; any of 8 and any of 64 rise by about 4 points. The decoder at the mean of the posterior gains 1.7 points on the validation scenes. At 20,000 scenes it reaches 45.3 % on the validation scenes and only 54.7 % on the training scenes: the gap between the two is 9 points (31 on the development dataset, 28.0 against 58.8 %), and the model underfits its training scenes.
+- The box-swap difference opens with data, from +5 to +23 points in any of 8: with more data the model uses the box more. The model without the box is about as far below the model with it at both sizes: 2.8 / 1.0 / 2.2 points at 700 scenes and 2.2 / 3.1 / 2.4 at 20,000 (per sample / any of 8 / any of 64).
 - The MSE baseline stays at 10 to 20 % at every size.
 - The owner accepted the curve with this reading and decided on the next batch (`docs/DECISIONS.md`, 2026-12-04).
 
@@ -529,19 +529,19 @@ The model trained without the box (`data.hide_obstacles`, one seed): at 700 scen
 | Model | Per sample | Any of 8 | Any of 64 | PM validation / training | Box swap difference, any of 8 / per sample |
 |---|---|---|---|---|---|
 | One path per class, 300 epochs (3 seeds, the curve) | 32.8 % (31.0–34.7) | 75.1 % (72.1–76.9) | 92.7 % | 45.3 / 54.7 % | +23.4 / +5.3 |
-| One path per class, 843 epochs, the steps of "all paths" (seed 0) | 27.0 % (24.2–30.0) | 68.2 % | 90.3 % | 36.0 / 48.5 % | +20.7 / +3.3 |
+| One path per class, 843 epochs, the steps of "all paths" (seed 0) | 27.0 % [24.2–30.0] | 68.2 % | 90.3 % | 36.0 / 48.5 % | +20.7 / +3.3 |
 | All paths, 300 epochs (3 seeds) | 41.6 % (41.0–42.0) | 79.8 % (79.6–80.0) | 94.0 % | 50.5 / 59.4 % | +30.6 / +13.7 |
-| All paths, decoder 4 × 1024 (seed 0) | 37.4 % (34.3–40.6) | 75.3 % | 89.4 % | 47.8 / 57.1 % | +26.7 / +10.5 |
+| All paths, decoder 4 × 1024 (seed 0) | 37.4 % [34.3–40.6] | 75.3 % | 89.4 % | 47.8 / 57.1 % | +26.7 / +10.5 |
 | `tool_frame`, one path per class, 300 epochs (3 seeds) | 33.1 % (31.2–36.3) | 77.1 % (75.3–78.0) | 93.3 % | 44.2 / 54.5 % | +38.6 / +13.2 |
 
-- **"All paths" is better at equal gradient steps:** +14.6 points per sample against one path per class at about 234,000 steps. More steps on one path per class make it worse (32.8 % to 27.0 %), with a validation loss of 0.027 at its selected epoch against 0.020 at 300 epochs, and its rates on the training scenes fall too. The gain of "all paths" comes from the data, not from the length of the training.
-- **The wider decoder does not help:** with 3.6 million weights instead of 0.92 million it is 4.2 points below "all paths" per sample, outside their seed range, and it does not fit the training scenes better (PM 57.1 % against 59.4 %), although its training loss is lower.
-- **`tool_frame` does not raise success:** per sample, any of 64 and the decoder at the posterior mean are unchanged within the seed ranges; any of 8 is 2 points higher with overlapping ranges. It raises the box-swap difference clearly (+38.6 against +23.4 in any of 8, ranges that do not overlap), entirely through lower success with the box of another scene (any of 8: 38.5 % against 51.7 %; per sample 19.9 % against 27.5 %). Its gap to the model without the box is 2.5 / 5.1 / 3.0 points (per sample / any of 8 / any of 64) against 2.2 / 3.1 / 2.4 for the base encoding, within the noise of a control with one seed. On the large dataset the frame took its x axis from p_B − p_A in 19,983 of 19,984 training scenes and in all 1,000 validation scenes.
-- One training step takes 3.7 ms with the decoder of 3 × 512 and 7.5 ms with 4 × 1024 (batches of 128, CPU); an analysis at 20,000 training scenes takes 13 to 15 minutes. A training run of "all paths" over 300 epochs took 17 minutes, of one path per class 7.5 minutes.
+- **"All paths" is better at equal gradient steps:** +14.6 points per sample against one path per class at about 234,000 steps (one seed), and +8.8 against one path per class at 300 epochs (three seeds, ranges that do not overlap). More steps on one path per class make it worse (32.8 % to 27.0 %), with a validation loss of 0.027 at its selected epoch against 0.020 at 300 epochs, and its rates on the training scenes fall too. The gain of "all paths" comes from the data, not from the length of the training.
+- **The wider decoder does not help:** with 3.6 million weights instead of 0.92 million it is 4.1 points below "all paths" per sample, outside their seed range, and it does not fit the training scenes better (PM 57.1 % against 59.4 %), although its training loss is lower.
+- **`tool_frame` does not raise success:** per sample, any of 64 and the decoder at the posterior mean are unchanged within the seed ranges; any of 8 is 2 points higher with overlapping ranges. It raises the box-swap difference clearly (+38.6 against +23.4 in any of 8, ranges that do not overlap), mostly through lower success with the box of another scene (any of 8: 38.5 % against 51.7 %, 13.2 of the 15.2 points; per sample 19.9 % against 27.5 %). Its gap to the model without the box is 2.5 / 5.1 / 2.9 points (per sample / any of 8 / any of 64) against 2.2 / 3.1 / 2.4 for the base encoding, within the noise of a control with one seed. On the large dataset the frame took its x axis from p_B − p_A in 19,983 of 19,984 training scenes and in all 1,000 validation scenes.
+- One training step takes 3.7 ms with the decoder of 3 × 512 and 7.0 ms with 4 × 1024 (batches of 128, CPU, from the stored training times without the validation passes); an analysis at 20,000 training scenes takes 13 to 15 minutes. A training run of "all paths" over 300 epochs took 17 minutes, of one path per class 7.5 minutes.
 
 ### Findings of step 6
-- Neither a wider decoder nor longer training raised success, although both lowered the loss: the loss and the judged success diverge. Only more distinct paths per scene helped (owner, 2026-12-04; a loss that accounts for the clearance to the box is in `docs/BACKLOG.md`).
-- On scenes with the box at the middle of the direct motion a model succeeds largely without reading where the box is: with the box of another scene it loses a few points, and without any box 2 to 3 points.
+- Neither a wider decoder nor longer training raised success, although both lowered the training loss: the training loss and the judged success diverge. The validation loss did not fall (longer training raised it, from 0.020 to 0.027 at the selected epoch; with the wider decoder it stayed at 0.017). Only more distinct paths per scene helped (owner, 2026-12-04; a loss that accounts for the clearance to the box is in `docs/BACKLOG.md`).
+- On scenes with the box at the middle of the direct motion the true box adds little: a model trained without the box is 1 to 3 points below the model with it, at 700 and at 20,000 scenes. The model does react to the box it is given: at 20,000 scenes the box of another scene costs it 23 points in any of 8 (on the development dataset only 7, with per sample even higher).
 - The defaults of both models after step 6: every stored path of a scene, beta 0.1, latent size 4, decoder 3 × 512, 300 epochs, selection by any of 8 on the selection scenes; `tool_frame` stays a switch that is not the default (`docs/DECISIONS.md`, 2026-12-04).
 
 ## Renders
@@ -629,8 +629,8 @@ Notes of the session, not part of the owner's plan:
 - 8 of 1,000 OOD scenes (seeds 0–999) are unsolved by RRT-Connect, also with 200,000 samples (`runs/2026-12-01_1805_long_search_ood_unsolved`), without a proof that they cannot be solved; they stay in the set and count as failures of every method, which caps the OOD success rate on these seeds at 99.2 % (`docs/DECISIONS.md`, 2026-12-01).
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
 - "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths, and 5.9 % of the large development dataset.
-- The loss of a model and its judged success diverge: in step 6 a wider decoder and longer training lowered the loss without raising success (`docs/BACKLOG.md`, a loss that accounts for the clearance to the box).
-- On scenes with the box at the middle of the direct motion a model succeeds largely without reading where the box is (box swap and no-box control, step 6); step 7 changes the scenes for this.
+- The training loss of a model and its judged success diverge: in step 6 a wider decoder and longer training lowered the training loss without raising success; the validation loss did not fall (`docs/BACKLOG.md`, a loss that accounts for the clearance to the box).
+- On scenes with the box at the middle of the direct motion the true box adds only 1 to 3 points over no box at all (no-box control, step 6), although the model reacts strongly to a wrong box; step 7 changes the scenes for this.
 - The classic renderer has no soft shadows; shadows are lightened and the picture is averaged down from twice its size. In the viewer window an edge of the box shows through a ghost in front of it. The Filament renderer stays out (`docs/BACKLOG.md`).
 - CI and rendering: the rendering tests need a graphics context and are skipped on the Linux runners (16 integration tests: 7 of `tests/integration/test_replay.py` and 9 of `tests/integration/test_scene_rendering.py`), so the pictures, the three-pass composite, the frames of a motion and the images of survey scenes are tested on macOS only, and only locally, since the macOS runner runs the unit tests alone. `toppra` 0.6.3 has no wheel for either runner and is built from source; the jobs of run #1 built it, on ubuntu-latest and on macOS 26; the later jobs took a wheel from the pip cache, on macos-15 the one of the macOS 26 cache, and it imported. Locally the integration tests take 4.5 minutes with the rendering tests and the unit tests 1 minute; on the runners the unit tests took 1.4 to 1.5 minutes (macos-15) and 1.3 to 2.7 minutes (Linux) and the integration tests 5.2 to 7.2 minutes, against limits of 20 and 30 minutes. The tests that compare a number that depends on the platform to a tight tolerance, the limit share of a slowed trajectory to 1e-4 and the colours of the GIF palette, passed on Linux and on macos-15.
 - The viewer window of `scripts/replay.py` was run under `mjpython` and closed without an error, but what it showed was not inspected; the offscreen images were. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.

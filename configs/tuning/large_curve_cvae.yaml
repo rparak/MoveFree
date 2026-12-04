@@ -3,8 +3,9 @@
 # Schema: movefree.config.TuningConfig. Paths are relative to configs/.
 # Run by: python scripts/tune.py --config configs/tuning/large_curve_cvae.yaml --name large_curve_cvae
 # Decided by the owner (docs/DECISIONS.md, 2026-12-03): to learn whether more
-# data helps at all. The defaults stay: joint angles as targets, one path per
-# class, latent size 4; beta 0.1 as in the learning curve on the small dataset.
+# data helps at all. The defaults as they were then: joint angles as targets,
+# one path per class, latent size 4; beta 0.1 as in the learning curve on the
+# small dataset.
 
 base: training/cvae.yaml
 analysis: analysis/model.yaml

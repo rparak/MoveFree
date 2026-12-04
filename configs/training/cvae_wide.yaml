@@ -61,7 +61,8 @@ cvae:
   # variance in normalized units; 0.1 stands for a standard deviation of 0.22,
   # near the error that the baseline is left with on its training paths after
   # its last epoch (0.076 per value, a standard deviation of 0.28). Chosen in
-  # step 6: a grid over 0.02, 0.1, 0.5 and 2.0, then three seeds of the best three.
+  # step 6: a grid over 0.02, 0.1, 0.5 and 2.0, then three seeds of the starting
+  # values and the best two.
   beta: 0.1
   # The weight rises linearly to beta over the first epochs, so that the
   # decoder learns to use z before the KL term pulls the posterior to the prior.

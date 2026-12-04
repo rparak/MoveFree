@@ -3,7 +3,8 @@
 # the box placed between 0.5 and 0.6 of the way from start to goal instead of
 # at 0.5. One of eight configs, 0.1 to 0.9 in bins of 0.1; a survey of each bin
 # with the same scene seeds draws the same start and goal pairs, offsets, yaws
-# and sizes, so the bins differ in the place alone as long as no pair is rejected.
+# and sizes, so the bins differ in the place alone as long as neither a pair nor
+# a size is rejected; near the ends of the motion many are.
 # Asked for by the owner (docs/DECISIONS.md, 2026-12-04): the box along the whole
 # direct motion. Schema: movefree.config.SceneConfig. Units: m, rad.
 # Run by: python scripts/survey_scenes.py --scenes configs/scenes/place_survey/place_0p5_0p6.yaml
