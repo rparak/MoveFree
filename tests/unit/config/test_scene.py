@@ -174,6 +174,24 @@ def test_ood_boxes_lie_outside_the_training_ranges(repo_root: Path) -> None:
     assert dataclasses.replace(ood, obstacle=train.obstacle) == train
 
 
+def test_place_survey_covers_the_motion_in_bins_and_changes_nothing_else(repo_root: Path) -> None:
+    scenes = repo_root / "configs" / "scenes"
+    train = load_config(scenes / "train.yaml", SceneConfig)
+    files = sorted((scenes / "place_survey").glob("*.yaml"))
+
+    bins = []
+    for file in files:
+        config = load_config(file, SceneConfig)
+        (place,) = config.obstacle.path_fraction
+        bins.extend([place.min, place.max])
+        # The training scenes but for the place of the box on the direct motion.
+        training_place = dataclasses.replace(train.obstacle, path_fraction=(place,))
+        assert config == dataclasses.replace(train, obstacle=training_place), file.name
+    # From 0.1 to 0.9 in bins of 0.1, without a gap.
+    edges = [value / 10 for index in range(1, 9) for value in (index, index + 1)]
+    assert bins == pytest.approx(edges)
+
+
 @pytest.mark.parametrize(("low", "high"), [(math.nan, 1.0), (0.0, math.nan), (0.0, math.inf)])
 def test_interval_built_in_code_must_be_finite(low: float, high: float) -> None:
     with pytest.raises(ValueError, match="min and max must be finite"):
