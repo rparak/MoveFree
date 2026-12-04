@@ -176,3 +176,47 @@ def test_shipped_grid_is_the_one_the_owner_set(repo_root: Path) -> None:
         "cvae.latent_size": (2, 4),
     }
     assert config.seeds == (0,)
+
+
+def test_paths_per_scene_compare_settings_at_equal_steps_warm_up_and_passes(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+    files = sorted((configs / "tuning" / "paths_per_scene").glob("*.yaml"))
+    trainings = {}
+    for file in files:
+        config = load_config(file, TuningConfig)
+        (setting,) = expand_settings(load_yaml(configs / config.base), config, file.name)
+        trainings[file.stem] = setting.training
+
+    names = ("k5", "k10", "k20", "scenes5000_k20")
+    assert sorted(trainings) == sorted(f"{name}_s{seed}" for name in names for seed in range(3))
+    for name in names:
+        # The three files of a setting differ in the training seed only.
+        first = trainings[f"{name}_s0"]
+        for seed in range(3):
+            assert trainings[f"{name}_s{seed}"] == dataclasses.replace(first, seed=seed)
+        # On development_v2, base encoding, every path of the first k planner seeds,
+        # selected on 100 validation scenes.
+        assert first.data.dataset == "2026-12-04_1436_development_v2"
+        assert (first.data.encoding, first.data.selection) == ("base", "all")
+        assert first.validation.scenes == 100 and first.model == "cvae"
+    # k paths of every scene for 1,500 / k epochs: the same optimizer steps as k = 5 at 300
+    # epochs, with the warm-up of the KL weight scaled alike (13 for 12.5 at k = 20) and as
+    # many validation passes as the interval allows (30, 30 and 25).
+    for k, warm_up, passes in ((5, 50, 30), (10, 25, 30), (20, 13, 25)):
+        training = trainings[f"k{k}_s0"]
+        assert training.data.planner_seeds == k
+        assert training.data.train_scene_fraction == 1.0
+        assert training.optimization.epochs * k == 1500
+        assert training.cvae.beta_warmup_epochs == warm_up
+        assert training.optimization.epochs // training.validation.every_epochs == passes
+    # A quarter of the scenes with k = 20: as many paths as k = 5 on all of them.
+    other = trainings["scenes5000_k20_s0"]
+    assert (other.data.planner_seeds, other.data.train_scene_fraction) == (20, 0.25)
+    assert other == dataclasses.replace(
+        trainings["k5_s0"],
+        data=dataclasses.replace(
+            trainings["k5_s0"].data, planner_seeds=20, train_scene_fraction=0.25
+        ),
+    )

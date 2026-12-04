@@ -67,7 +67,7 @@ The plan of phase 3, set by the owner on 2026-12-02 and changed on 2026-12-04. D
    1. **Done:** the survey of the place of the box, eight bins of 0.1 from 0.1 to 0.9, 1,000 scenes each (`runs/2026-12-04_1310_survey_place_0p1_0p2` to `runs/2026-12-04_1319_analysis_place_0p8_0p9`, commit `13f3412`). Every bin is solvable; at 0.1–0.2 and 0.8–0.9 over 60 % of the pairs that get a box are given up and the kept boxes shrink. The numbers are in `docs/DECISIONS.md`, "The box is placed from 0.2 to 0.8 of the direct motion"; the section of the survey follows with the docs of the step.
    2. **Done:** the owner set the place to 0.2–0.8 and replaced the OOD set by "OOD size and yaw" (`configs/scenes/ood.yaml`) and "OOD place" (`configs/scenes/ood_place.yaml`). Next: the survey of "OOD size and yaw", so that its unsolved cap is known; "OOD place" was surveyed by the bins 0.1–0.2 and 0.8–0.9.
    3. One new large development dataset on the new distribution (training, validation and development test), for the learning curve over scenes and for the measurement of paths per scene, and development sets of both OOD kinds, with scene seeds below 100,000 that no existing set uses; the session proposes their sizes and the generation time after the survey of "OOD size and yaw". Measuring paths per scene needs a training option that uses the paths of the first k planner seeds of a scene, which the training config does not have yet (library code, reviewed on its own).
-   4. Training with the defaults of step 6, on the paths of the first 5 planner seeds of every scene unless the measurement of paths per scene shows that more help, with the `base` and the `tool_frame` encoding, three seeds each, with the box swap and the no-box control.
+   4. Training with the defaults of step 6, on the paths of the first 5 planner seeds of every scene unless the measurement of paths per scene shows that more help, with the `base` and the `tool_frame` encoding, three seeds each, with the box swap and the no-box control. The k = 5 runs of the measurement with the base encoding are the base runs of this item only if the measurement keeps k = 5; otherwise this item runs with the chosen k.
    5. An evaluation run of RRT-Connect on the new development test scenes.
 
 Notes of the session, not part of the owner's plan:
@@ -212,3 +212,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-04 – The box is placed from 0.2 to 0.8 of the direct motion
 - 2026-12-04 – Two OOD sets: "OOD size and yaw" and "OOD place"
 - 2026-12-04 – The development sets of step 7, and how paths per scene are measured
+- 2026-12-04 – The measurement of paths per scene: equal optimizer steps, warm-up and validation passes
