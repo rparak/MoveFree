@@ -7,7 +7,10 @@
 base: training/mse.yaml
 analysis: analysis/model.yaml
 
-fixed: []
+fixed:
+  # One path per homotopy class: the default when this config was run, kept
+  # so that the config still means that run (docs/DECISIONS.md, 2026-12-04).
+  - {key: data.selection, value: one_per_class}
 
 grid:
   - key: data.train_scene_fraction

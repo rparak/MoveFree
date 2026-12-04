@@ -117,10 +117,11 @@ def test_shipped_mse_config_holds_the_decided_defaults(repo_root: Path) -> None:
     config = load_config(configs / "training" / "mse.yaml", TrainingConfig)
 
     # The owner's starting values (docs/DECISIONS.md, 2026-12-02): the development
-    # dataset, K = 16, one path per homotopy class, all training scenes, the CPU.
+    # dataset, K = 16, all training scenes, the CPU; every stored path of a scene
+    # since step 6 (docs/DECISIONS.md, 2026-12-04).
     assert config.data.dataset == "2026-12-01_1514_development"
     assert (config.data.train_split, config.data.validation_split) == ("train", "validation")
-    assert (config.data.waypoints, config.data.selection) == (16, "one_per_class")
+    assert (config.data.waypoints, config.data.selection) == (16, "all")
     assert config.data.train_scene_fraction == 1.0
     assert config.device == "cpu"
     assert config.model == "mse"

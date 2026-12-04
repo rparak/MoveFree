@@ -12,11 +12,15 @@ base: training/cvae.yaml
 # The analysis of every trained model.
 analysis: analysis/model.yaml
 
-# Values that every setting changes in the base config: none.
-fixed: []
+# Values that every setting changes in the base config.
+fixed:
+  # One path per homotopy class: the default when this config was run, kept
+  # so that the config still means that run (docs/DECISIONS.md, 2026-12-04).
+  - {key: data.selection, value: one_per_class}
 
 # Every combination of these values is one setting: 4 x 2 = 8 models per seed.
-# beta 0.02 with latent size 4 is the starting point, the base config itself.
+# beta 0.02 with latent size 4 is the starting point, the base config when the
+# grid was run.
 grid:
   - key: cvae.beta
     values: [0.02, 0.1, 0.5, 2.0]

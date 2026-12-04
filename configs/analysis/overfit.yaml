@@ -8,17 +8,16 @@
 # is given the obstacle: scripts/analyze_model.py checks that on a stored
 # model. Paths are relative to configs/.
 
-# The model that is checked: its dataset, K, path selection, network, learning
-# rate, batch size and seed.
+# The model that is checked: its dataset, K, network, learning rate, batch size
+# and seed. Its path selection is not used: the check trains on one path per
+# homotopy class (one_per_class), whatever the training config names.
 training: training/mse.yaml
 # The level of the intervals and the bins of the failures.
 analysis: analysis/model.yaml
 
 # Training scenes in which the expert found one homotopy class among all its
-# stored paths; the 32 with the lowest seeds. With one path per class
-# (selection: one_per_class of the training config) such a scene has one path,
-# so nothing can be averaged within a scene; with selection: all it has
-# several paths of its class.
+# stored paths; the 32 with the lowest seeds. With one path per class such a
+# scene has one path, so nothing can be averaged within a scene.
 scenes: 32
 expert_classes: 1
 

@@ -8,6 +8,9 @@ base: training/mse.yaml
 analysis: analysis/model.yaml
 
 fixed:
+  # One path per homotopy class: the default when this config was run, kept
+  # so that the config still means that run (docs/DECISIONS.md, 2026-12-04).
+  - {key: data.selection, value: one_per_class}
   - {key: data.dataset, value: 2026-12-03_1741_development_large}
   - {key: validation.scenes, value: 100}
 

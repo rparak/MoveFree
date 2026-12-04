@@ -17,7 +17,7 @@ data:
   train_split: train
   validation_split: validation
   waypoints: 16
-  selection: one_per_class
+  selection: all
   train_scene_fraction: 1.0
   target: absolute
   hide_obstacles: false
@@ -45,8 +45,10 @@ validation:
   every_epochs: 10
   scenes: null
 
-# Starting values chosen by the session, to be confirmed by the owner and
-# tuned in step 6 (docs/DECISIONS.md, 2026-12-03).
+# Tuned in phase 3, step 6; the defaults decided by the owner after it
+# (docs/DECISIONS.md, 2026-12-04): beta 0.1, latent size 4, the decoder above,
+# 300 epochs, every stored path of a scene, the model selected by its any-of-8
+# rate on the selection scenes.
 cvae:
   # Dimensions of z. The expert passes a box in four ways (left, right, over,
   # under), and the paths of one way differ too.
@@ -58,10 +60,11 @@ cvae:
   # Loss = mean squared error + weight * KL / D, with KL in nats summed over
   # the latent dimensions and D = (K - 2) * 6 = 84 predicted values per path.
   # weight = 2 * variance is the bound of a decoder with normal noise of that
-  # variance in normalized units; 0.02 stands for a standard deviation of 0.1,
-  # about a third of the error that the baseline is left with on its training
-  # paths after its last epoch (0.076 per value, a standard deviation of 0.28).
-  beta: 0.02
+  # variance in normalized units; 0.1 stands for a standard deviation of 0.22,
+  # near the error that the baseline is left with on its training paths after
+  # its last epoch (0.076 per value, a standard deviation of 0.28). Chosen in
+  # step 6: a grid over 0.02, 0.1, 0.5 and 2.0, then three seeds of the best three.
+  beta: 0.1
   # The weight rises linearly to beta over the first epochs, so that the
   # decoder learns to use z before the KL term pulls the posterior to the prior.
   beta_warmup_epochs: 50

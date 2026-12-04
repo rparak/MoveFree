@@ -167,9 +167,10 @@ def test_shipped_no_box_control_hides_the_obstacles_and_changes_nothing_else(
 def test_shipped_grid_is_the_one_the_owner_set(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "tuning" / "cvae_beta_latent.yaml", TuningConfig)
 
-    # Beta in {0.02, 0.1, 0.5, 2.0} and latent size in {2, 4}, one seed, nothing else changed.
+    # Beta in {0.02, 0.1, 0.5, 2.0} and latent size in {2, 4}, one seed, one path per class as
+    # when it was run, nothing else changed.
     assert config.base == Path("training/cvae.yaml")
-    assert config.fixed == ()
+    assert config.fixed == (FixedValue("data.selection", "one_per_class"),)
     assert {axis.key: axis.values for axis in config.grid} == {
         "cvae.beta": (0.02, 0.1, 0.5, 2.0),
         "cvae.latent_size": (2, 4),

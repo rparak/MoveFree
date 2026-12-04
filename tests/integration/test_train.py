@@ -445,6 +445,8 @@ def test_model_that_learns_a_few_scenes_by_heart_passes_the_validation_on_them(
     dataset_dir = dataset_of(data_dir)
     training = yaml.safe_load(training_config(tmp_path, dataset_dir.name).read_text())
     training["network"] = {"hidden_sizes": [128, 128]}
+    # The check learns one path per scene even from a config that selects every path.
+    training["data"]["selection"] = "all"
     configs = tmp_path / "configs"
     (configs / "training").mkdir(parents=True)
     (configs / "training" / "tiny.yaml").write_text(yaml.safe_dump(training), encoding="utf-8")

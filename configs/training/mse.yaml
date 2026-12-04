@@ -20,11 +20,12 @@ data:
   # first and the last are the start and the goal, copied from its input.
   # Starting value, tuned later (docs/DECISIONS.md, 2026-12-02).
   waypoints: 16
-  # Paths of a scene that are used. one_per_class, the default of both models:
-  # one path per homotopy class, the one with the lowest planner seed. Options
-  # for a comparison: shortest_per_class (the shortest path of the class in
-  # joint space, on a tie the lowest planner seed) and all.
-  selection: one_per_class
+  # Paths of a scene that are used. all, the default of both models since step
+  # 6: every stored path of a scene (docs/DECISIONS.md, 2026-12-04). Options
+  # for a comparison: one_per_class (one path per homotopy class, the one with
+  # the lowest planner seed; the default before) and shortest_per_class (the
+  # shortest path of the class in joint space, on a tie the lowest planner seed).
+  selection: all
   # Share of the training scenes that are used, in (0, 1]: the scenes with the
   # lowest seeds, their number rounded to the nearest whole scene. 0.25 and 0.5
   # are the other points of the learning curve.

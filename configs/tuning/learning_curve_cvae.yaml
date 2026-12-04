@@ -17,6 +17,9 @@ analysis: analysis/model.yaml
 # seed, and beta 0.5 loses two of its four latent dimensions by the end of a
 # training.
 fixed:
+  # One path per homotopy class: the default when this config was run, kept
+  # so that the config still means that run (docs/DECISIONS.md, 2026-12-04).
+  - {key: data.selection, value: one_per_class}
   - {key: cvae.beta, value: 0.1}
 
 # The share of the training scenes: those with the lowest seeds, so the three

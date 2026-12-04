@@ -1,13 +1,13 @@
 """Checks the way from the dataset to the judge: a model must learn a few scenes by heart.
 
 Trains the model of a training config on a few training scenes in which the
-expert found one homotopy class (``configs/analysis/overfit.yaml``), without
-any selection and for a fixed number of epochs, and validates the model after
-the last epoch on the same scenes, with the validation that judges every model
-(``movefree.learning.metrics``). A model that has learned its training paths
-by heart returns them, and the paths of the expert pass the judge. A success
-rate clearly below 1 therefore does not point at the model but at a fault on
-the way.
+expert found one homotopy class (``configs/analysis/overfit.yaml``), on one path
+per scene, without choosing a model by validation and for a fixed number of
+epochs, and validates the model after the last epoch on the same scenes, with
+the validation that judges every model (``movefree.learning.metrics``). A
+model that has learned its training paths by heart returns them, and the paths
+of the expert pass the judge. A success rate clearly below 1 therefore does not
+point at the model but at a fault on the way.
 
 What the check proves is the output side: that the targets, the normalization
 of the joint angles there and back, the order of the waypoints, the assembly
@@ -17,6 +17,12 @@ alone, so they are learned by heart with the obstacle slots emptied as well.
 What the network is given, and whether its path depends on the box, is checked
 on a stored model by ``scripts/analyze_model.py``. Nor does it say anything
 about the validation split or about generalization.
+
+Whatever path selection the training config names, the check trains on one
+path per homotopy class (``one_per_class``), so on one path per scene: with
+several paths of one class in a scene, a model that predicts one path per scene
+learns their mean, which the judge need not pass, and a low rate would no
+longer point at the way from the dataset to the judge.
 
 The number of epochs is fixed in the config and nothing waits for the loss to
 settle: the metrics hold the loss of the last epoch, which is the one that is
@@ -80,6 +86,8 @@ RUNS_DIR = REPO_ROOT / "runs"
 DATA_DIR = REPO_ROOT / "data"
 OVERFIT_CONFIG = CONFIGS_DIR / "analysis" / "overfit.yaml"
 DATASET_VERSION_FILE = "dataset_version.txt"
+# The path selection of the check: in a scene of one class, one path.
+ONE_PATH_PER_SCENE = "one_per_class"
 
 logger = logging.getLogger("check_overfit")
 
@@ -156,6 +164,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         check = load_config(args.config, OverfitCheckConfig)
         training = load_config(CONFIGS_DIR / check.training, TrainingConfig)
+        # One path per scene, whatever the training config selects.
+        training = dataclasses.replace(
+            training, data=dataclasses.replace(training.data, selection=ONE_PATH_PER_SCENE)
+        )
         analysis = load_config(CONFIGS_DIR / check.analysis, ModelAnalysisConfig)
         robot = load_config(CONFIGS_DIR / training.robot, RobotConfig)
         collision = load_config(CONFIGS_DIR / training.collision, CollisionConfig)
