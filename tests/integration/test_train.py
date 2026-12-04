@@ -16,7 +16,9 @@ import yaml
 
 from movefree.config import RobotConfig
 from movefree.learning import (
+    DERIVED_SIZE,
     PASSAGE_NAMES,
+    CheckpointError,
     TrainedRunError,
     load_checkpoint,
     load_expert_paths,
@@ -1092,3 +1094,66 @@ def test_cvae_shown_no_obstacle_is_judged_against_the_true_one(
     (run_dir / "config.yaml").write_text(yaml.safe_dump(stored), encoding="utf-8")
     with pytest.raises(TrainedRunError, match="disagree on whether the model is shown"):
         load_trained_run(run_dir)
+
+
+def test_cvae_of_the_tool_frame_encoding_is_trained_analyzed_and_read_back(
+    repo_root: Path, tmp_path: Path, data_dir: Path, ur5e: RobotConfig
+) -> None:
+    cvae = {"latent_size": 2, "encoder_hidden_sizes": [32], "beta": 0.1, "beta_warmup_epochs": 2}
+    data = yaml.safe_load(training_config(tmp_path, dataset_of(data_dir).name).read_text())["data"]
+    config_file = training_config(
+        tmp_path,
+        dataset_of(data_dir).name,
+        model="cvae",
+        cvae=cvae,
+        data=data | {"encoding": "tool_frame", "tool_frame_min_horizontal_distance": 0.01},
+    )
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+    trained = run_script(
+        repo_root, "train.py", *("--config", str(config_file), "--name", "frame"), *directories
+    )
+    assert trained.returncode == 0, trained.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+
+    analyzed = run_script(
+        repo_root, "analyze_model.py", *("--run", str(run_dir), "--name", "analysis"), *directories
+    )
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    sources = metrics["tool_frame_sources"]
+    for split in ("train", "validation"):
+        counts = sources[split]
+        assert counts["scenes"] == sum(
+            counts[name] for name in ("start_to_goal", "base_to_middle", "world_x")
+        )
+        assert counts["scenes"] > 0
+    model = load_checkpoint(run_dir / "checkpoint.pt", torch.device("cpu"), ur5e, repo_root).model
+    assert model.normalization.encoding == "tool_frame"
+    assert model.normalization.input_size == 39 + DERIVED_SIZE
+    (analysis_dir,) = (
+        path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_analysis")
+    )
+    on_validation = json.loads((analysis_dir / "metrics.json").read_text(encoding="utf-8"))[
+        "validation_scenes"
+    ]
+    # The model is given the stored encoding, and its paths follow the box it is shown.
+    assert on_validation["inputs"]["round_trip"]["presence_flags_equal"]
+    assert on_validation["inputs"]["round_trip"]["largest_obstacle_difference_m"] < 1e-6
+    # A run is read back with the robot it was trained for, and its config must agree.
+    assert (
+        load_trained_run(run_dir, root=repo_root).checkpoint.model.normalization.encoding
+        == "tool_frame"
+    )
+    with pytest.raises(CheckpointError, match="read with the config of its robot"):
+        load_trained_run(run_dir)
+    config_text = (run_dir / "config.yaml").read_text(encoding="utf-8")
+    for change, message in (
+        ({"tool_frame_min_horizontal_distance": 0.05}, "distance 0.05 m of the tool frame"),
+        ({"encoding": "base"}, "has the encoding 'base', the model 'tool_frame'"),
+    ):
+        stored = yaml.safe_load(config_text)
+        stored["training"]["data"] |= change
+        (run_dir / "config.yaml").write_text(yaml.safe_dump(stored), encoding="utf-8")
+        with pytest.raises(TrainedRunError, match=message):
+            load_trained_run(run_dir, root=repo_root)

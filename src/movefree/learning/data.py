@@ -32,6 +32,17 @@ input, so the model sees every scene as one without an obstacle wherever it
 is given one, in training, in the selection and in every evaluation. Its
 targets, their check and the judgment of its paths keep the true scene.
 
+As another option, the ``tool_frame`` encoding, a normalization appends to
+every input the values that ``movefree.learning.features`` derives from it:
+the tool positions, normalized by their mean and deviation over the training
+paths, one per value; and every obstacle in a frame at the middle tool
+position, whose centre is normalized by its mean and deviation over the
+obstacles of the training paths, pooled over the slots, while the sine and
+cosine of its relative yaw stay as they are and an empty slot stays all zeros.
+The derived values are computed from the raw encoding wherever a model is
+given one, so the datasets and everything that judges paths keep the encoding
+of 39 values; with hidden obstacles the derived slots are empty as well.
+
 The check of the targets is the slow part of loading. Its result can be kept
 in a cache directory (``check_targets_once``): a record per check, named by a
 key that holds everything the result depends on, so that a later run with the
@@ -65,6 +76,7 @@ from movefree.collision import CollisionChecker
 from movefree.config import (
     MAX_OBSTACLES,
     CollisionConfig,
+    Encoding,
     RobotConfig,
     Target,
     TrainingDataConfig,
@@ -77,6 +89,13 @@ from movefree.learning.dataset import (
     load_expert_paths,
     load_split,
     paths_of_scenes,
+)
+from movefree.learning.features import (
+    DERIVED_SIZE,
+    FRAME_POSITION,
+    FRAME_SLOT_SIZE,
+    TOOL_VALUES,
+    ToolFrame,
 )
 from movefree.robots import RobotModel
 from movefree.scenes import (
@@ -94,6 +113,12 @@ OFFSETS: Target = "offsets"
 TARGETS = (ABSOLUTE, OFFSETS)
 """What a model predicts for an inner waypoint: its joint angles, or its offset from the
 straight joint-space motion from start to goal."""
+
+BASE: Encoding = "base"
+TOOL_FRAME: Encoding = "tool_frame"
+ENCODINGS = (BASE, TOOL_FRAME)
+"""What a model is given of a scene: its encoding, or its encoding with the derived tool and
+frame values appended."""
 
 TARGET_CHECKS_DIR = "target_checks"
 """Name of the folder in the data directory that holds the records of passed target checks."""
@@ -135,6 +160,17 @@ class Normalization:
         hide_obstacles: Whether every obstacle slot of a normalized input is
             empty, all zeros, whatever the scene holds: the model is shown no
             obstacle. The obstacle statistics are measured all the same.
+        tool_frame: Only for the ``tool_frame`` encoding: what derives the
+            tool and frame values of an encoding; ``None`` for the base
+            encoding. Not a statistic: it is built again from the robot config.
+        tool_mean: Only with ``tool_frame``: mean of every derived tool
+            position value over the training paths, shape ``(9,)`` [m].
+        tool_std: Their standard deviation, shape ``(9,)`` [m]; 1 for a value
+            that does not vary.
+        frame_mean: Only with ``tool_frame``: mean of the centre of an
+            obstacle in the frame, over the obstacles of the training paths,
+            pooled over the slots, shape ``(3,)`` [m].
+        frame_std: Their standard deviation, shape ``(3,)`` [m].
     """
 
     joint_mean: np.ndarray
@@ -144,16 +180,37 @@ class Normalization:
     offset_mean: np.ndarray | None = None
     offset_std: np.ndarray | None = None
     hide_obstacles: bool = False
+    tool_frame: ToolFrame | None = None
+    tool_mean: np.ndarray | None = None
+    tool_std: np.ndarray | None = None
+    frame_mean: np.ndarray | None = None
+    frame_std: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if (self.offset_mean is None) != (self.offset_std is None):
             raise DatasetError(
                 "a normalization has the mean and the deviation of the offsets, or neither"
             )
+        frame_values = (self.tool_mean, self.tool_std, self.frame_mean, self.frame_std)
+        if any((value is None) != (self.tool_frame is None) for value in frame_values):
+            raise DatasetError(
+                "a normalization of the tool_frame encoding has its derivation and all four "
+                "statistics of the derived values; one of the base encoding has none of them"
+            )
+        if self.tool_frame is not None and self.tool_frame.dof != self.dof:
+            raise DatasetError(
+                f"the tool frame is of a robot with {self.tool_frame.dof} joints, the "
+                f"normalization of one with {self.dof}"
+            )
 
     @classmethod
     def fit(
-        cls, split: DatasetSplit, target: Target = "absolute", *, hide_obstacles: bool = False
+        cls,
+        split: DatasetSplit,
+        target: Target = "absolute",
+        *,
+        hide_obstacles: bool = False,
+        tool_frame: ToolFrame | None = None,
     ) -> Normalization:
         """Measures the normalization on the paths of a split, the training paths.
 
@@ -164,6 +221,9 @@ class Normalization:
                 from start to goal (``offsets``), whose statistics are then
                 measured too.
             hide_obstacles: Whether the model is shown every obstacle slot empty.
+            tool_frame: For the ``tool_frame`` encoding, what derives its
+                values; their statistics are then measured too. ``None`` for
+                the base encoding.
 
         Returns:
             The normalization.
@@ -191,6 +251,18 @@ class Normalization:
             inner = split.targets[:, 1:-1]
             away = (inner - _straight_motion(split.inputs, dof, inner.shape[1])).reshape(-1, dof)
             offsets = {"offset_mean": away.mean(axis=0), "offset_std": _scale(away)}
+        derived = {}
+        if tool_frame is not None:
+            values = tool_frame.derive(split.inputs).values
+            tools = values[:, :TOOL_VALUES]
+            in_frame = _frame_slots(values)[slots[..., SLOT_FLAG] == 1.0][:, FRAME_POSITION]
+            derived = {
+                "tool_frame": tool_frame,
+                "tool_mean": tools.mean(axis=0),
+                "tool_std": _scale(tools),
+                "frame_mean": in_frame.mean(axis=0),
+                "frame_std": _scale(in_frame),
+            }
         return cls(
             joint_mean=waypoints.mean(axis=0),
             joint_std=_scale(waypoints),
@@ -198,7 +270,19 @@ class Normalization:
             obstacle_std=_scale(geometry),
             **offsets,
             hide_obstacles=hide_obstacles,
+            **derived,
         )
+
+    @property
+    def encoding(self) -> Encoding:
+        """What a model with this normalization is given of a scene: ``base`` or ``tool_frame``."""
+        return BASE if self.tool_frame is None else TOOL_FRAME
+
+    @property
+    def input_size(self) -> int:
+        """Number of values of a normalized input: of a model's scene input."""
+        derived = DERIVED_SIZE if self.tool_frame is not None else 0
+        return encoding_size(self.dof) + derived
 
     @property
     def target(self) -> Target:
@@ -279,17 +363,19 @@ class Normalization:
         return np.asarray(normalized, dtype=float) * self.joint_std + self.joint_mean
 
     def normalize_inputs(self, inputs: np.ndarray) -> np.ndarray:
-        """Normalizes scene encodings.
+        """Normalizes scene encodings into what a model is given.
 
         Args:
-            inputs: Scene encodings of shape ``(..., encoding_size(dof))``.
+            inputs: Raw scene encodings of shape ``(..., encoding_size(dof))``.
 
         Returns:
-            The normalized encodings, of the same shape. Start and goal are
-            normalized as joint angles; the position and the size of every
+            Shape ``(..., input_size)``. First the encoding, normalized: start
+            and goal as joint angles; the position and the size of every
             obstacle are normalized, the sine and cosine of its yaw and its
             flag are kept, and an empty slot stays all zeros. With
-            ``hide_obstacles`` every slot is all zeros.
+            ``hide_obstacles`` every slot is all zeros. Then, for the
+            ``tool_frame`` encoding, its derived values, normalized; with
+            ``hide_obstacles`` their slots are all zeros as well.
 
         Raises:
             DatasetError: If the encodings do not have the size of this robot.
@@ -303,31 +389,54 @@ class Normalization:
         slots = _slots(normalized, dof)
         if self.hide_obstacles:
             slots[...] = 0.0
+        else:
+            present = slots[..., SLOT_FLAG : SLOT_FLAG + 1]
+            slots[..., SLOT_GEOMETRY] = (
+                (slots[..., SLOT_GEOMETRY] - self.obstacle_mean) / self.obstacle_std * present
+            )
+        if self.tool_frame is None:
             return normalized
-        present = slots[..., SLOT_FLAG : SLOT_FLAG + 1]
-        slots[..., SLOT_GEOMETRY] = (
-            (slots[..., SLOT_GEOMETRY] - self.obstacle_mean) / self.obstacle_std * present
+        return np.concatenate([normalized, self._normalized_derived(inputs)], axis=-1)
+
+    def _normalized_derived(self, inputs: np.ndarray) -> np.ndarray:
+        """The derived values of raw encodings of the tool_frame encoding, normalized."""
+        if self.tool_frame is None:
+            raise DatasetError("the base encoding has no derived values")
+        derived = self.tool_frame.derive(inputs).values
+        derived[..., :TOOL_VALUES] = (derived[..., :TOOL_VALUES] - self.tool_mean) / self.tool_std
+        in_frame = _frame_slots(derived)
+        if self.hide_obstacles:
+            in_frame[...] = 0.0
+            return derived
+        present = _slots(inputs, self.dof)[..., SLOT_FLAG : SLOT_FLAG + 1]
+        in_frame[..., FRAME_POSITION] = (
+            (in_frame[..., FRAME_POSITION] - self.frame_mean) / self.frame_std * present
         )
-        return normalized
+        return derived
 
     def denormalize_inputs(self, normalized: np.ndarray) -> np.ndarray:
-        """Turns normalized scene encodings back; the inverse of ``normalize_inputs``.
+        """Turns what a model is given back into encodings; the inverse of ``normalize_inputs``.
 
         Args:
-            normalized: Normalized encodings of shape ``(..., encoding_size(dof))``.
+            normalized: Normalized inputs of shape ``(..., input_size)``.
 
         Returns:
-            Scene encodings of the same shape. An empty slot stays all zeros:
-            with ``hide_obstacles`` the encodings are those of the scenes
-            that the model was shown, without obstacles.
+            Scene encodings, shape ``(..., encoding_size(dof))``: derived
+            values are left out, since they follow from the encoding. An
+            empty slot stays all zeros: with ``hide_obstacles`` the encodings
+            are those of the scenes that the model was shown, without obstacles.
 
         Raises:
-            DatasetError: If the encodings do not have the size of this robot.
+            DatasetError: If the inputs do not have the size of this normalization.
         """
         normalized = np.asarray(normalized, dtype=float)
         dof = self.dof
-        _require_encoding(normalized, dof)
-        inputs = normalized.copy()
+        if normalized.shape[-1] != self.input_size:
+            raise DatasetError(
+                f"inputs of this normalization have {self.input_size} values, "
+                f"got arrays of shape {normalized.shape}"
+            )
+        inputs = normalized[..., : encoding_size(dof)].copy()
         inputs[..., :dof] = self.denormalize_joints(normalized[..., :dof])
         inputs[..., dof : 2 * dof] = self.denormalize_joints(normalized[..., dof : 2 * dof])
         slots = _slots(inputs, dof)
@@ -775,6 +884,33 @@ def _has_record(record_file: Path, key: str) -> bool:
         return False
 
 
+def fit_normalization(
+    config: TrainingDataConfig, split: DatasetSplit, robot: RobotConfig, root: Path
+) -> Normalization:
+    """Fits the normalization that a training config asks for to the training paths.
+
+    Args:
+        config: The data of the training config: its target, whether it
+            hides the obstacles, and its encoding.
+        split: The training paths.
+        robot: Robot config, whose end-effector site is the tool of the
+            ``tool_frame`` encoding.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+
+    Returns:
+        The normalization.
+
+    Raises:
+        DatasetError: If the normalization cannot be fitted to the paths.
+    """
+    tool_frame = None
+    if config.encoding == TOOL_FRAME:
+        tool_frame = ToolFrame(robot, root, config.tool_frame_min_horizontal_distance)
+    return Normalization.fit(
+        split, config.target, hide_obstacles=config.hide_obstacles, tool_frame=tool_frame
+    )
+
+
 def load_training_data(
     config: TrainingDataConfig,
     data_dir: Path,
@@ -822,7 +958,7 @@ def load_training_data(
             checks[name] = check_targets_once(split, name, robot, collision, root, cache_dir)
         splits[name] = split
     train, validation = splits[config.train_split], splits[config.validation_split]
-    normalization = Normalization.fit(train, config.target, hide_obstacles=config.hide_obstacles)
+    normalization = fit_normalization(config, train, robot, root)
     return TrainingData(
         train=_tensors(train, normalization, device),
         validation=_tensors(validation, normalization, device),
@@ -906,7 +1042,7 @@ def load_memorization_data(
         checks[config.train_split] = check_targets_once(
             paths, config.train_split, robot, collision, root, cache_dir
         )
-    normalization = Normalization.fit(paths, config.target, hide_obstacles=config.hide_obstacles)
+    normalization = fit_normalization(config, paths, robot, root)
     tensors = _tensors(paths, normalization, device)
     return TrainingData(
         train=tensors,
@@ -964,6 +1100,11 @@ def _require_encoding(inputs: np.ndarray, dof: int) -> None:
 def _slots(inputs: np.ndarray, dof: int) -> np.ndarray:
     """The obstacle slots of scene encodings as a view of shape ``(..., slots, values)``."""
     return inputs[..., 2 * dof :].reshape(*inputs.shape[:-1], MAX_OBSTACLES, SLOT_SIZE)
+
+
+def _frame_slots(derived: np.ndarray) -> np.ndarray:
+    """The derived obstacle slots of derived values as a view of shape ``(..., slots, values)``."""
+    return derived[..., TOOL_VALUES:].reshape(*derived.shape[:-1], MAX_OBSTACLES, FRAME_SLOT_SIZE)
 
 
 def _straight_motion(inputs: np.ndarray, dof: int, inner_waypoints: int) -> np.ndarray:

@@ -21,6 +21,8 @@ data:
   train_scene_fraction: 1.0
   target: absolute
   hide_obstacles: false
+  encoding: base
+  tool_frame_min_horizontal_distance: 0.01
 
 seed: 0
 device: cpu

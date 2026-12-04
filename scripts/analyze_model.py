@@ -239,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     torch.use_deterministic_algorithms(True)
     try:
         analysis = load_config(args.config, ModelAnalysisConfig)
-        trained = load_trained_run(args.run, args.checkpoint)
+        trained = load_trained_run(args.run, args.checkpoint, REPO_ROOT)
         training, robot, collision = trained.training, trained.robot, trained.collision
         checkpoint, recorded = trained.checkpoint, dict(trained.recorded)
         dataset_dir = args.data_dir / training.data.dataset

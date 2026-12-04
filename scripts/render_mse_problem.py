@@ -261,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         figure_config = load_config(args.config, MseProblemFigureConfig)
         render = load_config(CONFIGS_DIR / figure_config.render, RenderConfig)
-        trained = load_trained_run(args.run, "selected")
+        trained = load_trained_run(args.run, "selected", REPO_ROOT)
         training, robot, collision = trained.training, trained.robot, trained.collision
         checkpoint, model = trained.checkpoint, trained.checkpoint.model
         if training.model != MODEL_KIND:

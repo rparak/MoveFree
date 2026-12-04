@@ -81,13 +81,14 @@ def _linear_layers(sizes: Sequence[int], generator: torch.Generator) -> nn.Seque
 
 
 def _scene_tensor(
-    model: nn.Module, normalization: Normalization, x: np.ndarray, n: int, scene_size: int
+    model: nn.Module, normalization: Normalization, x: np.ndarray, n: int
 ) -> tuple[np.ndarray, torch.Tensor]:
     """Checks one raw scene encoding and normalizes it for the device of a model.
 
     Returns:
-        The encoding as an array of shape ``(scene size,)`` and as a
-        normalized tensor of shape ``(1, scene size)`` on the device.
+        The encoding as an array of shape ``(encoding size,)`` and what the
+        model is given of it, normalized, as a tensor of shape
+        ``(1, normalization.input_size)`` on the device.
 
     Raises:
         ValueError: If ``n`` is below 1 or ``x`` is not one scene encoding.
@@ -95,6 +96,7 @@ def _scene_tensor(
     if n < 1:
         raise ValueError(f"n must be at least 1, got {n}")
     x = np.asarray(x, dtype=float)
+    scene_size = encoding_size(normalization.dof)
     if x.shape != (scene_size,):
         raise ValueError(
             f"x must be one scene encoding of {scene_size} values, got an array of shape {x.shape}"
@@ -183,7 +185,7 @@ class MseModel(nn.Module):
         """Wraps a network.
 
         Args:
-            network: The network; its input is a normalized scene encoding.
+            network: The network; its input is what the normalization makes of a scene.
             normalization: The normalization of the data the model is trained on.
 
         Raises:
@@ -191,11 +193,11 @@ class MseModel(nn.Module):
                 same robot, or the input of the network is not a scene encoding.
         """
         super().__init__()
-        if network.dof != normalization.dof or network.input_size != encoding_size(network.dof):
+        if network.dof != normalization.dof or network.input_size != normalization.input_size:
             raise ValueError(
                 f"a network with inputs of {network.input_size} values for {network.dof} joints "
-                f"does not fit a normalization for {normalization.dof} joints and scene "
-                f"encodings of {encoding_size(normalization.dof)} values"
+                f"does not fit a normalization for {normalization.dof} joints and inputs of "
+                f"{normalization.input_size} values"
             )
         self.network = network
         self.normalization = normalization
@@ -261,7 +263,7 @@ class MseModel(nn.Module):
         Raises:
             ValueError: If ``n`` is below 1 or ``x`` is not one scene encoding.
         """
-        x, inputs = _scene_tensor(self, self.normalization, x, n, self.network.input_size)
+        x, inputs = _scene_tensor(self, self.normalization, x, n)
         was_training = self.training
         self.eval()
         with torch.no_grad():
@@ -292,7 +294,8 @@ class PosteriorNetwork(nn.Module):
         """Builds the network and draws its weights.
 
         Args:
-            scene_size: Number of values of a scene encoding.
+            scene_size: Number of values of what the model is given of a
+                scene: the scene encoding, with derived values if any.
             hidden_sizes: Width of every hidden layer, at least one.
             waypoints: Number K of waypoints of a path; the network is given
                 the K - 2 inner ones.
@@ -370,7 +373,7 @@ class CvaeModel(nn.Module):
 
         Args:
             encoder: The encoder.
-            decoder: The decoder; its input is a normalized scene encoding
+            decoder: The decoder; its input is what the normalization makes of a scene,
                 with z appended.
             normalization: The normalization of the data the model is trained on.
 
@@ -379,7 +382,7 @@ class CvaeModel(nn.Module):
                 not for the same robot, path and scene encoding.
         """
         super().__init__()
-        scene_size = encoding_size(normalization.dof)
+        scene_size = normalization.input_size
         fits = (
             encoder.dof == decoder.dof == normalization.dof
             and encoder.waypoints == decoder.waypoints
@@ -392,7 +395,7 @@ class CvaeModel(nn.Module):
                 f"{encoder.waypoints} waypoints and {encoder.latent_size} latent dimensions and "
                 f"a decoder with inputs of {decoder.input_size} values for {decoder.dof} joints "
                 f"and {decoder.waypoints} waypoints do not fit each other and a normalization "
-                f"for {normalization.dof} joints and scene encodings of {scene_size} values"
+                f"for {normalization.dof} joints and scene inputs of {scene_size} values"
             )
         self.encoder = encoder
         self.decoder = decoder
@@ -482,7 +485,7 @@ class CvaeModel(nn.Module):
             ValueError: If ``x`` is not one scene encoding, or the paths do
                 not have K waypoints of the joints of the model.
         """
-        x, inputs = _scene_tensor(self, self.normalization, x, 1, self.encoder.scene_size)
+        x, inputs = _scene_tensor(self, self.normalization, x, 1)
         paths = np.asarray(paths, dtype=float)
         expected = (self.decoder.waypoints, self.decoder.dof)
         if paths.ndim != 3 or paths.shape[1:] != expected:  # noqa: PLR2004 - (m, K, dof)
@@ -524,7 +527,7 @@ class CvaeModel(nn.Module):
         Raises:
             ValueError: If ``n`` is below 1 or ``x`` is not one scene encoding.
         """
-        x, inputs = _scene_tensor(self, self.normalization, x, n, self.encoder.scene_size)
+        x, inputs = _scene_tensor(self, self.normalization, x, n)
         # One row of noise after the other, so a query for fewer paths gets the first ones.
         generator = torch.Generator().manual_seed(seed)
         latent = torch.stack(

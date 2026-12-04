@@ -42,7 +42,6 @@ from movefree.learning.models import (
     PosteriorNetwork,
 )
 from movefree.learning.runtime import stream_seed
-from movefree.scenes import encoding_size
 
 BATCH_ORDER_STREAM = "batch_order"
 """Name of the stream of a run that the order of its batches is drawn from."""
@@ -139,7 +138,7 @@ def build_mse_model(
     generator = torch.Generator().manual_seed(stream_seed(seed, INITIAL_WEIGHTS_STREAM))
     dof = normalization.dof
     path_network = PathNetwork(
-        input_size=encoding_size(dof),
+        input_size=normalization.input_size,
         hidden_sizes=network.hidden_sizes,
         waypoints=waypoints,
         dof=dof,
@@ -175,14 +174,14 @@ def build_cvae_model(
     generator = torch.Generator().manual_seed(stream_seed(seed, INITIAL_WEIGHTS_STREAM))
     dof = normalization.dof
     decoder = PathNetwork(
-        input_size=encoding_size(dof) + cvae.latent_size,
+        input_size=normalization.input_size + cvae.latent_size,
         hidden_sizes=network.hidden_sizes,
         waypoints=waypoints,
         dof=dof,
         generator=generator,
     )
     encoder = PosteriorNetwork(
-        scene_size=encoding_size(dof),
+        scene_size=normalization.input_size,
         hidden_sizes=cvae.encoder_hidden_sizes,
         waypoints=waypoints,
         dof=dof,

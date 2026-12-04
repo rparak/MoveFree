@@ -10,14 +10,24 @@ import numpy as np
 import pytest
 import torch
 
-from movefree.config import NetworkConfig, OptimizationConfig, ValidationConfig
+from movefree.config import (
+    CvaeConfig,
+    NetworkConfig,
+    OptimizationConfig,
+    RobotConfig,
+    ValidationConfig,
+)
 from movefree.learning import (
     CHECKPOINT_FORMAT,
+    DERIVED_SIZE,
     CheckpointError,
     MseModel,
+    Normalization,
     SceneOutcome,
+    ToolFrame,
     TrainingData,
     ValidationReport,
+    build_cvae_model,
     build_mse_model,
     load_checkpoint,
     save_checkpoint,
@@ -307,3 +317,71 @@ def test_device_that_the_machine_lacks_is_not_reported_as_a_broken_file(
         load_checkpoint(tmp_path / "checkpoint.pt", torch.device("cuda"))
 
     assert not isinstance(error.value, CheckpointError)
+
+
+def test_model_of_the_tool_frame_encoding_is_read_back_with_the_config_of_its_robot(
+    tmp_path: Path, arm3: RobotConfig, fixtures_root: Path, arm3_training_data: TrainingData
+) -> None:
+    normalization = Normalization.fit(
+        arm3_training_data.train.paths, tool_frame=ToolFrame(arm3, fixtures_root, 0.02)
+    )
+    cvae = CvaeConfig(latent_size=2, encoder_hidden_sizes=(8,), beta=0.1, beta_warmup_epochs=1)
+    models = {
+        "mse.pt": build_mse_model(NetworkConfig((16,)), WAYPOINTS, normalization, 1, CPU),
+        "cvae.pt": build_cvae_model(NetworkConfig((16,)), cvae, WAYPOINTS, normalization, 1, CPU),
+    }
+    inputs = arm3_training_data.validation.paths.inputs
+    for name, model in models.items():
+        # The model takes the 33 values of an encoding and is given 33 + 24.
+        assert model.normalization.input_size == 33 + DERIVED_SIZE
+        save(tmp_path / name, model)
+
+        loaded = load_checkpoint(tmp_path / name, CPU, arm3, fixtures_root).model
+
+        assert loaded.normalization.encoding == "tool_frame"
+        assert loaded.normalization.tool_frame.min_horizontal_distance == 0.02
+        for field in ("tool_mean", "tool_std", "frame_mean", "frame_std"):
+            assert np.array_equal(
+                getattr(loaded.normalization, field), getattr(normalization, field)
+            )
+        for x in inputs[:3]:
+            assert np.array_equal(loaded.sample(x, 2, seed=5), model.sample(x, 2, seed=5))
+        with pytest.raises(CheckpointError, match="read with the config of its robot"):
+            load_checkpoint(tmp_path / name, CPU)
+    content = torch.load(tmp_path / "mse.pt", weights_only=True)
+    stored = content["normalization"]
+    changes = {
+        "negative.pt": (
+            stored
+            | {"tool_frame_min_horizontal_distance": torch.tensor(-0.1, dtype=torch.float64)},
+            "must be a positive length",
+        ),
+        "single.pt": (
+            stored | {"tool_frame_min_horizontal_distance": torch.tensor(0.02)},
+            "must be a positive length",
+        ),
+        "no_statistics.pt": (
+            {key: value for key, value in stored.items() if key != "frame_std"},
+            r"lacks the value\(s\) \['frame_std'\]",
+        ),
+        "no_distance.pt": (
+            {
+                key: value
+                for key, value in stored.items()
+                if key != "tool_frame_min_horizontal_distance"
+            },
+            "statistics of derived values without",
+        ),
+        "shape.pt": (stored | {"tool_mean": torch.zeros(3, dtype=torch.float64)}, r"\(9,\)"),
+    }
+    for name, (normalization_content, message) in changes.items():
+        torch.save(content | {"normalization": normalization_content}, tmp_path / name)
+        with pytest.raises(CheckpointError, match=message):
+            load_checkpoint(tmp_path / name, CPU, arm3, fixtures_root)
+    # The file of a model of the base encoding holds nothing of the tool frame.
+    save(
+        tmp_path / "base.pt",
+        build_mse_model(NetworkConfig((16,)), WAYPOINTS, arm3_training_data.normalization, 1, CPU),
+    )
+    base = torch.load(tmp_path / "base.pt", weights_only=True)["normalization"]
+    assert sorted(base) == ["joint_mean", "joint_std", "obstacle_mean", "obstacle_std"]

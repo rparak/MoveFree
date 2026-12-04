@@ -22,6 +22,7 @@ from movefree.config.scene import MAX_OBSTACLES, Interval, ObstacleConfig, Scene
 from movefree.config.training import (
     CvaeConfig,
     Device,
+    Encoding,
     Model,
     NetworkConfig,
     OptimizationConfig,
@@ -99,6 +100,7 @@ __all__ = [
     "SplitConfig",
     "SurveyPlotsConfig",
     "Target",
+    "Encoding",
     "TimeParametrizationConfig",
     "TrainingConfig",
     "TrainingDataConfig",

@@ -94,13 +94,18 @@ def recorded_rates(metrics_of_run: Mapping[str, Any], record: str, epoch: int) -
     return {name: recorded["validation"][name] for name in RATE_NAMES}
 
 
-def load_trained_run(run_dir: Path, which: str = "selected") -> TrainedRun:
+def load_trained_run(
+    run_dir: Path, which: str = "selected", root: Path | None = None
+) -> TrainedRun:
     """Reads a finished run of ``scripts/train.py`` with one of its stored models.
 
     Args:
         run_dir: Folder of the run.
         which: The model: ``selected`` (``checkpoint.pt``) or ``last``, the
             one after the last epoch (``checkpoint_last.pt``).
+        root: Directory that the ``mjcf_path`` of the stored robot config is
+            relative to, the repository; needed for a model of the
+            ``tool_frame`` encoding, whose derivation is built from the robot.
 
     Returns:
         The configs of the run, the model on the CPU and its recorded rates.
@@ -138,11 +143,26 @@ def load_trained_run(run_dir: Path, which: str = "selected") -> TrainedRun:
     training = from_dict(TrainingConfig, stored["training"], source=source)
     robot = from_dict(RobotConfig, stored["robot"], source=source)
     collision = from_dict(CollisionConfig, stored["collision"], source=source)
-    checkpoint = load_checkpoint(run_dir / checkpoint_file, torch.device("cpu"))
+    checkpoint = load_checkpoint(run_dir / checkpoint_file, torch.device("cpu"), robot, root)
     if checkpoint.model.normalization.hide_obstacles != training.data.hide_obstacles:
         raise TrainedRunError(
             f"{run_dir}: the training config and the model disagree on whether the model "
             f"is shown the obstacles"
+        )
+    if checkpoint.model.normalization.encoding != training.data.encoding:
+        raise TrainedRunError(
+            f"{run_dir}: the training config has the encoding {training.data.encoding!r}, "
+            f"the model {checkpoint.model.normalization.encoding!r}"
+        )
+    tool_frame = checkpoint.model.normalization.tool_frame
+    if (
+        tool_frame is not None
+        and tool_frame.min_horizontal_distance != training.data.tool_frame_min_horizontal_distance
+    ):
+        raise TrainedRunError(
+            f"{run_dir}: the training config has the minimum horizontal distance "
+            f"{training.data.tool_frame_min_horizontal_distance} m of the tool frame, the model "
+            f"{tool_frame.min_horizontal_distance} m"
         )
     try:
         recorded = recorded_rates(metrics_of_run, record, checkpoint.epoch)

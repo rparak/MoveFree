@@ -80,6 +80,7 @@ from movefree.learning import (
     save_checkpoint,
     select_device,
     selection_and_held_out,
+    summarize_frame_sources,
     train,
 )
 
@@ -319,6 +320,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     # Whether the targets were checked in this run or a record of the same check was found.
     metrics["target_checks"] = checks
+    tool_frame = data.normalization.tool_frame
+    if tool_frame is not None:
+        # Where the frames of the tool_frame encoding took their x axis from, scene by scene.
+        metrics["tool_frame_sources"] = {
+            name: summarize_frame_sources(tool_frame, split.paths.inputs, split.paths.scene_seeds)
+            for name, split in (("train", data.train), ("validation", data.validation))
+        }
     write_json(run_dir / METRICS_FILE, metrics)
     selected = metrics["selected"]
     logger.info(

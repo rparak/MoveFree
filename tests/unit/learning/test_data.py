@@ -29,11 +29,14 @@ from movefree.config import (
     from_dict,
 )
 from movefree.learning import (
+    DERIVED_SIZE,
     DatasetError,
     DatasetSplit,
     DatasetWorker,
     Normalization,
     TargetCheck,
+    ToolFrame,
+    TrainingData,
     check_targets,
     check_targets_once,
     code_fingerprint,
@@ -110,6 +113,10 @@ def hand_made_split() -> DatasetSplit:
 
 def slots(inputs: np.ndarray) -> np.ndarray:
     return inputs[..., SLOTS].reshape(*inputs.shape[:-1], MAX_OBSTACLES, SLOT_SIZE)
+
+
+def arm3_slots(inputs: np.ndarray) -> np.ndarray:
+    return inputs[..., SLOTS_OF_ARM3].reshape(*inputs.shape[:-1], MAX_OBSTACLES, SLOT_SIZE)
 
 
 @pytest.fixture(scope="module")
@@ -793,7 +800,7 @@ def test_normalized_inputs_are_turned_back_into_the_encodings() -> None:
     ) == pytest.approx(split.inputs[1], abs=1e-12)
     as_tensor = normalization.normalize_inputs(split.inputs).astype(np.float32)
     assert normalization.denormalize_inputs(as_tensor) == pytest.approx(split.inputs, abs=1e-6)
-    with pytest.raises(DatasetError, match="a robot with 2 joints have 31 values"):
+    with pytest.raises(DatasetError, match="inputs of this normalization have 31 values"):
         normalization.denormalize_inputs(np.zeros(encoding_size(3)))
 
 
@@ -1183,3 +1190,85 @@ def test_training_data_of_a_model_of_offsets_has_offsets_as_its_targets(
     flat = offsets.train.targets.reshape(-1, len(arm3.joints)).numpy()
     assert flat.mean(axis=0) == pytest.approx(0.0, abs=1e-5)
     assert flat.std(axis=0) == pytest.approx(1.0, abs=1e-4)
+
+
+def test_tool_frame_encoding_appends_the_derived_values_normalized_by_the_training_paths(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    arguments = (data_dir, arm3, EVALUATION, fixtures_root, CPU)
+    base = load_training_data(data_config(), *arguments)
+
+    data = load_training_data(data_config(encoding="tool_frame"), *arguments)
+
+    normalization = data.normalization
+    assert (base.normalization.encoding, normalization.encoding) == ("base", "tool_frame")
+    size = encoding_size(3)
+    assert (base.normalization.input_size, normalization.input_size) == (size, size + DERIVED_SIZE)
+    derive = ToolFrame(arm3, fixtures_root, 0.01).derive
+    for split, reference in ((data.train, base.train), (data.validation, base.validation)):
+        assert split.inputs.shape == (len(split.paths.targets), size + DERIVED_SIZE)
+        # The encoding as before, then its derived values; the raw paths keep 33 values.
+        assert torch.equal(split.inputs[:, :size], reference.inputs[:, :size])
+        assert split.paths.inputs.shape[-1] == size
+        raw = derive(split.paths.inputs).values
+        tools = (raw[:, :9] - normalization.tool_mean) / normalization.tool_std
+        assert split.inputs[:, size : size + 9].numpy() == pytest.approx(tools, abs=1e-5)
+        in_frame = split.inputs[:, size + 9 :].numpy().reshape(-1, MAX_OBSTACLES, 5)
+        raw_slots = raw[:, 9:].reshape(-1, MAX_OBSTACLES, 5)
+        present = arm3_slots(split.paths.inputs)[..., SLOT_FLAG] == 1.0
+        # Sine and cosine of the relative yaw as they are, empty slots all zeros.
+        assert in_frame[..., 3:] == pytest.approx(raw_slots[..., 3:], abs=1e-6)
+        assert not in_frame[~present].any()
+        centres = (raw_slots[..., :3] - normalization.frame_mean) / normalization.frame_std
+        assert in_frame[present][:, :3] == pytest.approx(centres[present], abs=1e-5)
+    # The statistics come from the training paths alone: there the values are centred.
+    train_tools = data.train.inputs[:, size : size + 9].numpy()
+    assert train_tools.mean(axis=0) == pytest.approx(np.zeros(9), abs=1e-5)
+    train_present = arm3_slots(data.train.paths.inputs)[..., SLOT_FLAG] == 1.0
+    train_frame = data.train.inputs[:, size + 9 :].numpy().reshape(-1, MAX_OBSTACLES, 5)
+    assert train_frame[train_present][:, :3].mean(axis=0) == pytest.approx(np.zeros(3), abs=1e-5)
+    # The way back gives the encoding, without the derived values.
+    back = normalization.denormalize_inputs(normalization.normalize_inputs(data.train.paths.inputs))
+    assert back == pytest.approx(data.train.paths.inputs, abs=1e-12)
+
+
+def test_tool_frame_with_hidden_obstacles_keeps_only_the_tool(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    arguments = (data_dir, arm3, EVALUATION, fixtures_root, CPU)
+    seen = load_training_data(data_config(encoding="tool_frame"), *arguments)
+
+    hidden = load_training_data(data_config(encoding="tool_frame", hide_obstacles=True), *arguments)
+
+    size = encoding_size(3)
+    assert not hidden.train.inputs[:, SLOTS_OF_ARM3.start : size].any()
+    assert not hidden.train.inputs[:, size + 9 :].any()
+    assert torch.equal(
+        hidden.train.inputs[:, size : size + 9], seen.train.inputs[:, size : size + 9]
+    )
+
+
+def test_normalization_of_the_tool_frame_has_all_its_statistics_or_none(
+    arm3: RobotConfig, fixtures_root: Path, arm3_training_data: TrainingData
+) -> None:
+    fitted = Normalization.fit(
+        arm3_training_data.train.paths, tool_frame=ToolFrame(arm3, fixtures_root, 0.01)
+    )
+    with pytest.raises(DatasetError, match="has its derivation and all four statistics"):
+        dataclasses.replace(fitted, frame_std=None)
+    with pytest.raises(DatasetError, match="has its derivation and all four statistics"):
+        dataclasses.replace(fitted, tool_frame=None)
+    with pytest.raises(DatasetError, match="has its derivation and all four statistics"):
+        dataclasses.replace(arm3_training_data.normalization, tool_mean=fitted.tool_mean)
+    two_joints = Normalization.fit(hand_made_split())
+    with pytest.raises(
+        DatasetError, match="a robot with 3 joints, the normalization of one with 2"
+    ):
+        dataclasses.replace(
+            two_joints,
+            tool_frame=fitted.tool_frame,
+            tool_mean=fitted.tool_mean,
+            tool_std=fitted.tool_std,
+            frame_mean=fitted.frame_mean,
+            frame_std=fitted.frame_std,
+        )

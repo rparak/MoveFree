@@ -17,6 +17,7 @@ from movefree.learning import (
     AnalysisError,
     BlockedPath,
     SampleDeviation,
+    TrainedRunError,
     TrainingData,
     base_position_of,
     diagnose_path,
@@ -175,3 +176,21 @@ def test_what_is_not_a_training_run_is_refused_without_a_folder(
         )
         assert code == 1
     assert not (tmp_path / "runs").exists()
+
+
+def test_run_is_read_with_the_repository_as_the_root_of_its_robot(
+    script: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = []
+
+    def refuse(run: Path, which: str, root: Path | None = None) -> None:
+        seen.append(root)
+        raise TrainedRunError("stop here")
+
+    monkeypatch.setattr(script, "load_trained_run", refuse)
+
+    code = script.main(["--run", str(tmp_path), "--name", "picture", "--runs-dir", str(tmp_path)])
+
+    # The model of a tool_frame run is built again from its robot, relative to the repository.
+    assert code == 1
+    assert seen == [script.REPO_ROOT]

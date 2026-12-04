@@ -41,6 +41,7 @@ from movefree.learning.data import (
     check_targets_once,
     code_fingerprint,
     first_scenes,
+    fit_normalization,
     load_memorization_data,
     load_training_data,
     paths_from_outputs,
@@ -69,6 +70,13 @@ from movefree.learning.dataset import (
     split_arrays,
     summarize_paths,
     write_dataset,
+)
+from movefree.learning.features import (
+    DERIVED_SIZE,
+    FRAME_SOURCES,
+    DerivedValues,
+    ToolFrame,
+    summarize_frame_sources,
 )
 from movefree.learning.latent import PosteriorMeans, summarize_kl, summarize_sample_spread
 from movefree.learning.metrics import (
@@ -188,6 +196,12 @@ __all__ = [
     "discard_unfinished_arrays",
     "expand_settings",
     "first_scenes",
+    "fit_normalization",
+    "DERIVED_SIZE",
+    "FRAME_SOURCES",
+    "DerivedValues",
+    "ToolFrame",
+    "summarize_frame_sources",
     "kl_weight",
     "load_checkpoint",
     "load_expert_paths",

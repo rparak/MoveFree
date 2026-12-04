@@ -17,6 +17,7 @@ from typing import Literal
 
 Selection = Literal["all", "one_per_class", "shortest_per_class"]
 Target = Literal["absolute", "offsets"]
+Encoding = Literal["base", "tool_frame"]
 Device = Literal["cpu", "mps", "cuda"]
 Model = Literal["mse", "cvae"]
 
@@ -57,6 +58,15 @@ class TrainingDataConfig:
             evaluation, while its paths are judged against the true
             obstacles: a control of whether the obstacle input adds anything.
             ``False``, the default: the model sees the obstacles.
+        encoding: What a model is given of a scene. ``base``, the default:
+            the scene encoding (``movefree.scenes.encode_scene``).
+            ``tool_frame``: the scene encoding with derived values appended
+            (``movefree.learning.features``): the tool position at the
+            start, at the goal and at the middle of the straight joint-space
+            motion, and every obstacle in a frame at that middle tool position.
+        tool_frame_min_horizontal_distance: For ``tool_frame``: the shortest
+            horizontal length [m] of a direction that the frame takes its
+            first axis from; a shorter one falls back to the next direction.
     """
 
     dataset: str
@@ -67,6 +77,8 @@ class TrainingDataConfig:
     train_scene_fraction: float
     target: Target = "absolute"
     hide_obstacles: bool = False
+    encoding: Encoding = "base"
+    tool_frame_min_horizontal_distance: float = 0.01
 
     def __post_init__(self) -> None:
         for field, value in (
@@ -90,6 +102,14 @@ class TrainingDataConfig:
         ):
             raise ValueError(
                 f"train_scene_fraction must lie in (0, 1], got {self.train_scene_fraction}"
+            )
+        if not (
+            math.isfinite(self.tool_frame_min_horizontal_distance)
+            and self.tool_frame_min_horizontal_distance > 0.0
+        ):
+            raise ValueError(
+                f"tool_frame_min_horizontal_distance must be a positive length, "
+                f"got {self.tool_frame_min_horizontal_distance}"
             )
 
 

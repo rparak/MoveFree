@@ -160,7 +160,8 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
     class Data:
         dataset_version = "abc123"
         target_checks = {"train": TargetCheck("k1", reused=True)}
-        normalization = object()
+        # A normalization of the base encoding, which has no tool frame.
+        normalization = SimpleNamespace(tool_frame=None)
         validation_expert = SimpleNamespace(scene_seeds=np.array([5, 5, 6, 7]))
         train = validation = SimpleNamespace(
             paths=SimpleNamespace(targets=np.zeros((4, 16, 6)), scene_seeds=np.array([0, 0, 1, 2]))
