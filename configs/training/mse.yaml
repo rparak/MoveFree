@@ -26,6 +26,11 @@ data:
   # the lowest planner seed; the default before) and shortest_per_class (the
   # shortest path of the class in joint space, on a tie the lowest planner seed).
   selection: all
+  # Of how many planner seeds of a scene the paths are used, in training and
+  # validation alike: null, every stored planner seed; k, the planner seeds 0 to
+  # k - 1, whichever of them were solved. For the measurement of paths per scene
+  # of phase 3, step 7 (docs/DECISIONS.md, 2026-12-04).
+  planner_seeds: null
   # Share of the training scenes that are used, in (0, 1]: the scenes with the
   # lowest seeds, their number rounded to the nearest whole scene. 0.25 and 0.5
   # are the other points of the learning curve.

@@ -711,7 +711,12 @@ class DatasetSplit:
 
 
 def load_split(
-    dataset_dir: Path, split: str, *, waypoints: int, selection: Selection = "all"
+    dataset_dir: Path,
+    split: str,
+    *,
+    waypoints: int,
+    selection: Selection = "all",
+    planner_seeds: int | None = None,
 ) -> DatasetSplit:
     """Loads one split of a finished dataset and makes the targets of its paths.
 
@@ -727,6 +732,10 @@ def load_split(
             planner seed. ``"shortest_per_class"`` keeps the path of the class
             that is shortest in joint space (the length of its stored
             waypoints), and on a tie the one with the lowest planner seed.
+        planner_seeds: ``None`` uses the paths of every stored planner seed.
+            A number k uses those of the planner seeds 0 to k - 1 of every
+            scene, whichever of them were solved, and the selection chooses
+            among them. k must not exceed the planner seeds of the dataset.
 
     Returns:
         The paths, ordered by scene seed and planner seed.
@@ -736,7 +745,8 @@ def load_split(
             split, the selection is unknown, ``waypoints`` is not an integer
             of at least 2, the file of the split does not have the content
             that the manifest records, or a selected path has more than
-            ``waypoints`` waypoints.
+            ``waypoints`` waypoints, or ``planner_seeds`` is not a whole
+            number from 1 to the number of planner seeds of the dataset.
     """
     if selection not in SELECTIONS:
         raise DatasetError(f"selection must be one of {', '.join(SELECTIONS)}, got {selection!r}")
@@ -747,6 +757,9 @@ def load_split(
     arrays, version = _read_split(dataset_dir, split)
     offsets = arrays["waypoint_offsets"]
     keep = np.ones(len(arrays["scene_seeds"]), dtype=bool)
+    if planner_seeds is not None:
+        _check_planner_seeds(dataset_dir, planner_seeds)
+        keep &= arrays["planner_seeds"] < planner_seeds
     if selection != "all":
         lengths = np.zeros(len(keep))
         if selection == "shortest_per_class":
@@ -764,6 +777,8 @@ def load_split(
         for row, (scene_seed, passages) in enumerate(
             zip(arrays["scene_seeds"], arrays["passages"], strict=True)
         ):
+            if not keep[row]:
+                continue
             key = (int(scene_seed), tuple(int(code) for code in passages))
             if key not in chosen or lengths[row] < lengths[chosen[key]]:
                 chosen[key] = row
@@ -791,6 +806,40 @@ def load_split(
         planner_seeds=arrays["planner_seeds"][keep],
         dataset_version=version,
     )
+
+
+def _check_planner_seeds(dataset_dir: Path, planner_seeds: object) -> None:
+    """Refuses a number of first planner seeds that the dataset does not have.
+
+    Raises:
+        DatasetError: If the number is not a whole number of at least 1, the
+            manifest does not record the planner seeds 0 to n - 1 of the
+            dataset, or the number exceeds n.
+    """
+    if (
+        isinstance(planner_seeds, bool)
+        or not isinstance(planner_seeds, int | np.integer)
+        or planner_seeds < 1
+    ):
+        raise DatasetError(
+            f"planner_seeds must be a whole number of at least 1, got {planner_seeds!r}"
+        )
+    try:
+        manifest = json.loads((Path(dataset_dir) / MANIFEST_FILE).read_text(encoding="utf-8"))
+        stored = manifest["config"]["planner_seeds"]
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise DatasetError(
+            f"the manifest of {dataset_dir} does not record the planner seeds of the dataset"
+        ) from err
+    if not isinstance(stored, list) or stored != list(range(len(stored))):
+        raise DatasetError(
+            f"the manifest of {dataset_dir} records the planner seeds {stored!r}, not 0 to n - 1"
+        )
+    if planner_seeds > len(stored):
+        raise DatasetError(
+            f"{dataset_dir} has the planner seeds 0 to {len(stored) - 1}; the first "
+            f"{planner_seeds} are asked for"
+        )
 
 
 def _read_split(dataset_dir: Path, split: str) -> tuple[dict[str, np.ndarray], str]:

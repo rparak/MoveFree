@@ -189,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
             name: {
                 "paths": len(split.paths.targets),
                 "scenes": len(np.unique(split.paths.scene_seeds)),
+                # The planner seeds that the paths come from, after data.planner_seeds.
+                "planner_seeds": sorted(int(seed) for seed in np.unique(split.paths.planner_seeds)),
             }
             for name, split in (("train", data.train), ("validation", data.validation))
         }

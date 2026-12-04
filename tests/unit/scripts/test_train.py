@@ -10,6 +10,7 @@ from types import ModuleType, SimpleNamespace
 import numpy as np
 import pytest
 import torch
+import yaml
 
 from movefree.config import CollisionConfig, TrainingConfig, load_config, to_data
 from movefree.learning import (
@@ -164,7 +165,11 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
         normalization = SimpleNamespace(tool_frame=None)
         validation_expert = SimpleNamespace(scene_seeds=np.array([5, 5, 6, 7]))
         train = validation = SimpleNamespace(
-            paths=SimpleNamespace(targets=np.zeros((4, 16, 6)), scene_seeds=np.array([0, 0, 1, 2]))
+            paths=SimpleNamespace(
+                targets=np.zeros((4, 16, 6)),
+                scene_seeds=np.array([0, 0, 1, 2]),
+                planner_seeds=np.array([0, 3, 0, 1]),
+            )
         )
 
     class Model:
@@ -263,3 +268,9 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
         "abc123",
         training.data.dataset,
     ]
+    # The run records the paths it trains and validates with, and their planner seeds.
+    stored_config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    for name in ("train", "validation"):
+        assert stored_config["paths"][name]["paths"] == 4
+        assert stored_config["paths"][name]["planner_seeds"] == [0, 1, 3]
+    assert stored_config["training"]["data"]["planner_seeds"] == training.data.planner_seeds

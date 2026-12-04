@@ -147,8 +147,16 @@ def test_run_holds_the_model_the_dataset_version_and_the_losses(
     train = load_split(dataset_dir, "train", waypoints=16, selection="one_per_class")
     validation = load_split(dataset_dir, "validation", waypoints=16, selection="one_per_class")
     assert config["paths"] == {
-        "train": {"paths": len(train.targets), "scenes": 8},
-        "validation": {"paths": len(validation.targets), "scenes": 3},
+        "train": {
+            "paths": len(train.targets),
+            "scenes": 8,
+            "planner_seeds": sorted(set(train.planner_seeds.tolist())),
+        },
+        "validation": {
+            "paths": len(validation.targets),
+            "scenes": 3,
+            "planner_seeds": sorted(set(validation.planner_seeds.tolist())),
+        },
         # The passes of the training run on all three validation scenes; none is held out.
         "validation_passes": {"scenes": 3, "held_out": False},
     }
@@ -436,6 +444,47 @@ def test_analysis_needs_a_finished_run_and_leaves_no_folder_without_one(
     assert done.returncode == 1
     assert "is not a finished run: metrics.json is missing" in done.stderr
     assert not (tmp_path / "runs").exists()
+
+
+def test_run_trains_and_validates_on_the_paths_of_the_first_planner_seeds(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    dataset_dir = dataset_of(data_dir)
+    cvae = {"latent_size": 2, "encoder_hidden_sizes": [32], "beta": 0.02, "beta_warmup_epochs": 2}
+    config_file = training_config(tmp_path, dataset_dir.name, model="cvae", cvae=cvae)
+    training = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+    training["data"] |= {"selection": "all", "planner_seeds": 1}
+    config_file.write_text(yaml.safe_dump(training), encoding="utf-8")
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+
+    done = run_script(
+        repo_root, "train.py", *("--config", str(config_file), "--name", "first_seed"), *directories
+    )
+
+    assert done.returncode == 0, done.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    # The run records k and the paths of planner seed 0 alone, in both splits.
+    assert config["training"]["data"]["planner_seeds"] == 1
+    for name in ("train", "validation"):
+        stored = load_split(dataset_dir, name, waypoints=16)
+        assert config["paths"][name]["planner_seeds"] == [0]
+        assert config["paths"][name]["paths"] == int((stored.planner_seeds == 0).sum())
+    assert config["paths"]["train"]["paths"] < len(
+        load_split(dataset_dir, "train", waypoints=16).targets
+    )
+    # The analysis measures the posterior on the paths of the same planner seed.
+    analyzed = run_script(
+        repo_root, "analyze_model.py", *("--run", str(run_dir), "--name", "analysis"), *directories
+    )
+    assert analyzed.returncode == 0, analyzed.stderr
+    (analysis_dir,) = (
+        path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_analysis")
+    )
+    analysis = json.loads((analysis_dir / "metrics.json").read_text(encoding="utf-8"))
+    divergence = analysis["latent"]["kl_from_the_posterior_to_the_prior"]
+    assert divergence["training_paths"]["paths"] == config["paths"]["train"]["paths"]
+    assert divergence["validation_paths"]["paths"] == config["paths"]["validation"]["paths"]
 
 
 def test_model_that_learns_a_few_scenes_by_heart_passes_the_validation_on_them(

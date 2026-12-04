@@ -75,6 +75,19 @@ def test_valid_training_config_is_loaded_and_survives_the_way_back() -> None:
         assert config.data.selection == selection
 
 
+def test_paths_of_every_planner_seed_are_used_unless_the_config_names_the_first_k() -> None:
+    default = from_dict(TrainingConfig, valid_training())
+    first = from_dict(TrainingConfig, with_value(("data", "planner_seeds"), 5))
+
+    # A config that was stored before the value existed uses every stored planner seed.
+    assert "planner_seeds" not in valid_training()["data"]
+    assert (default.data.planner_seeds, first.data.planner_seeds) == (None, 5)
+    assert to_data(default)["data"]["planner_seeds"] is None
+    assert from_dict(TrainingConfig, to_data(first)) == first
+    with pytest.raises(ConfigError):
+        from_dict(TrainingConfig, with_value(("data", "planner_seeds"), True))
+
+
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
@@ -92,6 +105,7 @@ def test_valid_training_config_is_loaded_and_survives_the_way_back() -> None:
         (("data", "dataset"), "data/development", "dataset must be a name"),
         (("data", "dataset"), "../development", "dataset must be a name"),
         (("data", "train_split"), "", "train_split must be a name"),
+        (("data", "planner_seeds"), 0, "planner_seeds must be at least 1"),
         (("seed",), -1, "seed must not be negative"),
         (("model",), "vae", "expected one of 'mse', 'cvae'"),
         # The model cvae needs its section, and the baseline has none.

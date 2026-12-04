@@ -39,15 +39,25 @@ class TrainingDataConfig:
         waypoints: Number K of waypoints of a path. A model predicts the
             K - 2 inner ones; the first and the last are the start and the
             goal of its input.
-        selection: Which paths of a scene are used. ``one_per_class``, the
-            default of both models: one path per homotopy class, the one with
-            the lowest planner seed. ``shortest_per_class``: one path per
-            homotopy class, the shortest in joint space, on a tie the one
-            with the lowest planner seed. ``all``: every path.
+        selection: Which paths of a scene are used. ``all``, the default of
+            both models since phase 3, step 6: every path. ``one_per_class``:
+            one path per homotopy class, the one with the lowest planner
+            seed. ``shortest_per_class``: one path per homotopy class, the
+            shortest in joint space, on a tie the one with the lowest planner
+            seed.
+        planner_seeds: Of how many planner seeds of a scene the paths are
+            used, in training and in validation alike: ``None``, the default,
+            every stored planner seed; a number k, the planner seeds 0 to
+            k - 1, whichever of them were solved. The selection then chooses
+            among these paths. The classes that the expert found in a scene,
+            against which the class coverage is measured, come from every
+            stored path, whatever k.
         train_scene_fraction: Share of the scenes of the training split that
             are used, in (0, 1]: the scenes with the lowest seeds, their
-            number rounded to the nearest whole scene, a half up. Every scene keeps all
-            of its selected paths. The validation split is always used whole.
+            number rounded to the nearest whole scene, a half up, counted among
+            the scenes that have a path of the first ``planner_seeds``. Every
+            scene keeps all of its selected paths. The validation split is
+            always used whole.
         target: What a model predicts for an inner waypoint. ``absolute``,
             the default: its joint angles. ``offsets``: its offset from the
             straight joint-space motion from the start to the goal, at the
@@ -79,6 +89,7 @@ class TrainingDataConfig:
     hide_obstacles: bool = False
     encoding: Encoding = "base"
     tool_frame_min_horizontal_distance: float = 0.01
+    planner_seeds: int | None = None
 
     def __post_init__(self) -> None:
         for field, value in (
@@ -103,6 +114,8 @@ class TrainingDataConfig:
             raise ValueError(
                 f"train_scene_fraction must lie in (0, 1], got {self.train_scene_fraction}"
             )
+        if self.planner_seeds is not None and self.planner_seeds < 1:
+            raise ValueError(f"planner_seeds must be at least 1, got {self.planner_seeds}")
         if not (
             math.isfinite(self.tool_frame_min_horizontal_distance)
             and self.tool_frame_min_horizontal_distance > 0.0

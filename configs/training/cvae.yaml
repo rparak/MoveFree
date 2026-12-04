@@ -18,6 +18,7 @@ data:
   validation_split: validation
   waypoints: 16
   selection: all
+  planner_seeds: null
   train_scene_fraction: 1.0
   target: absolute
   hide_obstacles: false

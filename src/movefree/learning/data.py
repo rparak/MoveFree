@@ -754,7 +754,8 @@ def target_check_key(
     Returns:
         A SHA-256 hash of: the inputs and the targets of the paths, with
         their shapes, which stand for the dataset, the split, the number of
-        waypoints, the selection of the paths and the share of the scenes;
+        waypoints, the first planner seeds, the selection of the paths and
+        the share of the scenes;
         the collision and the robot config; the robot model as MuJoCo
         compiles it for a scene without an obstacle, serialized, which holds
         what was read from the model file and from every file that it
@@ -946,7 +947,11 @@ def load_training_data(
     checks: dict[str, TargetCheck] = {}
     for name in (config.train_split, config.validation_split):
         split = load_split(
-            dataset_dir, name, waypoints=config.waypoints, selection=config.selection
+            dataset_dir,
+            name,
+            waypoints=config.waypoints,
+            selection=config.selection,
+            planner_seeds=config.planner_seeds,
         )
         if name == config.train_split:
             split = first_scenes(split, config.train_scene_fraction)
@@ -1020,14 +1025,21 @@ def load_memorization_data(
         )
     dataset_dir = Path(data_dir) / config.dataset
     split = load_split(
-        dataset_dir, config.train_split, waypoints=config.waypoints, selection=config.selection
+        dataset_dir,
+        config.train_split,
+        waypoints=config.waypoints,
+        selection=config.selection,
+        planner_seeds=config.planner_seeds,
     )
     expert = load_expert_paths(dataset_dir, config.train_split)
+    # Of these scenes, those that keep a path among the first planner seeds of the config.
+    with_paths = set(np.unique(split.scene_seeds).tolist())
     seeds = [
         int(seed)
         for seed in np.unique(expert.scene_seeds)
         if len({tuple(labels) for labels in expert.passages[expert.scene_seeds == seed].tolist()})
         == expert_classes
+        and int(seed) in with_paths
     ]
     if len(seeds) < scenes:
         raise DatasetError(

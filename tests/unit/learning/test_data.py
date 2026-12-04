@@ -144,9 +144,12 @@ def data_dir(
     )
     for name, stored in ((DATASET, records), (BAD_VALIDATION, [*records[:last], straight])):
         (directory / name).mkdir()
-        write_dataset(directory / name, stored, (TRAIN, VALIDATION), WAYPOINTS, {"name": name})
+        # The manifest records the planner seeds, as that of a generated dataset does.
+        provenance = {"name": name, "config": {"planner_seeds": [0, 1, 2]}}
+        write_dataset(directory / name, stored, (TRAIN, VALIDATION), WAYPOINTS, provenance)
     (directory / MIXED).mkdir()
-    write_dataset(directory / MIXED, records, (MIXED_TRAIN, VALIDATION), WAYPOINTS, {"name": MIXED})
+    provenance = {"name": MIXED, "config": {"planner_seeds": [0, 1, 2]}}
+    write_dataset(directory / MIXED, records, (MIXED_TRAIN, VALIDATION), WAYPOINTS, provenance)
     return directory
 
 
@@ -686,6 +689,51 @@ def test_training_data_follows_the_selection_the_share_and_the_number_of_waypoin
     )
 
 
+def test_training_data_uses_the_paths_of_the_first_planner_seeds_in_both_splits(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    everything = load_training_data(data_config(), data_dir, arm3, EVALUATION, fixtures_root, CPU)
+
+    first = load_training_data(
+        data_config(planner_seeds=1), data_dir, arm3, EVALUATION, fixtures_root, CPU
+    )
+    two = load_training_data(
+        data_config(planner_seeds=2, selection="one_per_class"),
+        data_dir,
+        arm3,
+        EVALUATION,
+        fixtures_root,
+        CPU,
+    )
+
+    # Planner seed 0 alone, in training and in validation alike, from every scene it solved.
+    for split, whole in (
+        (first.train, everything.train),
+        (first.validation, everything.validation),
+    ):
+        assert set(split.paths.planner_seeds.tolist()) == {0}
+        assert len(split.targets) == (whole.paths.planner_seeds == 0).sum()
+    # The selection chooses among the paths of the first k planner seeds.
+    assert set(two.train.paths.planner_seeds.tolist()) <= {0, 1}
+    assert len(two.train.targets) == len(
+        load_split(
+            data_dir / DATASET,
+            "train",
+            waypoints=WAYPOINTS,
+            selection="one_per_class",
+            planner_seeds=2,
+        ).targets
+    )
+    # The classes of the expert stay those of every stored path.
+    assert len(first.validation_expert.scene_seeds) == len(everything.validation.paths.targets)
+    # Other paths, so another check: the check of one k is not reused for another.
+    keys = {
+        target_check_key(split, arm3, EVALUATION, fixtures_root)
+        for split in (everything.train.paths, first.train.paths)
+    }
+    assert len(keys) == 2
+
+
 def test_training_data_is_not_loaded_when_a_target_fails_or_the_dataset_is_missing(
     data_dir: Path, arm3: RobotConfig, fixtures_root: Path
 ) -> None:
@@ -764,6 +812,25 @@ def test_memorization_data_is_a_few_scenes_of_one_class_validated_on_themselves(
     assert selected.train.paths.scene_seeds.tolist() == [9, 11]
     # The expert paths are all stored ones, whatever the selection.
     assert len(selected.validation_expert.scene_seeds) == 6
+
+
+def test_memorization_data_of_the_first_planner_seed_has_a_path_in_every_scene(
+    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    config = data_config(dataset=MIXED, selection="one_per_class", planner_seeds=1)
+
+    data = load_memorization_data(
+        config, data_dir, arm3, EVALUATION, fixtures_root, CPU, scenes=2, expert_classes=1
+    )
+
+    # Scenes in which the expert found one class among all its paths and planner seed 0
+    # found a path: two scenes with one path each, of seed 0.
+    assert len(set(data.train.paths.scene_seeds.tolist())) == 2
+    assert len(data.train.targets) == 2
+    assert set(data.train.paths.planner_seeds.tolist()) == {0}
+    assert set(data.validation_expert.scene_seeds.tolist()) == set(
+        data.train.paths.scene_seeds.tolist()
+    )
 
 
 def test_memorization_data_refuses_what_the_split_does_not_have(
@@ -890,6 +957,9 @@ def test_key_of_a_check_holds_everything_its_result_depends_on(
             data_dir / DATASET, "train", waypoints=WAYPOINTS, selection="one_per_class"
         ),
         "scenes": first_scenes(split, 0.5),
+        "planner_seeds": load_split(
+            data_dir / DATASET, "train", waypoints=WAYPOINTS, planner_seeds=2
+        ),
     }
     moved = split.targets.copy()
     moved[0, 3, 0] = np.nextafter(moved[0, 3, 0], 1.0)

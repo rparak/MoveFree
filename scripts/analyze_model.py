@@ -9,7 +9,12 @@ is first checked on those, where it must give the rates that its run recorded,
 and everything below is then measured on the other validation scenes, which
 the selection of the model never saw (``held_out`` in the metrics). The rates
 on training scenes are measured on at most ``training_scenes`` of them
-(``configs/analysis/model.yaml``), those with the lowest seeds. The verdict on a path
+(``configs/analysis/model.yaml``), those with the lowest seeds. With the first k
+planner seeds of the training config (``data.planner_seeds``) the divergence of
+the posterior and the decoder at its mean use the paths of those seeds, as the
+training did; what the paths of a model are compared with, the classes that
+the expert found, its deviation from the straight motion and the spread of its
+paths, stays every stored path of a scene. The verdict on a path
 is that of the validation (``movefree.learning.metrics``), the judge of the
 benchmark. The analysis adds, in a run folder of its own:
 
@@ -262,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
             training.data.validation_split,
             waypoints=training.data.waypoints,
             selection=training.data.selection,
+            planner_seeds=training.data.planner_seeds,
         )
         # The scenes of the validation passes of the training, whose rates the run
         # recorded, and the scenes that are reported on: the held-out ones if the
@@ -282,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
                 training.data.train_split,
                 waypoints=training.data.waypoints,
                 selection=training.data.selection,
+                planner_seeds=training.data.planner_seeds,
             ),
             training.data.train_scene_fraction,
         )
