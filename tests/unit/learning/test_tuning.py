@@ -155,9 +155,13 @@ def test_shipped_tuning_configs_make_settings_of_their_base(repo_root: Path) -> 
         assert settings, file.name
         base = load_config(configs / config.base, TrainingConfig)
         for setting in settings:
-            # Network size, learning rate and K are those of the base config.
+            # Network size, learning rate, batch size and K are those of the base config. The
+            # number of epochs may differ: the owner put training length in scope (2026-12-04);
+            # a network of another size has a base config of its own.
             assert setting.training.network == base.network, file.name
-            assert setting.training.optimization == base.optimization, file.name
+            optimization = setting.training.optimization
+            assert optimization.learning_rate == base.optimization.learning_rate, file.name
+            assert optimization.batch_size == base.optimization.batch_size, file.name
             assert setting.training.data.waypoints == base.data.waypoints, file.name
 
 

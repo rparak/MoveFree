@@ -1,0 +1,63 @@
+# The CVAE of configs/training/cvae.yaml with a larger decoder: 4 hidden layers
+# of 1024 units instead of 3 of 512. Everything else is that file, value for value.
+# Schema: movefree.config.TrainingConfig. Paths are relative to configs/.
+# Base of configs/tuning/large_all_paths_wide_cvae.yaml; the owner put network
+# size and training length in scope (2026-12-04): the decoder at the posterior
+# mean reaches only 53 % on the training scenes at 20,000 scenes, so the model
+# underfits. The encoder keeps its size: it is used in training only.
+
+model: cvae
+
+robot: robots/ur5e.yaml
+collision: collision/checker.yaml
+
+data:
+  dataset: 2026-12-01_1514_development
+  train_split: train
+  validation_split: validation
+  waypoints: 16
+  selection: one_per_class
+  train_scene_fraction: 1.0
+  target: absolute
+  hide_obstacles: false
+
+seed: 0
+device: cpu
+
+# The decoder, with z appended to its input: larger than that of cvae.yaml.
+network:
+  hidden_sizes: [1024, 1024, 1024, 1024]
+
+optimization:
+  learning_rate: 1.0e-3
+  batch_size: 128
+  epochs: 300
+
+# In every validation scene the model is asked for `samples` paths (N), each
+# from its own draw of z; the model with the highest any-of-N success rate is
+# stored.
+validation:
+  samples: 8
+  every_epochs: 10
+  scenes: null
+
+# Starting values chosen by the session, to be confirmed by the owner and
+# tuned in step 6 (docs/DECISIONS.md, 2026-12-03).
+cvae:
+  # Dimensions of z. The expert passes a box in four ways (left, right, over,
+  # under), and the paths of one way differ too.
+  latent_size: 4
+  # The encoder reads z off an expert path: fully connected, ReLU, from the
+  # scene and the K - 2 inner waypoints to the mean and the log variance of z.
+  # Used in training only.
+  encoder_hidden_sizes: [512, 512]
+  # Loss = mean squared error + weight * KL / D, with KL in nats summed over
+  # the latent dimensions and D = (K - 2) * 6 = 84 predicted values per path.
+  # weight = 2 * variance is the bound of a decoder with normal noise of that
+  # variance in normalized units; 0.02 stands for a standard deviation of 0.1,
+  # about a third of the error that the baseline is left with on its training
+  # paths after its last epoch (0.076 per value, a standard deviation of 0.28).
+  beta: 0.02
+  # The weight rises linearly to beta over the first epochs, so that the
+  # decoder learns to use z before the KL term pulls the posterior to the prior.
+  beta_warmup_epochs: 50
