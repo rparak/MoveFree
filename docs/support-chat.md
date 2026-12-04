@@ -211,3 +211,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-04 – Step 7 trains on the first 5 planner seeds of a scene; an option for the first k
 - 2026-12-04 – The box is placed from 0.2 to 0.8 of the direct motion
 - 2026-12-04 – Two OOD sets: "OOD size and yaw" and "OOD place"
+- 2026-12-04 – The development sets of step 7, and how paths per scene are measured
