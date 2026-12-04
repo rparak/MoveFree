@@ -4,8 +4,9 @@
 #   --name development
 
 robot: robots/ur5e.yaml
-# In-distribution scenes: one box on the direct path.
-scenes: scenes/train.yaml
+# In-distribution scenes: one box on the direct path, at its middle (the scenes
+# before phase 3, step 7).
+scenes: scenes/train_middle.yaml
 collision: collision/checker.yaml
 # The expert: RRT-Connect, then shortcut and prune, without a time limit, so
 # that a path is a pure function of its scene seed and planner seed.

@@ -10,7 +10,7 @@
 #   --name shortcut_200
 
 robot: robots/ur5e.yaml
-scenes: scenes/train.yaml
+scenes: scenes/train_middle.yaml
 collision: collision/checker.yaml
 # The expert, with 200 shortcut iterations.
 planner: planners/rrt_connect_shortcut_200.yaml

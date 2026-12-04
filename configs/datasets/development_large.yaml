@@ -11,7 +11,7 @@ robot: robots/ur5e.yaml
 # and their number differ. The expert keeps 50 shortcut iterations: with 200 and
 # 500 its paths are 1 % shorter, have more waypoints, and the mean of two paths
 # of one class is valid less often (measured on 200 scenes, docs/PROGRESS.md).
-scenes: scenes/train.yaml
+scenes: scenes/train_middle.yaml
 collision: collision/checker.yaml
 planner: planners/rrt_connect.yaml
 planner_seeds: 5

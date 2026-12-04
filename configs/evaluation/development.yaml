@@ -10,7 +10,7 @@ method: rrt_connect
 robot: robots/ur5e.yaml
 # The development test set: the scenes of the test split of
 # configs/datasets/development.yaml.
-scenes: scenes/train.yaml
+scenes: scenes/train_middle.yaml
 first_scene_seed: 800
 scene_count: 200
 

@@ -248,7 +248,9 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | --- | --- |
 | `configs/robots/ur5e.yaml` | MJCF path, model source, joint names, position, velocity and acceleration limits, start and goal ranges, collision model, reachability test, end effector |
 | `configs/scenes/train.yaml` | in-distribution scenes: size, yaw and place of the box on the direct path from start to goal; clearance at start and goal; rejection of unreachable goals |
-| `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
+| `configs/scenes/ood.yaml` | out-of-distribution scenes "OOD size and yaw": larger boxes, turned further, at the places of training |
+| `configs/scenes/ood_place.yaml` | out-of-distribution scenes "OOD place": the boxes of training, nearer to the start or the goal |
+| `configs/scenes/train_middle.yaml` | the in-distribution scenes before phase 3, step 7, with the box at the middle of the direct path |
 | `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
 | `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit, shortcut iterations |
 | `configs/planners/postprocessing.yaml` | the post-processing of every method: refits of the spline, TOPP-RA gridpoints and margin on the limits, time step of the limit check |

@@ -388,6 +388,8 @@ def test_value_that_no_schema_supports_cannot_become_data() -> None:
         ("robots/ur5e.yaml", RobotConfig),
         ("scenes/train.yaml", SceneConfig),
         ("scenes/ood.yaml", SceneConfig),
+        ("scenes/ood_place.yaml", SceneConfig),
+        ("scenes/train_middle.yaml", SceneConfig),
         ("collision/checker.yaml", CollisionConfig),
         ("planners/rrt_connect.yaml", RRTConnectPlannerConfig),
     ],

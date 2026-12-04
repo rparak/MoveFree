@@ -1,0 +1,46 @@
+# The in-distribution scenes of phase 2 and of phase 3 up to step 6: the box at
+# the middle of the direct motion (place 0.5). Kept so that the configs of the
+# datasets and the evaluation made with these scenes still describe them; the
+# scenes of training are configs/scenes/train.yaml, with the box along the
+# direct motion since phase 3, step 7 (docs/DECISIONS.md, 2026-12-04).
+# Schema: movefree.config.SceneConfig. Units: m, rad.
+# A scene is generated query first (docs/DECISIONS.md): start and goal are drawn
+# from the ranges of the robot config, and one box is placed on the tool
+# position of their direct joint-space motion, so that every scene needs a way
+# around it. A sampled quantity is a list of intervals; values are drawn from
+# their union.
+#
+# The ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30).
+
+obstacle:
+  # A plate: extent along the direction it faces, across it, and vertically. Sizes of
+  # the earlier in-distribution plates; the box may float.
+  thickness: [{min: 0.02, max: 0.10}]
+  width: [{min: 0.20, max: 0.50}]
+  height: [{min: 0.20, max: 0.50}]
+  # Rotation about the vertical axis relative to facing the base from the tool position
+  # that the box is placed on: +-30 deg.
+  yaw: [{min: -0.5235987755982988, max: 0.5235987755982988}]
+  # The box is placed on the tool position halfway from start to goal.
+  path_fraction: [{min: 0.5, max: 0.5}]
+  # The box center lies within half of each half extent of that tool position, so
+  # the tool position is in the inner half of the box.
+  max_center_offset: 0.5
+
+# At the start and at the goal the robot keeps this distance from the box, from
+# the floor and between its own links [m]. It is the margin with which the
+# expert plans the paths of a dataset (configs/datasets/), so that the expert
+# can plan in every scene; evaluation uses the safety margin of the collision
+# config, 0.01 m, which is smaller.
+endpoint_clearance: 0.02
+
+# Reject a start and goal pair whose goal is proven unreachable: the links that
+# the first joints move cannot get from the start to the goal joint angles past
+# the obstacle (configs/robots/, reachability). A pair for which nothing is
+# proven is kept.
+reject_unreachable_goal: true
+
+# Sampling budget per scene: pairs of start and goal, and box sizes per pair
+# before another pair is drawn.
+max_pair_attempts: 200
+max_size_attempts: 5

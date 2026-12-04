@@ -10,7 +10,7 @@
 #   --name shortcut_50
 
 robot: robots/ur5e.yaml
-scenes: scenes/train.yaml
+scenes: scenes/train_middle.yaml
 collision: collision/checker.yaml
 # The expert of the development dataset.
 planner: planners/rrt_connect.yaml

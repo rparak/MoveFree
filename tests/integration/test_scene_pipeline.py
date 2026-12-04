@@ -133,10 +133,13 @@ def test_box_holds_the_tool_position_of_the_direct_motion(
         # The tool passes through the box somewhere within the configured part of the
         # motion: look for the fraction at which it is deepest inside.
         deepest = math.inf
+        # A step of at most 0.005 of the motion, whatever the length of an interval.
         fractions = [
             fraction
             for interval in config.obstacle.path_fraction
-            for fraction in np.linspace(interval.min, interval.max, 31)
+            for fraction in np.linspace(
+                interval.min, interval.max, max(2, math.ceil(interval.length / 0.005) + 1)
+            )
         ]
         for fraction in fractions:
             data.qpos[:] = q_start + fraction * (q_goal - q_start)

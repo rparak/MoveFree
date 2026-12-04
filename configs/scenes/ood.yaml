@@ -1,11 +1,16 @@
-# Out-of-distribution scenes for the generalization test.
-# Schema: movefree.config.SceneConfig. Units: m, rad.
+# Out-of-distribution scenes "OOD size and yaw", one of the two OOD sets of the
+# generalization test. Schema: movefree.config.SceneConfig. Units: m, rad.
 # Generated like the in-distribution scenes (train.yaml), with other boxes:
-# larger in every extent, turned further away from facing the base, and placed
-# away from the middle of the direct motion. Start and goal come from the same
-# ranges of the robot config.
+# larger in every extent and turned further away from facing the base, at the
+# places of training. Start and goal come from the same ranges of the robot
+# config. The other OOD set, "OOD place", is configs/scenes/ood_place.yaml.
 #
-# The ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30).
+# The box ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30); the
+# place was changed to that of training after the place survey of phase 3,
+# step 7 (docs/DECISIONS.md, 2026-12-04), so that this set differs from training
+# in the size and the yaw of the box only. Before, it was placed nearer the
+# start or the goal (0.20-0.35 or 0.65-0.80); its stored surveys and runs keep
+# that definition.
 
 obstacle:
   # Every extent outside its in-distribution range.
@@ -16,10 +21,8 @@ obstacle:
   yaw:
     - {min: -1.0471975511965976, max: -0.5235987755982988}
     - {min: 0.5235987755982988, max: 1.0471975511965976}
-  # Nearer to the start or to the goal than to the middle of the motion.
-  path_fraction:
-    - {min: 0.20, max: 0.35}
-    - {min: 0.65, max: 0.80}
+  # The places of training (train.yaml).
+  path_fraction: [{min: 0.2, max: 0.8}]
   # Same as in train.yaml.
   max_center_offset: 0.5
 

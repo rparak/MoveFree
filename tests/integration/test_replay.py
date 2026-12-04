@@ -76,14 +76,15 @@ def test_direct_motion_of_a_scene_is_drawn_and_reported(
         assert "direct_path" not in plain_scene
         direct = scene["direct_path"]
         # What the generator promises (configs/scenes/train.yaml): the box is placed on
-        # the tool position half way along the direct motion, which lies inside it, at
-        # most half of a half extent from its center, and the robot there collides.
-        assert direct["s"] == 0.5
+        # the tool position at a place from 0.2 to 0.8 along the direct motion, which
+        # lies inside it, at most half of a half extent from its center, and the robot
+        # there collides.
+        assert 0.2 <= direct["s"] <= 0.8
         assert direct["tool_position_inside_box"] is True
         assert np.abs(direct["tool_position_in_box"]).max() <= 0.5 + 1e-9
         assert direct["robot_collides_with_box"] is True
         assert direct["robot_to_box_distance"] <= 0.0
-        assert f"scene {scene['scene_seed']}: direct path: s = 0.500" in done.stderr
+        assert f"scene {scene['scene_seed']}: direct path: s = {direct['s']:.3f}" in done.stderr
         # The planned path is the same; the picture is not.
         assert scene["shortened_path"] == plain_scene["shortened_path"]
         images = [
@@ -169,7 +170,7 @@ def test_images_of_scenes_are_written_to_a_run(
         "supersampling": 1,
         "shadow_map_size": 512,
     }
-    assert config["scenes"]["obstacle"]["path_fraction"] == [{"min": 0.5, "max": 0.5}]
+    assert config["scenes"]["obstacle"]["path_fraction"] == [{"min": 0.2, "max": 0.8}]
 
     assert config["postprocessing"]["time_parametrization"]["discretization"] == "interpolation"
 

@@ -1,5 +1,5 @@
 # Survey of the place of the box on the direct motion (phase 3, step 7): the
-# in-distribution scenes of configs/scenes/train.yaml, value for value, but with
+# in-distribution scenes of configs/scenes/train_middle.yaml, value for value, but with
 # the box placed between 0.7 and 0.8 of the way from start to goal instead of
 # at 0.5. One of eight configs, 0.1 to 0.9 in bins of 0.1; a survey of each bin
 # with the same scene seeds draws the same start and goal pairs, offsets, yaws

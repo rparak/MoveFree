@@ -63,7 +63,9 @@ movefree/
 │   ├── robots/ur5e.yaml          # MJCF path, joint names, limits, start/goal ranges, collision model, reachability test, end effector
 │   ├── collision/checker.yaml    # joint step of segment checks, safety margin of the evaluation (0.01 m), clearance cutoff
 │   ├── scenes/train.yaml         # in-distribution ranges of the box on the direct path; clearance at start and goal (0.02 m)
-│   ├── scenes/ood.yaml           # out-of-distribution ranges
+│   ├── scenes/ood.yaml           # out-of-distribution ranges, "OOD size and yaw"
+│   ├── scenes/ood_place.yaml     # out-of-distribution ranges, "OOD place"
+│   ├── scenes/train_middle.yaml  # the in-distribution scenes before phase 3, step 7 (box at the middle)
 │   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, 5 s limit
 │   ├── planners/postprocessing.yaml # the post-processing of every method: spline refits, TOPP-RA gridpoints and margin, limit check
 │   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit

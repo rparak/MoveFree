@@ -28,10 +28,12 @@ from movefree.learning import (
 
 # Eight training scenes and three validation scenes with two planner seeds each. The
 # expert plans at 0.02 m, as for the development dataset, so that every target passes
-# the check at the margin of the evaluation when it is loaded.
+# the check at the margin of the evaluation when it is loaded. The scenes are those of
+# before phase 3, step 7, with the box at the middle of the direct motion: the test of
+# the picture of the MSE problem relies on the classes of their validation scenes.
 DATASET = {
     "robot": "robots/ur5e.yaml",
-    "scenes": "scenes/train.yaml",
+    "scenes": "scenes/train_middle.yaml",
     "collision": "collision/checker.yaml",
     "planner": "planners/rrt_connect.yaml",
     "planner_seeds": 2,

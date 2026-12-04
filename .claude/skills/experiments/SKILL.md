@@ -41,7 +41,7 @@ git worktree remove --force <dir>   # afterwards
 | Clearance of a scene at start and goal (box, floor, robot itself) | 0.02 m | `endpoint_clearance`, `configs/scenes/*.yaml` |
 | Safety margin of evaluation, of the RRT-Connect baseline, of IL-Hybrid repair and fallback, and of scene surveys | 0.01 m | `configs/collision/checker.yaml` |
 | Safety margin of the expert that plans a dataset | 0.02 m, dataset generation only | `expert_safety_margin`, `configs/datasets/*.yaml` |
-| Development scenes | seeds 0-999 of `configs/scenes/train.yaml` | |
+| Development scenes | seeds 0-999 of `configs/scenes/train_middle.yaml` (the box at the middle of the motion, until phase 3, step 7); the development sets of `configs/scenes/train.yaml` are set in step 7 | |
 | Development split, by scene | train 0-699, validation 700-799, test 800-999; 5 planner seeds per scene | `configs/datasets/development.yaml` |
 | Development test set of the benchmark | the 200 scenes 800-999, planner seed 0 | `configs/evaluation/development.yaml` |
 | Final training, validation and test sets, and the final OOD set | scene seeds from 100,000 on | not generated yet |
