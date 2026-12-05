@@ -6,7 +6,8 @@ plain minibatch training with Adam: every epoch visits every training path
 once, in an order drawn from the batch-order stream of the seed of the run,
 and ends with the loss on the validation paths. Every few epochs the paths of
 the model are validated (``movefree.learning.metrics``), and the model of the
-best of these epochs is the one that the training returns.
+best of these epochs from which a model can be selected (``selectable``) is
+the one that the training returns.
 
 The noise of the latent variable of a CVAE is drawn here, from the
 latent-noise stream of the seed, on the CPU; the MSE baseline has no latent
@@ -234,6 +235,26 @@ def kl_weight(cvae: CvaeConfig | None, epoch: int) -> float:
     return cvae.beta * epoch / cvae.beta_warmup_epochs
 
 
+def selectable(validation: ValidationConfig, cvae: CvaeConfig | None, epoch: int) -> bool:
+    """Whether the model after an epoch can be selected.
+
+    Args:
+        validation: The validation section of a training config.
+        cvae: The CVAE section of a training config, or ``None`` for a model
+            without a latent variable.
+        epoch: Number of the epoch, from 1.
+
+    Returns:
+        ``True`` from the first pass on with ``selection_start: first_pass``
+        and for a model without a latent variable; with ``after_warmup``
+        from the epoch on at which the KL weight has reached ``beta``
+        (``kl_weight``), the last epoch of the warm-up.
+    """
+    if validation.selection_start == "first_pass" or cvae is None:
+        return True
+    return epoch >= cvae.beta_warmup_epochs
+
+
 def train(
     model: PathModel,
     data: TrainingData,
@@ -249,9 +270,11 @@ def train(
 
     A validation pass runs after every ``validation.every_epochs`` epochs and
     after the last one. The selected epoch is the one with the highest
-    any-of-N success rate; a tie is broken by the per-sample success rate and
-    then by the earlier epoch (``movefree.learning.selection_key``). The loss
-    selects nothing.
+    any-of-N success rate among the passes from which a model can be selected
+    (``validation.selection_start``: every pass, or for the CVAE only those
+    at an epoch at which the warm-up of the KL weight has ended); a tie is
+    broken by the per-sample success rate and then by the earlier epoch
+    (``movefree.learning.selection_key``). The loss selects nothing.
 
     Args:
         model: The model, on the device of the data. It is trained in place;
@@ -259,7 +282,8 @@ def train(
             epoch and is in evaluation mode.
         data: The data of the run.
         optimization: Learning rate, batch size and number of epochs.
-        validation: How often a validation pass runs.
+        validation: How often a validation pass runs, and from which pass on a
+            model can be selected.
         validate: Runs one validation pass of the model, for example a
             ``movefree.learning.Validator``.
         seed: Seed of the run; the order of the batches comes from its
@@ -277,7 +301,8 @@ def train(
             not a finite number; the run has diverged.
         ValueError: If the model and ``cvae`` do not belong together: a model
             with a latent variable without the section, the baseline with
-            it, or another latent size than that of the section.
+            it, or another latent size than that of the section; or if not
+            even the pass of the last epoch could be selected.
     """
     expected = 0 if cvae is None else cvae.latent_size
     if model.latent_size != expected:
@@ -285,6 +310,11 @@ def train(
             f"a model with {model.latent_size} latent dimensions cannot be trained with "
             f"{'no cvae section' if cvae is None else f'a cvae section for {expected}'}: the "
             "weight of the KL term would not be that of the model"
+        )
+    if not selectable(validation, cvae, optimization.epochs):
+        raise ValueError(
+            f"no validation pass could be selected: the warm-up of {cvae.beta_warmup_epochs} "
+            f"epochs does not end within the {optimization.epochs} epochs of the training"
         )
     optimizer = torch.optim.Adam(model.parameters(), lr=optimization.learning_rate)
     # The order is drawn on the CPU, so that it is the same on every device.
@@ -330,7 +360,9 @@ def train(
             report = validate(model)
             rates = report.rates()
             # Strictly better only: of two equal epochs the earlier one is kept.
-            if selected is None or selection_key(report) > selection_key(selected[1]):
+            if selectable(validation, cvae, epoch) and (
+                selected is None or selection_key(report) > selection_key(selected[1])
+            ):
                 selected = (epoch, report, copy.deepcopy(model.state_dict()))
         record = EpochRecord(
             epoch=epoch,
@@ -346,7 +378,8 @@ def train(
         history.append(record)
         if on_epoch is not None:
             on_epoch(record)
-    # The last epoch always has a pass, so an epoch is selected.
+    # The last epoch always has a pass, and it is selectable (checked above), so an epoch
+    # is selected.
     selected_epoch, selected_report, selected_state = selected
     last_state = copy.deepcopy(model.state_dict())
     model.load_state_dict(selected_state)

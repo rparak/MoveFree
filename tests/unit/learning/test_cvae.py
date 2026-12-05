@@ -47,6 +47,7 @@ from movefree.learning import (
     path_distances,
     paths_from_outputs,
     save_checkpoint,
+    selectable,
     stream_seed,
     summarize_kl,
     summarize_sample_spread,
@@ -315,6 +316,74 @@ def test_weight_of_the_kl_term_rises_to_beta_over_the_warm_up() -> None:
     assert kl_weight(CvaeConfig(2, (8,), 0.5, 0), 1) == 0.5
     assert kl_weight(CvaeConfig(2, (8,), 0.5, 1), 1) == 0.5
     assert kl_weight(None, 3) == 0.0
+
+
+def test_model_is_selectable_from_the_end_of_the_warm_up_if_the_config_says_so() -> None:
+    after = ValidationConfig(samples=1, every_epochs=1, selection_start="after_warmup")
+    first = ValidationConfig(samples=1, every_epochs=1)
+
+    # The weight reaches beta in epoch 4, the last epoch of the warm-up (kl_weight).
+    assert [selectable(after, CVAE, epoch) for epoch in (1, 3, 4, 5)] == [False, False, True, True]
+    assert kl_weight(CVAE, 4) == CVAE.beta > kl_weight(CVAE, 3)
+    assert all(selectable(first, CVAE, epoch) for epoch in (1, 3, 4))
+    # A model without a latent variable has no warm-up to wait for.
+    assert selectable(after, None, 1)
+    assert selectable(after, dataclasses.replace(CVAE, beta_warmup_epochs=0), 1)
+
+
+@pytest.mark.parametrize(
+    ("selection_start", "selected_epoch"), [("first_pass", 2), ("after_warmup", 4)]
+)
+def test_better_pass_inside_the_warm_up_is_not_selected_after_warmup(
+    arm3_training_data: TrainingData, selection_start: str, selected_epoch: int
+) -> None:
+    # Epoch 4 is the last epoch of the warm-up, the first one that can be selected.
+    outcomes = {2: (True, True), 4: (True, False)}
+    epochs = []
+
+    def validate(model: CvaeModel) -> ValidationReport:
+        epochs.append(len(epochs) + 1)
+        successes = outcomes.get(epochs[-1], (False, False))
+        return ValidationReport(
+            requested_samples=2,
+            scenes=(SceneOutcome(0, successes, ("left",) * 2, ("left",), (), None, None),),
+        )
+
+    validation = ValidationConfig(samples=2, every_epochs=1, selection_start=selection_start)
+    optimization = dataclasses.replace(OPTIMIZATION, epochs=8)
+    result = train(
+        new_model(arm3_training_data),
+        arm3_training_data,
+        optimization,
+        validation,
+        validate,
+        0,
+        cvae=CVAE,
+    )
+
+    # Every pass runs and is recorded; only the choice among them changes.
+    assert epochs == list(range(1, 9))
+    assert all(record.validation is not None for record in result.history)
+    assert result.selected_epoch == selected_epoch
+
+
+def test_training_refuses_a_warm_up_after_which_no_pass_could_be_selected(
+    arm3_training_data: TrainingData,
+) -> None:
+    validation = ValidationConfig(samples=1, every_epochs=5, selection_start="after_warmup")
+    longer = dataclasses.replace(CVAE, beta_warmup_epochs=OPTIMIZATION.epochs + 1)
+
+    with pytest.raises(ValueError, match="no validation pass could be selected"):
+        fit(
+            new_model(arm3_training_data, cvae=longer),
+            arm3_training_data,
+            longer,
+            validation=validation,
+        )
+    # From the first pass on, the same warm-up trains as before.
+    assert fit(
+        new_model(arm3_training_data, cvae=longer), arm3_training_data, longer
+    ).selected_epoch
 
 
 def test_training_records_reconstruction_kl_and_weight_of_every_epoch(

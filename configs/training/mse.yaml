@@ -88,3 +88,8 @@ validation:
   # them. null: all validation scenes, none held out, as for the development
   # dataset with its 100 validation scenes.
   scenes: null
+  # From which pass on a model can be selected: after_warmup, only once the
+  # weight of the KL term has reached beta (the CVAE; the baseline has no
+  # warm-up), or first_pass, from the first pass on, as every run before this
+  # option (docs/DECISIONS.md, 2026-12-05).
+  selection_start: after_warmup

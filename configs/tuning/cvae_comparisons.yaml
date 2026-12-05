@@ -15,6 +15,9 @@ base: training/cvae.yaml
 analysis: analysis/model.yaml
 
 fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
   - {key: cvae.beta, value: 0.1}
 
 grid: []

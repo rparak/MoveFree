@@ -139,6 +139,21 @@ def test_shipped_tuning_configs_name_configs_that_exist(repo_root: Path) -> None
         assert expand_settings(load_yaml(configs / config.base), config, str(file))
 
 
+def test_tuning_configs_of_stored_runs_still_select_from_the_first_pass(repo_root: Path) -> None:
+    configs = repo_root / "configs"
+    shipped = sorted((configs / "tuning").rglob("*.yaml"))
+    base = {name: load_yaml(configs / "training" / name) for name in ("cvae.yaml", "mse.yaml")}
+
+    # The shipped models wait for the end of the warm-up (docs/DECISIONS.md, 2026-12-05);
+    # every tuning config made before that still describes its stored runs.
+    assert {data["validation"]["selection_start"] for data in base.values()} == {"after_warmup"}
+    assert len(shipped) > 20
+    for file in shipped:
+        config = load_config(file, TuningConfig)
+        for setting in expand_settings(load_yaml(configs / config.base), config, str(file)):
+            assert setting.training.validation.selection_start == "first_pass", file
+
+
 def test_shipped_no_box_control_hides_the_obstacles_and_changes_nothing_else(
     repo_root: Path,
 ) -> None:
@@ -167,10 +182,13 @@ def test_shipped_no_box_control_hides_the_obstacles_and_changes_nothing_else(
 def test_shipped_grid_is_the_one_the_owner_set(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "tuning" / "cvae_beta_latent.yaml", TuningConfig)
 
-    # Beta in {0.02, 0.1, 0.5, 2.0} and latent size in {2, 4}, one seed, one path per class as
-    # when it was run, nothing else changed.
+    # Beta in {0.02, 0.1, 0.5, 2.0} and latent size in {2, 4}, one seed, one path per class
+    # and selection from the first pass as when it was run, nothing else changed.
     assert config.base == Path("training/cvae.yaml")
-    assert config.fixed == (FixedValue("data.selection", "one_per_class"),)
+    assert config.fixed == (
+        FixedValue("validation.selection_start", "first_pass"),
+        FixedValue("data.selection", "one_per_class"),
+    )
     assert {axis.key: axis.values for axis in config.grid} == {
         "cvae.beta": (0.02, 0.1, 0.5, 2.0),
         "cvae.latent_size": (2, 4),

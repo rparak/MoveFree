@@ -425,7 +425,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     if held_out:
         # The scenes of the validation passes of the training, on which the model was
-        # selected: its rates there are the best of those passes.
+        # selected: its rates there are the best of the passes it could be selected from.
         metrics["selection_scenes"] = summarize_rates(selection_report, analysis.confidence_level)
     if latent is not None:
         metrics["latent"] = latent

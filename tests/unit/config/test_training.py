@@ -222,3 +222,35 @@ def test_validation_passes_run_on_all_scenes_unless_some_are_set_apart() -> None
     assert from_dict(TrainingConfig, to_data(apart)) == apart
     with pytest.raises(ConfigError, match="scenes must be at least 1 or null"):
         from_dict(TrainingConfig, with_value(("validation", "scenes"), 0))
+
+
+def test_model_is_selected_from_the_first_pass_unless_the_config_waits_for_the_warm_up() -> None:
+    default = from_dict(TrainingConfig, valid_training())
+    after = from_dict(TrainingConfig, with_value(("validation", "selection_start"), "after_warmup"))
+
+    # A config that was stored before the value existed selected from the first pass.
+    assert "selection_start" not in valid_training()["validation"]
+    assert default.validation.selection_start == "first_pass"
+    assert after.validation.selection_start == "after_warmup"
+    assert to_data(default)["validation"]["selection_start"] == "first_pass"
+    assert from_dict(TrainingConfig, to_data(after)) == after
+    with pytest.raises(ConfigError, match="expected one of 'first_pass', 'after_warmup'"):
+        from_dict(TrainingConfig, with_value(("validation", "selection_start"), "last_epoch"))
+
+
+@pytest.mark.parametrize(("warmup", "refused"), [(9, False), (10, True), (11, True)])
+def test_selection_after_the_warm_up_needs_a_warm_up_shorter_than_the_training(
+    warmup: int, refused: bool
+) -> None:
+    data = with_value(("validation", "selection_start"), "after_warmup")
+    data |= {"model": "cvae", "cvae": CVAE | {"beta_warmup_epochs": warmup}}
+    assert data["optimization"]["epochs"] == 10
+
+    if refused:
+        with pytest.raises(ConfigError, match="needs a warm-up shorter than the training"):
+            from_dict(TrainingConfig, data)
+    else:
+        assert from_dict(TrainingConfig, data).cvae.beta_warmup_epochs == warmup
+    # From the first pass on, any warm-up is accepted, as before.
+    data["validation"]["selection_start"] = "first_pass"
+    assert from_dict(TrainingConfig, data).cvae.beta_warmup_epochs == warmup

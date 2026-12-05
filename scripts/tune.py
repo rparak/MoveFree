@@ -28,7 +28,8 @@ on, so that choosing a setting by them would make them part of the selection.
 The stored model of every training is selected by its any-of-N rate on the
 validation scenes, with the very samples that the analysis draws again: that
 rate, and the sweep over the number of candidates up to N, are the best of the
-validation passes of a run and optimistic, while the decoder at the mean of
+validation passes of a run from which a model could be selected
+(``validation.selection_start``) and optimistic, while the decoder at the mean of
 the posterior is not selected on. The gap between the two on the validation
 scenes is therefore understated; on the training scenes it is not.
 

@@ -14,6 +14,9 @@ analysis: analysis/model.yaml
 
 # Values that every setting changes in the base config.
 fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
   # One path per homotopy class: the default when this config was run, kept
   # so that the config still means that run (docs/DECISIONS.md, 2026-12-04).
   - {key: data.selection, value: one_per_class}

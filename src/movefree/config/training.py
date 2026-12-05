@@ -20,6 +20,7 @@ Target = Literal["absolute", "offsets"]
 Encoding = Literal["base", "tool_frame"]
 Device = Literal["cpu", "mps", "cuda"]
 Model = Literal["mse", "cvae"]
+SelectionStart = Literal["first_pass", "after_warmup"]
 
 NAME = re.compile(r"[A-Za-z0-9]+([_-][A-Za-z0-9]+)*")
 """A name of a dataset folder or of a split: letters, digits, underscores and hyphens."""
@@ -188,11 +189,20 @@ class ValidationConfig:
             rates are not the best of many passes on the same scenes. It
             must leave at least one scene out. ``None``, the default: every
             pass runs on all validation scenes, and nothing is held out.
+        selection_start: From which pass on a model can be selected.
+            ``first_pass``, the default: from the first one; the runs before
+            this option was added were selected so, and their stored configs
+            do not name it. ``after_warmup``: for the CVAE, only from the
+            first pass at an epoch at which the weight of the KL term has
+            reached ``beta``, the end of its warm-up
+            (``CvaeConfig.beta_warmup_epochs``); every pass still runs and is
+            recorded. For a model without a warm-up both are the same.
     """
 
     samples: int
     every_epochs: int
     scenes: int | None = None
+    selection_start: SelectionStart = "first_pass"
 
     def __post_init__(self) -> None:
         if self.samples < 1:
@@ -295,4 +305,17 @@ class TrainingConfig:
             raise ValueError(
                 f"the section cvae belongs to the model cvae and to no other: the model is "
                 f"{self.model!r} and the section is {'present' if self.cvae else 'missing'}"
+            )
+        # Decided by the owner (docs/DECISIONS.md, 2026-12-05): a warm-up shorter than the
+        # training, so that the training goes on after it and the model is not just the
+        # one of the last epoch, which always has a pass.
+        if (
+            self.validation.selection_start == "after_warmup"
+            and self.cvae is not None
+            and self.cvae.beta_warmup_epochs >= self.optimization.epochs
+        ):
+            raise ValueError(
+                f"selection_start after_warmup needs a warm-up shorter than the training: "
+                f"beta_warmup_epochs is {self.cvae.beta_warmup_epochs} of "
+                f"{self.optimization.epochs} epochs"
             )

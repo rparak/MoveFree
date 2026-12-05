@@ -9,7 +9,9 @@ A model is selected by its paths, not by its loss. Every few epochs, and after
 the last one, the model is asked for N candidate paths in every validation
 scene, and every path is judged as the benchmark judges the path of a planner
 (``movefree.learning.metrics``). The stored model is that of the epoch with
-the highest any-of-N success rate, the share of validation scenes with at
+the highest any-of-N success rate among the passes from which a model can be
+selected (``validation.selection_start``: from the first pass, or for the CVAE
+only after the warm-up of its KL weight), the share of validation scenes with at
 least one successful path; a tie is broken by the per-sample success rate,
 then by the earlier epoch. With ``validation.scenes`` in the config the passes
 run on that many validation scenes, those with the lowest seeds, and the other

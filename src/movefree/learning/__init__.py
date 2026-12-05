@@ -120,6 +120,7 @@ from movefree.learning.training import (
     build_model,
     build_mse_model,
     kl_weight,
+    selectable,
     train,
 )
 from movefree.learning.tuning import Setting, aggregate, expand_settings, summarize_model
@@ -203,6 +204,7 @@ __all__ = [
     "ToolFrame",
     "summarize_frame_sources",
     "kl_weight",
+    "selectable",
     "load_checkpoint",
     "load_expert_paths",
     "load_memorization_data",

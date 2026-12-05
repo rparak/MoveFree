@@ -1,4 +1,5 @@
-# Item 4 of phase 3, step 7 (docs/DECISIONS.md, 2026-12-05): the no-box control: every obstacle slot of the input emptied, the paths judged against the true box,
+# Item 4 of phase 3, step 7 (docs/DECISIONS.md, 2026-12-05): the no-box control:
+# every obstacle slot of the input emptied, the paths judged against the true box,
 # training seed 0. Everything else is the setting k20 of the measurement of
 # paths per scene (configs/tuning/paths_per_scene/k20_s0.yaml), whose three runs
 # are the base runs of this item: the CVAE with the defaults of step 6 on
@@ -15,6 +16,9 @@ base: training/cvae.yaml
 analysis: analysis/model.yaml
 
 fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
   # Generated from configs/datasets/development_v2.yaml.
   - {key: data.dataset, value: 2026-12-04_1436_development_v2}
   - {key: validation.scenes, value: 100}
