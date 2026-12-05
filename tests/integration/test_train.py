@@ -1211,3 +1211,76 @@ def test_cvae_of_the_tool_frame_encoding_is_trained_analyzed_and_read_back(
         (run_dir / "config.yaml").write_text(yaml.safe_dump(stored), encoding="utf-8")
         with pytest.raises(TrainedRunError, match=message):
             load_trained_run(run_dir, root=repo_root)
+
+
+def test_model_is_judged_on_the_scenes_of_a_dataset_split_like_in_its_analysis(
+    repo_root: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    cvae = {"latent_size": 2, "encoder_hidden_sizes": [32], "beta": 0.1, "beta_warmup_epochs": 2}
+    dataset_dir = dataset_of(data_dir)
+    config_file = training_config(tmp_path, dataset_dir.name, model="cvae", cvae=cvae)
+    directories = ("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(data_dir))
+    trained = run_script(
+        repo_root, "train.py", *("--config", str(config_file), "--name", "cvae"), *directories
+    )
+    assert trained.returncode == 0, trained.stderr
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    analyzed = run_script(
+        repo_root, "analyze_model.py", *("--run", str(run_dir), "--name", "analysis"), *directories
+    )
+    assert analyzed.returncode == 0, analyzed.stderr
+    split = ("--dataset", dataset_dir.name, "--split", "validation")
+
+    evaluated = run_script(
+        repo_root,
+        "evaluate_model.py",
+        *("--run", str(run_dir), *split, "--name", "evaluation"),
+        *directories,
+    )
+
+    assert evaluated.returncode == 0, evaluated.stderr
+    runs = {path.name.split("_", 2)[2]: path for path in (tmp_path / "runs").iterdir()}
+    metrics = json.loads((runs["evaluation"] / "metrics.json").read_text(encoding="utf-8"))
+    analysis = json.loads((runs["analysis"] / "metrics.json").read_text(encoding="utf-8"))
+    # On the validation scenes of its own dataset the model draws the samples of its
+    # analysis and gets the same verdicts and the same reasons.
+    on_validation = analysis["validation_scenes"]
+    for rate in ("any_of_n_success", "per_sample_success", "class_coverage", "classes"):
+        assert metrics["judged_scenes"][rate] == on_validation[rate], rate
+    assert metrics["failures"] == on_validation["failures"]
+    assert metrics["samples"] == SAMPLES
+    expert = load_expert_paths(dataset_dir, "validation")
+    scenes = len(np.unique(expert.scene_seeds))
+    assert metrics["scenes"] == {
+        "of_the_split": DATASET["splits"][1]["scene_count"],
+        "judged": scenes,
+        "without_an_expert_path": sorted(
+            set(range(20, 20 + DATASET["splits"][1]["scene_count"]))
+            - {int(seed) for seed in expert.scene_seeds}
+        ),
+    }
+    assert (
+        metrics["any_of_n_success_of_all_scenes"]["count"]
+        == (on_validation["any_of_n_success"]["count"])
+    )
+    assert metrics["any_of_n_success_of_all_scenes"]["total"] == 3
+    config = yaml.safe_load((runs["evaluation"] / "config.yaml").read_text(encoding="utf-8"))
+    assert config["dataset"]["content_hash"] == expert.dataset_version
+    assert config["dataset"]["split"] == "validation"
+
+    # A dataset of another robot config is refused before a folder is made.
+    other = tmp_path / "other_data" / dataset_dir.name
+    shutil.copytree(dataset_dir, other)
+    manifest = json.loads((other / "manifest.json").read_text(encoding="utf-8"))
+    manifest["config"]["robot"]["name"] = "another"
+    (other / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    before = sorted((tmp_path / "runs").iterdir())
+    refused = run_script(
+        repo_root,
+        "evaluate_model.py",
+        *("--run", str(run_dir), *split, "--name", "refused"),
+        *("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(other.parent)),
+    )
+    assert refused.returncode == 1
+    assert "another robot config" in refused.stderr
+    assert sorted((tmp_path / "runs").iterdir()) == before

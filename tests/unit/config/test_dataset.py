@@ -12,6 +12,7 @@ from movefree.config import (
     CollisionConfig,
     ConfigError,
     DatasetConfig,
+    EvaluationConfig,
     RRTConnectPlannerConfig,
     SceneConfig,
     SplitConfig,
@@ -172,3 +173,29 @@ def test_shipped_development_dataset_of_step_7(repo_root: Path) -> None:
         dataset = load_config(other, DatasetConfig)
         used = {seed for split in dataset.splits for seed in split.scene_seeds}
         assert used.isdisjoint(seeds), other.name
+
+
+@pytest.mark.parametrize(
+    ("dataset", "evaluation"),
+    [("ood_size_yaw_development", "ood_size_yaw"), ("ood_place_development", "ood_place")],
+)
+def test_ood_development_datasets_hold_the_scenes_of_their_benchmark(
+    repo_root: Path, dataset: str, evaluation: str
+) -> None:
+    configs = repo_root / "configs"
+    config = load_config(configs / "datasets" / f"{dataset}.yaml", DatasetConfig)
+    benchmark = load_config(configs / "evaluation" / f"{evaluation}.yaml", EvaluationConfig)
+    development = load_config(configs / "datasets" / "development_v2.yaml", DatasetConfig)
+
+    # The scenes of the benchmark: the same scene config, robot, checker and seeds.
+    for field in ("scenes", "robot", "collision"):
+        assert getattr(config, field) == getattr(benchmark, field), field
+    (split,) = config.splits
+    assert (split.first_scene_seed, split.scene_count) == (
+        benchmark.first_scene_seed,
+        benchmark.scene_count,
+    )
+    # The expert of development_v2, with the five planner seeds of the surveys.
+    for field in ("planner", "checked_waypoints", "expert_safety_margin"):
+        assert getattr(config, field) == getattr(development, field), field
+    assert config.planner_seeds == 5
