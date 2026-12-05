@@ -8,6 +8,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 COMMIT = "a" * 40
 
@@ -139,14 +140,180 @@ def test_a_number_that_one_model_lacks_is_not_summarized(script: ModuleType) -> 
     assert summary["a"]["mean"] == 2.0
 
 
+SCENE_CONFIGS = {"scenes": {"obstacle": "ood"}, "robot": {"name": "ur5e"}, "collision": {"m": 1}}
+
+
+def write_config(directory: Path, config: dict) -> None:
+    (directory / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+
+
+def evaluation_metrics(any_of_n: int, without: list[int]) -> dict:
+    """The metrics of a run of scripts/evaluate_model.py on 4 scenes, as far as they are read."""
+    judged = 4 - len(without)
+    rate = {"count": any_of_n, "total": judged, "rate": any_of_n / judged}
+    return {
+        "scenes": {"of_the_split": 4, "judged": judged, "without_an_expert_path": without},
+        "any_of_n_success_of_all_scenes": {"count": any_of_n, "total": 4, "rate": any_of_n / 4},
+        "judged_scenes": {
+            "any_of_n_success": rate,
+            "per_sample_success": {"rate": 0.25},
+            "class_coverage": {"rate": 0.5},
+            "classes": {"left": {"coverage": {"rate": 0.5}}},
+        },
+        "failures": {
+            "paths": 16,
+            "failed": 12,
+            "by_reason": {"obstacle": 12, "floor": 1},
+            "obstacle": {
+                "paths": 12,
+                "link_through_obstacle": 4,
+                "without_a_link_through": {"paths": 8, "not_touching": 2},
+            },
+        },
+    }
+
+
+def write_evaluations(
+    tmp_path: Path, without: tuple[int, ...] = (2, 3), rrt_first_seed: int = 0
+) -> tuple[Path, Path, str, list[str]]:
+    """Two model evaluations on a dataset split of 4 scenes and the RRT run on the scenes."""
+    runs, data = tmp_path / "runs", tmp_path / "data"
+    dataset = "2026-01-01_0000_ood_development"
+    (data / dataset).mkdir(parents=True)
+    write_config(data / dataset, {"script": "generate_dataset.py", **SCENE_CONFIGS})
+    evaluations = []
+    for seed, any_of_n in enumerate((2, 1)):
+        name = f"2026-01-01_010{seed}_evaluation_s{seed}"
+        write_run(runs, name, evaluation_metrics(any_of_n, list(without)))
+        write_config(
+            runs / name,
+            {
+                "training_run": f"2026-01-01_0000_train_s{seed}",
+                "dataset": {
+                    "name": dataset,
+                    "content_hash": "h",
+                    "split": "development",
+                    "first_scene_seed": 0,
+                    "scene_count": 4,
+                },
+                "model": {"checkpoint": "checkpoint.pt", "epoch": 30 + seed},
+            },
+        )
+        evaluations.append(name)
+    rrt = "2026-01-01_0200_evaluation_rrt_connect"
+    write_run(runs, rrt, {"queries": {"success_rate": 0.75}})
+    write_config(
+        runs / rrt,
+        {"evaluation": {"first_scene_seed": rrt_first_seed, "scene_count": 4}, **SCENE_CONFIGS},
+    )
+    queries = [{"scene_seed": seed, "success": seed != 3} for seed in range(4)]
+    (runs / rrt / "queries.jsonl").write_text(
+        "".join(json.dumps(query) + "\n" for query in queries), encoding="utf-8"
+    )
+    return runs, data, rrt, evaluations
+
+
+def test_model_evaluations_are_summarized_with_the_caps_against_the_rrt_run(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    runs, data, rrt, evaluations = write_evaluations(tmp_path)
+
+    code = script.main(
+        [
+            *("--name", "summary", "--runs-dir", str(runs), "--data-dir", str(data)),
+            *("--evaluations", "ood_base", rrt, *evaluations),
+        ]
+    )
+
+    assert code == 0
+    (run,) = runs.glob("*_summary")
+    metrics = json.loads((run / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["settings"] == {}
+    group = metrics["evaluations"]["ood_base"]
+    assert group["caps"] == {
+        "scenes": 4,
+        "without_an_expert_path": 2,
+        "without_an_expert_path_seeds": [2, 3],
+        "solved_by_rrt_without_an_expert_path": 1,
+        "solved_by_rrt_without_an_expert_path_seeds": [2],
+        "model_cap": 0.5,
+        "rrt_success_rate": 0.75,
+        "rrt_git": {"commit": COMMIT, "clean": True},
+    }
+    model = group["models"][0]
+    assert model["evaluation_run"] == evaluations[0]
+    assert model["training_run"] == "2026-01-01_0000_train_s0"
+    assert (model["any_of_n_of_all_scenes"], model["any_of_n"]) == (0.5, 1.0)
+    assert (model["coverage_left"], model["coverage_under"]) == (0.5, None)
+    assert model["share_of_samples_with_a_link_through_the_box"] == 0.25
+    assert model["failures"]["margin_only_share_without_a_link_through"] == 0.25
+    assert model["git"] == {"commit": COMMIT, "clean": True}
+    summary = group["summary"]["any_of_n_of_all_scenes"]
+    assert summary["values"] == [0.5, 0.25]
+    assert summary["spread"] == 0.25
+    assert "coverage_under" not in group["summary"]
+    config = yaml.safe_load((run / "config.yaml").read_text(encoding="utf-8"))
+    assert config["evaluations"]["ood_base"] == {"rrt_run": rrt, "evaluation_runs": evaluations}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("rrt_seeds", "scene seeds"),
+        ("rrt_scenes", "another scenes config"),
+        ("other_split", "not on the same split"),
+        ("missing_query", "no query for the scenes"),
+    ],
+)
+def test_evaluations_that_do_not_match_their_rrt_run_leave_no_run(
+    script: ModuleType,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    change: str,
+    message: str,
+) -> None:
+    runs, data, rrt, evaluations = write_evaluations(
+        tmp_path,
+        without=(2, 9) if change == "missing_query" else (2, 3),
+        rrt_first_seed=1 if change == "rrt_seeds" else 0,
+    )
+    if change == "rrt_scenes":
+        write_config(
+            runs / rrt,
+            {
+                "evaluation": {"first_scene_seed": 0, "scene_count": 4},
+                **SCENE_CONFIGS,
+                "scenes": {"obstacle": "train"},
+            },
+        )
+    if change == "other_split":
+        path = runs / evaluations[1] / "config.yaml"
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        config["dataset"]["split"] = "test"
+        write_config(runs / evaluations[1], config)
+    before = sorted(runs.iterdir())
+
+    code = script.main(
+        [
+            *("--name", "summary", "--runs-dir", str(runs), "--data-dir", str(data)),
+            *("--evaluations", "ood_base", rrt, *evaluations),
+        ]
+    )
+
+    assert code == 1
+    assert sorted(runs.iterdir()) == before
+    assert message in caplog.text
+
+
 @pytest.mark.parametrize(
     "settings",
     [
         [["k5", "2026-01-01_0000_missing"]],
         [["k5"]],
         [["k5", "2026-01-01_0000_k5_s0"], ["k5", "2026-01-01_0000_k5_s0"]],
+        [],
     ],
-    ids=["missing run", "no run", "same name twice"],
+    ids=["missing run", "no run", "same name twice", "nothing to summarize"],
 )
 def test_unreadable_settings_leave_no_run(
     script: ModuleType, tmp_path: Path, settings: list[list[str]]

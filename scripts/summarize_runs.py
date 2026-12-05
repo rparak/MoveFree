@@ -25,6 +25,23 @@ of the paths that fail at the box, the share with a link through it; and of
 those without a link through it, the share that does not touch the box and
 fails only on the safety margin of the checker.
 
+With ``--evaluations`` it also reads finished runs of
+``scripts/evaluate_model.py`` that judged models on one split of one dataset,
+for example a development set of OOD scenes, together with the evaluation run
+of RRT-Connect (``scripts/evaluate.py``) on the same scenes: the same scene
+config, robot and collision checker as the dataset, and the same scene seeds as
+the split. It stores, per group of evaluation runs:
+
+* ``models``: one row per evaluation run: the any-of-N rate over all scenes of
+  the split (a scene where the expert found no path fails), the rates on the
+  judged scenes (any of N, per sample, class coverage and the coverage of every
+  class), the share of the samples with a link through the box, the failure
+  reasons as above, and the git state of the run;
+* ``caps``: the scenes of the split, those where the expert found no path and
+  which of them RRT-Connect solved in its run, the cap of the model (the share
+  of the scenes with an expert path) next to the success rate of RRT-Connect;
+* ``summary``: as for a setting.
+
 The numbers of the docs are quoted from this run, not from the scratch tables
 of a session. A run whose work tree was not clean is reported, not refused.
 
@@ -32,6 +49,8 @@ Usage:
     python scripts/summarize_runs.py --name summary_paths_per_scene
         --setting k5 2026-12-04_2027_paths_k5_s0 2026-12-04_2128_paths_k5_s1 ...
         --setting k10 ...
+        --evaluations ood_place_base 2026-12-05_1913_evaluation_ood_place_rrt_connect
+            2026-12-05_1232_evaluation_cvae_ood_place_k20_base_s0 ...
 """
 
 from __future__ import annotations
@@ -46,11 +65,18 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from movefree.bench.runs import METRICS_FILE, RunError, create_run, stored_git_state, write_json
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNS_DIR = REPO_ROOT / "runs"
+DATA_DIR = REPO_ROOT / "data"
+CONFIG_FILE = "config.yaml"
+QUERIES_FILE = "queries.jsonl"
 CLASSES = ("left", "right", "over", "under")
+# What the dataset of the model evaluations and the RRT run must share.
+SAME_SCENES = ("scenes", "robot", "collision")
 logger = logging.getLogger("summarize_runs")
 
 
@@ -64,6 +90,14 @@ def _read_metrics(run_dir: Path) -> dict[str, Any]:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as err:
         raise SummaryError(f"cannot read the metrics of {run_dir.name}: {err}") from err
+
+
+def _read_config(directory: Path) -> dict[str, Any]:
+    path = directory / CONFIG_FILE
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as err:
+        raise SummaryError(f"cannot read the config of {directory.name}: {err}") from err
 
 
 def _git(run_dir: Path) -> dict[str, Any]:
@@ -234,6 +268,172 @@ def read_setting(tuning_runs: Sequence[str], runs_dir: Path) -> dict[str, Any]:
     return {"tuning_runs": list(tuning_runs), "models": rows, "summary": summarize_setting(rows)}
 
 
+def evaluation_row(metrics: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
+    """Everything that is summarized of one run of ``scripts/evaluate_model.py``.
+
+    Args:
+        metrics: The ``metrics.json`` of the run.
+        config: The ``config.yaml`` of the run.
+
+    Returns:
+        The training run, the checkpoint and its epoch, the any-of-N rate over
+        all scenes of the split, the rates on the judged scenes, the coverage
+        of every class that the expert found there, the share of the samples
+        with a link through the box and the failure reasons
+        (``failure_record``).
+    """
+    judged = metrics["judged_scenes"]
+    failures = metrics["failures"]
+    row: dict[str, Any] = {
+        "training_run": config["training_run"],
+        "checkpoint": config["model"]["checkpoint"],
+        "epoch": config["model"]["epoch"],
+        "any_of_n_of_all_scenes": metrics["any_of_n_success_of_all_scenes"]["rate"],
+        "any_of_n": judged["any_of_n_success"]["rate"],
+        "per_sample": judged["per_sample_success"]["rate"],
+        "class_coverage": judged["class_coverage"]["rate"],
+    }
+    for name in CLASSES:
+        coverage = judged["classes"].get(name, {}).get("coverage")
+        row[f"coverage_{name}"] = coverage["rate"] if coverage else None
+    row["share_of_samples_with_a_link_through_the_box"] = _share(
+        failures["obstacle"]["link_through_obstacle"], failures["paths"]
+    )
+    row["failures"] = failure_record(failures)
+    return row
+
+
+def rrt_successes(rrt_run: Path) -> dict[int, bool]:
+    """Whether RRT-Connect solved each scene of its evaluation run, by scene seed.
+
+    Args:
+        rrt_run: Folder of a finished run of ``scripts/evaluate.py``.
+
+    Returns:
+        The verdict of every query of the run, warm-up queries included.
+
+    Raises:
+        SummaryError: If its queries cannot be read.
+    """
+    try:
+        lines = (rrt_run / QUERIES_FILE).read_text(encoding="utf-8").splitlines()
+        queries = [json.loads(line) for line in lines if line.strip()]
+        return {int(query["scene_seed"]): bool(query["success"]) for query in queries}
+    except (OSError, ValueError, KeyError) as err:
+        raise SummaryError(f"cannot read the queries of {rrt_run.name}: {err}") from err
+
+
+def _check_same_scenes(
+    dataset: Mapping[str, Any], dataset_config: Mapping[str, Any], rrt_config: Mapping[str, Any]
+) -> None:
+    """Refuses an RRT run that was not run on the scenes of the split of the dataset."""
+    for key in SAME_SCENES:
+        if dataset_config[key] != rrt_config[key]:
+            raise SummaryError(f"the RRT run has another {key} config than {dataset['name']}")
+    evaluation = rrt_config["evaluation"]
+    rrt_seeds = (evaluation["first_scene_seed"], evaluation["scene_count"])
+    if rrt_seeds != (dataset["first_scene_seed"], dataset["scene_count"]):
+        raise SummaryError(
+            f"the RRT run has scene seeds {rrt_seeds}, the split {dataset['split']} of "
+            f"{dataset['name']} {(dataset['first_scene_seed'], dataset['scene_count'])}"
+        )
+
+
+def evaluation_caps(
+    scenes: Mapping[str, Any], rrt_solved: Mapping[int, bool], rrt_success_rate: float
+) -> dict[str, Any]:
+    """The caps of the model and of RRT-Connect on the scenes of a split.
+
+    Args:
+        scenes: ``scenes`` of the metrics of a run of
+            ``scripts/evaluate_model.py``.
+        rrt_solved: Whether RRT-Connect solved each scene, by scene seed.
+        rrt_success_rate: The success rate of the RRT run.
+
+    Returns:
+        The number of scenes, the seeds of those where the expert found no
+        path and of those of them that RRT-Connect solved, with their counts;
+        the cap of the model (the share of the scenes with an expert path) and
+        the success rate of RRT-Connect.
+
+    Raises:
+        SummaryError: If the RRT run has no query for one of these scenes.
+    """
+    without = [int(seed) for seed in scenes["without_an_expert_path"]]
+    missing = [seed for seed in without if seed not in rrt_solved]
+    if missing:
+        raise SummaryError(f"the RRT run has no query for the scenes {missing}")
+    solved = [seed for seed in without if rrt_solved[seed]]
+    count = scenes["of_the_split"]
+    return {
+        "scenes": count,
+        "without_an_expert_path": len(without),
+        "without_an_expert_path_seeds": without,
+        "solved_by_rrt_without_an_expert_path": len(solved),
+        "solved_by_rrt_without_an_expert_path_seeds": solved,
+        "model_cap": (count - len(without)) / count,
+        "rrt_success_rate": rrt_success_rate,
+    }
+
+
+def read_evaluations(
+    rrt_run: str, evaluation_runs: Sequence[str], runs_dir: Path, data_dir: Path
+) -> dict[str, Any]:
+    """Reads model evaluations on one split of one dataset with the RRT run on its scenes.
+
+    Args:
+        rrt_run: Folder name of a finished run of ``scripts/evaluate.py``.
+        evaluation_runs: Folder names of finished runs of
+            ``scripts/evaluate_model.py``, all on the same split of one dataset.
+        runs_dir: Directory of all runs.
+        data_dir: Directory of all datasets.
+
+    Returns:
+        ``rrt_run``, ``evaluation_runs``, ``caps``, ``models`` (one row per
+        evaluation run, with its name and git state) and ``summary``.
+
+    Raises:
+        SummaryError: If a run cannot be read, the runs are not on the same
+            split of one dataset, the RRT run is not on its scenes, or the
+            runs disagree on the scenes without an expert path.
+    """
+    rows = []
+    datasets = []
+    scenes = []
+    for name in evaluation_runs:
+        run_dir = runs_dir / name
+        metrics = _read_metrics(run_dir)
+        config = _read_config(run_dir)
+        row = {"evaluation_run": name, **evaluation_row(metrics, config), "git": _git(run_dir)}
+        rows.append(row)
+        datasets.append(config["dataset"])
+        scenes.append(metrics["scenes"])
+    keys = ("name", "content_hash", "split", "first_scene_seed", "scene_count")
+    if any(
+        {key: data[key] for key in keys} != {key: datasets[0][key] for key in keys}
+        for data in datasets[1:]
+    ):
+        raise SummaryError(f"{list(evaluation_runs)} are not on the same split of one dataset")
+    if any(
+        found["without_an_expert_path"] != scenes[0]["without_an_expert_path"]
+        for found in scenes[1:]
+    ):
+        raise SummaryError(f"{list(evaluation_runs)} disagree on the scenes without a path")
+    rrt_dir = runs_dir / rrt_run
+    rrt_config = _read_config(rrt_dir)
+    _check_same_scenes(datasets[0], _read_config(data_dir / datasets[0]["name"]), rrt_config)
+    rrt_success_rate = _read_metrics(rrt_dir)["queries"]["success_rate"]
+    caps = evaluation_caps(scenes[0], rrt_successes(rrt_dir), rrt_success_rate)
+    caps["rrt_git"] = _git(rrt_dir)
+    return {
+        "rrt_run": rrt_run,
+        "evaluation_runs": list(evaluation_runs),
+        "caps": caps,
+        "models": rows,
+        "summary": summarize_setting(rows),
+    }
+
+
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--name", required=True, help="name of the run, e.g. summary_paths")
@@ -241,12 +441,26 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         "--setting",
         nargs="+",
         action="append",
-        required=True,
+        default=[],
         metavar=("NAME", "TUNING_RUN"),
         help="a setting: its name, then the folder names of its tuning runs",
     )
     parser.add_argument(
+        "--evaluations",
+        nargs="+",
+        action="append",
+        default=[],
+        metavar=("NAME", "RRT_RUN"),
+        help=(
+            "model evaluations on one dataset split: a name, the RRT run on its scenes, "
+            "then the folder names of the runs of scripts/evaluate_model.py"
+        ),
+    )
+    parser.add_argument(
         "--runs-dir", type=Path, default=RUNS_DIR, help="directory of all runs (default: runs/)"
+    )
+    parser.add_argument(
+        "--data-dir", type=Path, default=DATA_DIR, help="directory of all datasets (default: data/)"
     )
     return parser.parse_args(argv)
 
@@ -263,21 +477,47 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_arguments(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
-        names = [name for name, *_ in args.setting]
+        if not args.setting and not args.evaluations:
+            raise SummaryError("give at least one --setting or --evaluations")
+        names = [name for name, *_ in args.setting + args.evaluations]
         if any(not runs for _, *runs in args.setting):
             raise SummaryError("every --setting needs a name and at least one tuning run")
+        if any(not runs[1:] for _, *runs in args.evaluations):
+            raise SummaryError("every --evaluations needs a name, an RRT run and an evaluation run")
         if len(set(names)) != len(names):
             raise SummaryError(f"the names of the settings must differ, got {names}")
         settings = {name: read_setting(runs, args.runs_dir) for name, *runs in args.setting}
+        evaluations = {
+            name: read_evaluations(rrt, runs, args.runs_dir, args.data_dir)
+            for name, rrt, *runs in args.evaluations
+        }
         config = {
             "script": Path(__file__).name,
             "settings": {name: runs for name, *runs in args.setting},
+            "evaluations": {
+                name: {"rrt_run": rrt, "evaluation_runs": runs}
+                for name, rrt, *runs in args.evaluations
+            },
         }
         run_dir = create_run(args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT)
     except (KeyError, RunError, SummaryError) as err:
         logger.error("error: %s", err if not isinstance(err, KeyError) else f"missing {err}")
         return 1
-    write_json(run_dir / METRICS_FILE, {"settings": settings})
+    write_json(run_dir / METRICS_FILE, {"settings": settings, "evaluations": evaluations})
+    for name, group in evaluations.items():
+        caps = group["caps"]
+        logger.info(
+            "%s: %d models, any-of-N of all scenes %.3f (spread %.3f); model cap %.3f, "
+            "RRT %.3f; %d scenes without an expert path, %d of them solved by RRT",
+            name,
+            len(group["models"]),
+            group["summary"]["any_of_n_of_all_scenes"]["mean"],
+            group["summary"]["any_of_n_of_all_scenes"]["spread"],
+            caps["model_cap"],
+            caps["rrt_success_rate"],
+            caps["without_an_expert_path"],
+            caps["solved_by_rrt_without_an_expert_path"],
+        )
     for name, setting in settings.items():
         summary = setting["summary"]
         logger.info(
