@@ -1,0 +1,30 @@
+# The end of phase 3 (docs/DECISIONS.md, 2026-12-05): the learning curve over
+# scenes on development_v2, 10,000 training scenes (the lowest seeds) with the
+# paths of their first 20 planner seeds, training seed 2.
+# The CVAE with the defaults of step 6 and the base encoding.
+# Every size trains for the about 234,000 optimizer steps of 20,000 scenes at
+# 75 epochs; the warm-up of the KL weight and the validation interval scale
+# with the epochs, so that every run has 25 validation passes. Selected by any
+# of 8 on the 300 validation scenes with the lowest seeds, not before the end
+# of the warm-up, and reported on the other 700.
+# One file per setting and seed, so that a failed run does not stop the next one.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/scene_curve/cvae_scenes10000_s2.yaml
+#   --name curve_cvae_scenes10000_s2
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+
+fixed:
+  # Generated from configs/datasets/development_v2.yaml.
+  - {key: data.dataset, value: 2026-12-04_1436_development_v2}
+  - {key: validation.scenes, value: 300}
+  - {key: data.planner_seeds, value: 20}
+  - {key: data.train_scene_fraction, value: 0.5}
+  - {key: optimization.epochs, value: 150}
+  - {key: cvae.beta_warmup_epochs, value: 26}
+  - {key: validation.every_epochs, value: 6}
+
+grid: []
+
+seeds: [2]

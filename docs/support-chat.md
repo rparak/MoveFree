@@ -246,3 +246,5 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-05 – tool_frame stays a switch, off by default
 - 2026-12-05 – Trajectories below the margin and the load of the machine: one change in phase 4
 - 2026-12-05 – The rest of phase 3; the model of the final training is selected on 300 validation scenes, after the warm-up
+- 2026-12-05 – The learning curve over scenes decides the size of the final training set; the final training keeps the optimizer steps of the curve
+- 2026-12-05 – MuJoCo stays at 4.0.1 for this project

@@ -141,7 +141,10 @@ def test_shipped_tuning_configs_name_configs_that_exist(repo_root: Path) -> None
 
 def test_tuning_configs_of_stored_runs_still_select_from_the_first_pass(repo_root: Path) -> None:
     configs = repo_root / "configs"
-    shipped = sorted((configs / "tuning").rglob("*.yaml"))
+    # The configs of the end of phase 3 are the first ones to wait for the warm-up.
+    shipped = sorted(
+        file for file in (configs / "tuning").rglob("*.yaml") if file.parent.name != "scene_curve"
+    )
     base = {name: load_yaml(configs / "training" / name) for name in ("cvae.yaml", "mse.yaml")}
 
     # The shipped models wait for the end of the warm-up (docs/DECISIONS.md, 2026-12-05);
@@ -265,3 +268,40 @@ def test_encodings_at_k20_differ_from_the_base_runs_in_what_the_model_is_shown(
             assert training == dataclasses.replace(
                 base, data=dataclasses.replace(base.data, **change)
             ), kind
+
+
+def test_scene_curve_trains_every_size_for_equal_steps_and_selects_after_the_warm_up(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+    files = sorted((configs / "tuning" / "scene_curve").glob("*.yaml"))
+    trainings = {}
+    for file in files:
+        config = load_config(file, TuningConfig)
+        (setting,) = expand_settings(load_yaml(configs / config.base), config, file.name)
+        trainings[file.stem] = setting.training
+
+    # The chain that the owner set on 2026-12-05: 20,000 scenes with seeds 0-2 and the
+    # MSE baseline with seed 0, 10,000 scenes with seeds 0-2, 5,000 scenes with seed 0.
+    assert sorted(trainings) == sorted(
+        [f"cvae_scenes20000_s{seed}" for seed in range(3)]
+        + ["mse_scenes20000_s0", "cvae_scenes5000_s0"]
+        + [f"cvae_scenes10000_s{seed}" for seed in range(3)]
+    )
+    for name, training in trainings.items():
+        scenes = int(name.split("scenes")[1].split("_")[0])
+        assert training.data.dataset == "2026-12-04_1436_development_v2"
+        assert training.data.planner_seeds == 20
+        assert training.data.train_scene_fraction * 20_000 == scenes
+        # The optimizer steps of 20,000 scenes at 75 epochs, and 25 validation passes.
+        assert training.optimization.epochs * training.data.train_scene_fraction == 75
+        assert training.optimization.epochs // training.validation.every_epochs == 25
+        assert training.validation.scenes == 300
+        assert training.validation.selection_start == "after_warmup"
+        assert training.seed == int(name[-1])
+        if training.cvae is not None:
+            assert training.cvae.beta_warmup_epochs * training.data.train_scene_fraction == 13
+    # The baseline is the CVAE of the same scenes but for the model.
+    cvae, mse = trainings["cvae_scenes20000_s0"], trainings["mse_scenes20000_s0"]
+    assert mse.model == "mse" and mse.cvae is None
+    assert to_data(mse) == to_data(cvae) | {"model": "mse", "cvae": None}

@@ -764,3 +764,34 @@ Log of project decisions with their rationale. Newest entries at the bottom.
   - `docs/PROGRESS.md` lists the three items under "Next step". The final dataset is not generated before the learning curve.
   - That the model fluctuates between epochs is in `docs/BACKLOG.md`, with a decaying learning rate or an average of checkpoints as remedies. The learning rate is out of scope now.
   - The runs of phase 3 so far keep their selection on 100 scenes.
+
+## 2026-12-05 – The learning curve over scenes decides the size of the final training set; the final training keeps the optimizer steps of the curve
+- **Decision:**
+  1. **One overnight chain on `development_v2`** (k = 20, all paths, base encoding, the defaults of step 6; `configs/tuning/scene_curve/`, one file per run), in this order:
+     - the CVAE on 20,000 training scenes with seeds 0, 1 and 2;
+     - the MSE baseline on the same scenes with seed 0, for C4;
+     - the CVAE on 10,000 scenes with seeds 0, 1 and 2;
+     - the CVAE on 5,000 scenes with seed 0.
+
+     Every run has the about 234,000 optimizer steps of 20,000 scenes at 75 epochs: 75, 150 and 300 epochs. The warm-up of the KL weight scales with them (13, 26, 52 epochs), and so does the validation interval (3, 6, 12 epochs), for 25 passes. The model is selected by any of 8 on the 300 validation scenes with the lowest seeds, not before the end of the warm-up (`validation.selection_start: after_warmup`). It is reported on the other 700.
+  2. **The rule, fixed before the runs:** if any of 8 on the 700 report scenes rises from 10,000 to 20,000 scenes by at least 2 points, in the mean of the three seeds, and by more than the spread of the seeds, the final training set has 40,000 scenes. Otherwise it has 20,000. Per sample (C4) is reported next to it and does not decide.
+  3. **The final training keeps the optimizer steps of the curve,** about 234,000:
+     - 20,000 scenes train for 75 epochs, with a warm-up of 13 and a pass every 3;
+     - 40,000 scenes train for about 37 to 38 epochs, with the warm-up and the validation interval scaled the same way. The exact numbers are set with the final configs.
+- **Rationale:** decided by the owner on the session's proposal.
+  - At equal epochs a small set would get only a fraction of the steps, and its point would measure undertraining. More scenes would also mean longer training, which step 6 found to be a separate cause.
+  - The budget is not tight at 20,000 scenes: the k = 20 models were selected at epochs 48 to 51 of 75.
+  - The runs of 2,500 and 1,250 scenes and OOD evaluations of the curve models were proposed as interesting only and dropped. Seeds 1 and 2 of the baseline and of 5,000 scenes were dropped too.
+- **Alternatives considered:** equal epochs at every size; all five sizes with three seeds; the final training at 75 epochs for every size, twice the steps at 40,000 scenes.
+- **Consequences:**
+  - **The chain** takes about 8 hours. Every target check runs once with the code of `52d250a`: about 1 h 46 for 20,000 scenes (with the validation paths), 53 min for 10,000 and 26 min for 5,000. The baseline reuses the check of 20,000 scenes.
+  - **The 20,000-scene runs are the new reference** under the final selection rule. The numbers of step 7 (selected on 100 scenes, reported on 900) are not compared with them one to one.
+  - **The final runs** (dataset with 20 planner seeds, 1,000 validation and 1,000 test scenes; three seeds each of the CVAE and the baseline; estimates from the stored runs):
+    - 20,000 scenes: about 10 hours. The dataset takes about 5.5 h, the target check about 1 h 50, the training about 3 h.
+    - 40,000 scenes: about 17 to 18 hours, two nights. The dataset takes about 10.5 h and the target check about 3 h 40. The training is about 3 h 20 at equal steps; only the analysis grows with the paths.
+
+## 2026-12-05 – MuJoCo stays at 4.0.1 for this project
+- **Decision:** MoveFree stays on MuJoCo 4.0.1 (`mujoco==4.0.1`) up to the end of phase 5. Whether to upgrade to 4.1 is asked after phase 5 (`docs/BACKLOG.md`).
+- **Rationale:** decided by the owner. MuJoCo 4.1 changed `mj_geomDistance` for a capsule through a box, which the collision checker works around and which two of its tests pin (`docs/DECISIONS.md`, 2026-11-30 and 2026-12-01). Every stored survey, dataset and run was made with 4.0.1, and the results of the compared methods must come from one version.
+- **Alternatives considered:** upgrading before the final dataset, as `docs/BACKLOG.md` proposed until now.
+- **Consequences:** this replaces the revisit point "before the final dataset" of the BACKLOG entries "Upgrade to MuJoCo 4.1" and "Report the capsule-through-box distance issue to MuJoCo"; both are now revisited after phase 5. The final dataset is made with 4.0.1.
