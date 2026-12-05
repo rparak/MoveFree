@@ -220,3 +220,30 @@ def test_paths_per_scene_compare_settings_at_equal_steps_warm_up_and_passes(
             trainings["k5_s0"].data, planner_seeds=20, train_scene_fraction=0.25
         ),
     )
+
+
+def test_encodings_at_k20_differ_from_the_base_runs_in_what_the_model_is_shown(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+
+    def training_of(file: Path) -> object:
+        config = load_config(file, TuningConfig)
+        (setting,) = expand_settings(load_yaml(configs / config.base), config, file.name)
+        return setting.training
+
+    files = sorted((configs / "tuning" / "encodings_k20").glob("*.yaml"))
+    assert [file.stem for file in files] == [
+        f"{kind}_s{seed}" for kind in ("no_box", "tool_frame") for seed in range(3)
+    ]
+    for seed in range(3):
+        # The base runs of item 4 are the runs of k = 20 of the measurement.
+        base = training_of(configs / "tuning" / "paths_per_scene" / f"k20_s{seed}.yaml")
+        for kind, change in (
+            ("tool_frame", {"encoding": "tool_frame"}),
+            ("no_box", {"hide_obstacles": True}),
+        ):
+            training = training_of(configs / "tuning" / "encodings_k20" / f"{kind}_s{seed}.yaml")
+            assert training == dataclasses.replace(
+                base, data=dataclasses.replace(base.data, **change)
+            ), kind
