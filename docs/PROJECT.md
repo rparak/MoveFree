@@ -23,9 +23,11 @@ The project is successful when the following targets are met on the in-distribut
 | --- | --- | --- |
 | C1 | IL-Hybrid success rate | ≥ 99 % of the RRT-Connect success rate |
 | C2 | IL-Hybrid planning time | median ≥ 5× lower than RRT-Connect |
-| C3 | Pure IL success rate | ≥ 80 % collision-free paths that reach the goal |
+| C3 | Pure IL success rate | ≥ 80 % of queries with a collision-free path that reaches the goal, with N candidates (N fixed in phase 4 before the final evaluation) |
 | C4 | CVAE vs. MSE | CVAE has a higher success rate and covers more homotopy classes |
 | C5 | Reproducibility | every reported number can be regenerated from a stored config, seed and dataset version |
+
+C4 compares the models at n = 1: the per-sample success rate of the CVAE against that of the MSE baseline, with the class coverage of the CVAE samples (`docs/DECISIONS.md`, 2026-12-03 and 2026-12-05).
 
 ## Scope
 
@@ -150,7 +152,7 @@ The benchmark script is written together with the expert in phase 2 and reused f
 
 | Scene set | Size | Use |
 | --- | --- | --- |
-| Development test set | 200 scenes | fast iteration during development |
+| Development test set | 1,000 scenes (`development_v2`; 200 before phase 3, step 7) | fast iteration during development |
 | Final test set | ~1,000 scenes | final results and success criteria |
 | OOD sets | "OOD size and yaw" and "OOD place", ~1,000 scenes each (their sizes are set with the final sets) | generalization, in the size and yaw of the box and in its place apart |
 

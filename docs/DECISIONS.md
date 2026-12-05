@@ -698,3 +698,69 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** decided by the owner. The method that is timed is the method whose success is measured: IL plans with N candidates and a check, so its success is that of a query, not of one sample. Choosing N on validation scenes and fixing it before the final evaluation keeps the test scenes out of every choice.
 - **Alternatives considered:** C3 on single samples (the per-sample rate), which is the rate of a method with N = 1 that `docs/PROJECT.md` does not time.
 - **Consequences:** the any-of-8 rates of phase 3 are what pure IL with N = 8 reaches on development scenes, without the choice of the shortest candidate, which does not change whether a query succeeds. Nothing else in `docs/PROJECT.md` changes.
+
+## 2026-12-05 – A model is judged on the OOD sets through datasets with expert paths, until phase 4
+- **Decision:** until the learned methods join `scripts/evaluate.py` in phase 4, a model is judged on the OOD sets with `scripts/evaluate_model.py` on two datasets with expert paths: `configs/datasets/ood_size_yaw_development.yaml` and `configs/datasets/ood_place_development.yaml`, the scenes of the OOD surveys (seeds 0–999), 5 planner seeds, expert margin 0.02 m. Every sample is judged by the judge of the benchmark at 0.01 m (`movefree.learning.Validator`). The expert paths only give the homotopy classes that the class coverage is measured against. A scene where the expert found no path counts as a failure of the model. Every OOD evaluation of a model reports two numbers next to its rates: how many of those scenes RRT-Connect solves at 0.01 m, and the cap of the model (the scenes with an expert path, of 1,000) next to the success rate of RRT-Connect. `scripts/summarize_runs.py --evaluations` records both against the RRT-Connect run on the same scenes, with both caps over all scenes of the split. It refuses:
+  - a run of another method;
+  - an RRT run with other scene, robot or collision configs or other scene seeds than the dataset;
+  - a model evaluation judged with another robot or collision config than the RRT run.
+
+  `scripts/evaluate_model.py` refuses a dataset whose evaluation margin is not the safety margin of the model.
+- **Rationale:** decided by the owner. The analysis of a model needs a dataset split; the OOD sets of the evaluation are plain scene sets. A dataset with expert paths gives the classes without changing the library. Since the expert plans at 0.02 m and the benchmark at 0.01 m, the expert can leave a scene without a path that RRT-Connect solves, and the report has to show this.
+- **Alternatives considered:** judging the models on the plain scene sets without class coverage, which needs a change of the library before phase 4; leaving the scenes without an expert path out of the rate.
+- **Consequences:** "OOD size and yaw": the expert left 13 scenes without a path. RRT-Connect solves 6 of them (planner seed 0); the other 7 are the unsolved scenes of the survey. The cap of a model is 98.7 % against 99.3 % for RRT-Connect. "OOD place": none, both caps 100 % (`runs/2026-12-05_1956_summary_item_4`). These development numbers are no OOD results of the evaluation protocol; those come from `scripts/evaluate.py` in phase 4 and later.
+
+## 2026-12-05 – The main tree stays untouched while a chain of runs is running
+- **Decision:** while the owner runs a chain of stored runs from the main checkout, the session changes no file in the main tree, not even for a moment, until the owner says that the runs have finished. Work that cannot wait goes into the scratchpad or a separate worktree. If a file was changed by mistake, the session restores it at once and names the runs that could have started while the tree differed from its commit.
+- **Rationale:** decided by the owner during the chain of item 4 of step 7. Every run records the commit and whether the work tree differs from it at its start, and a stored run must come from a clean tree. The key of the target-check cache also holds a fingerprint of the code of `src/movefree`.
+- **Alternatives considered:** editing only files that no run reads, such as the docs; this still marks a run as made from a modified tree.
+- **Consequences:** no file of the main tree was changed during the chain of item 4. All its runs, the OOD datasets and the RRT-Connect runs record `3762d5a` with a clean tree. The summary run and the analyses after the last epoch record `c01dbc1` with a clean tree. The rule extends "The reviewer never edits the main tree" (2026-12-04) to the session.
+
+## 2026-12-05 – tool_frame stays a switch, off by default
+- **Decision:** the `tool_frame` encoding stays a switch that is not the default, as decided after step 6 (2026-12-04, "The defaults of both models after step 6"); `base` stays the default.
+- **Rationale:** decided by the owner on item 4 of step 7 (`runs/2026-12-05_1956_summary_item_4`, `c01dbc1`; k = 20, three training seeds each; mean with the spread of the seeds). On no set does `tool_frame` differ from `base` in any of 8 by more than the spread of the seeds:
+  - the 900 report scenes of `development_v2`: 79.6 % (4.2) against 80.9 % (5.9);
+  - "OOD size and yaw": 45.3 % (8.4) against 42.9 % (13.1);
+  - "OOD place": 61.2 % (3.8) against 60.6 % (1.0).
+
+  Per sample it is 42.5 % against 43.0 % on the report scenes. Only on "OOD place" does it lie above base in every seed: 28.3–31.4 % against 25.2–27.2 %. The difference in the box swap of step 6 is gone: with the box of another scene any of 8 drops by 46.1 points with `tool_frame` and by 46.6 with `base`.
+- **Alternatives considered:** `tool_frame` as the default.
+- **Consequences:** the final training uses `base`. The no-box control of the same runs is 29 points below `base` on the report scenes (51.9 % (8.3)), 37 points on "OOD size and yaw" and 48 points on "OOD place": with the box along the whole motion the model reads the box.
+
+## 2026-12-05 – Trajectories below the margin and the load of the machine: one change in phase 4
+- **Decision:**
+  1. **The 4 timed trajectories that come closer to the box than 0.01 m** are a known issue now, with their seeds and distances in `docs/PROGRESS.md`. They come from the RRT-Connect runs of step 7: development test seeds 61225 and 61291, "OOD place" seeds 285 and 871, at 0.009939 to 0.009994 m, while their paths keep at least 0.010006 m. In phase 4, before any final evaluation, the session finds why the recheck of the spline passes them, comparing the step size of the recheck with the time step of the evaluation's check, and proposes a fix.
+  2. **The RRT-Connect times of step 7 are recorded as development times with the load not recorded.** In phase 4, before any time is used for C2, `scripts/evaluate.py` stores the load average of the machine at the start and at the end of a run.
+
+  Both items are one change, reviewed together.
+- **Rationale:** decided by the owner. The timing protocol of `docs/PROJECT.md` asks for the load to be noted with every reported time, and `scripts/evaluate.py` does not record it. A trajectory below the margin passes as a success because success is judged on the path. The evaluation then says something that its own check of the trajectory contradicts.
+- **Alternatives considered:** fixing the recheck now, in phase 3; noting the load by hand.
+- **Consequences:** the runs `runs/2026-12-05_1852_evaluation_development_v2_rrt_connect`, `runs/2026-12-05_1901_evaluation_ood_size_yaw_rrt_connect` and `runs/2026-12-05_1913_evaluation_ood_place_rrt_connect` are not used for C2. Whether a query whose trajectory fails the check counts as a success is decided with the fix.
+
+## 2026-12-05 – The rest of phase 3; the model of the final training is selected on 300 validation scenes, after the warm-up
+- **Decision:**
+  1. **The model of the final training is selected on validation scenes, by any of 8,** as before. It uses 300 selection scenes of the final validation split instead of 100, and no model is selected before the warm-up of the KL weight has ended.
+  2. **"The model after the last epoch" is dropped as a selection rule only.** `checkpoint_last.pt` and `scripts/analyze_model.py --checkpoint last` stay as a diagnostic.
+  3. **No selection before the end of the warm-up needs library code:** the training loop of today compares every validation pass (`movefree.learning.training`). It is one reviewed change in the work of the end of phase 3, not in the commit of step 7. The 300 selection scenes are a value of the training config (`validation.scenes`).
+  4. **Open for the end of phase 3:**
+     - the MSE baseline on `development_v2`, for C4;
+     - a learning curve over scenes on the new distribution, before the size of the final dataset is decided;
+     - the change of the selection above.
+- **Rationale:** decided by the owner on the analyses of the three base models of k = 20 after their last epoch, on the 900 report scenes (`runs/2026-12-05_1957_analysis_last_paths_k20_s0_base_s0`, `runs/2026-12-05_2012_analysis_last_paths_k20_s1_base_s1`, `runs/2026-12-05_2028_analysis_last_paths_k20_s2_base_s2`; `c01dbc1`). Against the selected models:
+  - any of 8: 74.9 / 77.4 / 72.3 % against 84.4 / 78.6 / 79.7 % (mean 74.9 % against 80.9 %);
+  - per sample: 34.9 / 38.9 / 32.8 % against 47.1 / 41.7 / 40.2 % (35.5 % against 43.0 %);
+  - the last model is also worse on 700 training scenes: any of 8 79.9 % against 86.8 %.
+
+  The selected models are above the last ones in every seed, on scenes that the selection never saw. But the selection on 100 scenes is noisy:
+  - any of 8 moves by up to about 20 points between two passes;
+  - models were chosen inside the KL warm-up: the no-box controls of step 7 at epochs 6 to 9, and in the measurement of paths per scene one run of 5,000 scenes at epoch 30.
+
+  At equal training paths, more scenes were worth far more than more paths of a scene ("Paths per scene: k = 20 for item 4", 2026-12-05).
+- **Alternatives considered:**
+  - the model after the last epoch;
+  - selection on 100 scenes as before;
+  - last-epoch analyses of the six base and `tool_frame` models with their OOD evaluations (about 2 h 40 min, the session's proposal; the owner ran the three base models only).
+- **Consequences:**
+  - `docs/PROGRESS.md` lists the three items under "Next step". The final dataset is not generated before the learning curve.
+  - That the model fluctuates between epochs is in `docs/BACKLOG.md`, with a decaying learning rate or an average of checkpoints as remedies. The learning rate is out of scope now.
+  - The runs of phase 3 so far keep their selection on 100 scenes.
