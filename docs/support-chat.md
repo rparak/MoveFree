@@ -213,3 +213,5 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-04 – Two OOD sets: "OOD size and yaw" and "OOD place"
 - 2026-12-04 – The development sets of step 7, and how paths per scene are measured
 - 2026-12-04 – The measurement of paths per scene: equal optimizer steps, warm-up and validation passes
+- 2026-12-05 – Paths per scene: k = 20 for item 4, no dataset with 50 planner seeds
+- 2026-12-05 – C3 is measured on the method: pure IL with N candidates
