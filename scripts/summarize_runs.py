@@ -77,6 +77,9 @@ QUERIES_FILE = "queries.jsonl"
 CLASSES = ("left", "right", "over", "under")
 # What the dataset of the model evaluations and the RRT run must share.
 SAME_SCENES = ("scenes", "robot", "collision")
+# What every model evaluation and the RRT run must share: the robot and the judge.
+SAME_JUDGE = ("robot", "collision")
+RRT_METHOD = "rrt_connect"
 logger = logging.getLogger("summarize_runs")
 
 
@@ -327,6 +330,8 @@ def _check_same_scenes(
     dataset: Mapping[str, Any], dataset_config: Mapping[str, Any], rrt_config: Mapping[str, Any]
 ) -> None:
     """Refuses an RRT run that was not run on the scenes of the split of the dataset."""
+    if rrt_config["evaluation"]["method"] != RRT_METHOD:
+        raise SummaryError(f"the RRT run is a run of {rrt_config['evaluation']['method']}")
     for key in SAME_SCENES:
         if dataset_config[key] != rrt_config[key]:
             raise SummaryError(f"the RRT run has another {key} config than {dataset['name']}")
@@ -340,7 +345,7 @@ def _check_same_scenes(
 
 
 def evaluation_caps(
-    scenes: Mapping[str, Any], rrt_solved: Mapping[int, bool], rrt_success_rate: float
+    scenes: Mapping[str, Any], rrt_solved: Mapping[int, bool], first_scene_seed: int
 ) -> dict[str, Any]:
     """The caps of the model and of RRT-Connect on the scenes of a split.
 
@@ -348,23 +353,26 @@ def evaluation_caps(
         scenes: ``scenes`` of the metrics of a run of
             ``scripts/evaluate_model.py``.
         rrt_solved: Whether RRT-Connect solved each scene, by scene seed.
-        rrt_success_rate: The success rate of the RRT run.
+        first_scene_seed: The first scene seed of the split.
 
     Returns:
         The number of scenes, the seeds of those where the expert found no
         path and of those of them that RRT-Connect solved, with their counts;
         the cap of the model (the share of the scenes with an expert path) and
-        the success rate of RRT-Connect.
+        the success rate of RRT-Connect, both over all scenes of the split.
 
     Raises:
-        SummaryError: If the RRT run has no query for one of these scenes.
+        SummaryError: If the RRT run has no query for a scene of the split.
     """
-    without = [int(seed) for seed in scenes["without_an_expert_path"]]
-    missing = [seed for seed in without if seed not in rrt_solved]
+    count = scenes["of_the_split"]
+    split = range(first_scene_seed, first_scene_seed + count)
+    missing = [seed for seed in split if seed not in rrt_solved]
     if missing:
         raise SummaryError(f"the RRT run has no query for the scenes {missing}")
+    without = [int(seed) for seed in scenes["without_an_expert_path"]]
+    if any(seed not in split for seed in without):
+        raise SummaryError(f"scenes without an expert path outside the split: {without}")
     solved = [seed for seed in without if rrt_solved[seed]]
-    count = scenes["of_the_split"]
     return {
         "scenes": count,
         "without_an_expert_path": len(without),
@@ -372,7 +380,7 @@ def evaluation_caps(
         "solved_by_rrt_without_an_expert_path": len(solved),
         "solved_by_rrt_without_an_expert_path_seeds": solved,
         "model_cap": (count - len(without)) / count,
-        "rrt_success_rate": rrt_success_rate,
+        "rrt_success_rate": sum(rrt_solved[seed] for seed in split) / count,
     }
 
 
@@ -394,9 +402,13 @@ def read_evaluations(
 
     Raises:
         SummaryError: If a run cannot be read, the runs are not on the same
-            split of one dataset, the RRT run is not on its scenes, or the
-            runs disagree on the scenes without an expert path.
+            split of one dataset, the RRT run is not a run of RRT-Connect on
+            its scenes, a model was judged with another robot or collision
+            config than the RRT run, or the runs disagree on the scenes
+            without an expert path.
     """
+    rrt_dir = runs_dir / rrt_run
+    rrt_config = _read_config(rrt_dir)
     rows = []
     datasets = []
     scenes = []
@@ -404,6 +416,9 @@ def read_evaluations(
         run_dir = runs_dir / name
         metrics = _read_metrics(run_dir)
         config = _read_config(run_dir)
+        for key in SAME_JUDGE:
+            if config[key] != rrt_config[key]:
+                raise SummaryError(f"{name} has another {key} config than {rrt_run}")
         row = {"evaluation_run": name, **evaluation_row(metrics, config), "git": _git(run_dir)}
         rows.append(row)
         datasets.append(config["dataset"])
@@ -419,11 +434,9 @@ def read_evaluations(
         for found in scenes[1:]
     ):
         raise SummaryError(f"{list(evaluation_runs)} disagree on the scenes without a path")
-    rrt_dir = runs_dir / rrt_run
-    rrt_config = _read_config(rrt_dir)
     _check_same_scenes(datasets[0], _read_config(data_dir / datasets[0]["name"]), rrt_config)
-    rrt_success_rate = _read_metrics(rrt_dir)["queries"]["success_rate"]
-    caps = evaluation_caps(scenes[0], rrt_successes(rrt_dir), rrt_success_rate)
+    _read_metrics(rrt_dir)  # A finished run only.
+    caps = evaluation_caps(scenes[0], rrt_successes(rrt_dir), datasets[0]["first_scene_seed"])
     caps["rrt_git"] = _git(rrt_dir)
     return {
         "rrt_run": rrt_run,
@@ -450,10 +463,11 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         nargs="+",
         action="append",
         default=[],
-        metavar=("NAME", "RRT_RUN"),
+        metavar="ARG",
         help=(
-            "model evaluations on one dataset split: a name, the RRT run on its scenes, "
-            "then the folder names of the runs of scripts/evaluate_model.py"
+            "NAME RRT_RUN EVALUATION_RUN [EVALUATION_RUN ...]: model evaluations on one "
+            "dataset split: a name, the RRT-Connect run on its scenes, then the folder "
+            "names of the runs of scripts/evaluate_model.py"
         ),
     )
     parser.add_argument(
@@ -484,6 +498,9 @@ def main(argv: list[str] | None = None) -> int:
             raise SummaryError("every --setting needs a name and at least one tuning run")
         if any(not runs[1:] for _, *runs in args.evaluations):
             raise SummaryError("every --evaluations needs a name, an RRT run and an evaluation run")
+        groups = [runs for _, *runs in args.setting + args.evaluations]
+        if any(len(set(runs)) != len(runs) for runs in groups):
+            raise SummaryError("a run is named twice in one --setting or --evaluations")
         if len(set(names)) != len(names):
             raise SummaryError(f"the names of the settings must differ, got {names}")
         settings = {name: read_setting(runs, args.runs_dir) for name, *runs in args.setting}

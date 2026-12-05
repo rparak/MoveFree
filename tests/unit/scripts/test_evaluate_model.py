@@ -25,6 +25,19 @@ def test_scenes_of_a_split_are_those_that_its_manifest_records(script: ModuleTyp
         script.split_scene_seeds(manifest, "test")
 
 
+def test_scenes_of_a_split_are_counted_with_those_without_an_expert_path(
+    script: ModuleType,
+) -> None:
+    scene_seeds = np.arange(10, 14)
+    expert_scene_seeds = np.array([10, 10, 12, 13, 13, 13])
+
+    scenes = script.scenes_of_the_split(scene_seeds, expert_scene_seeds)
+
+    assert scenes == {"of_the_split": 4, "judged": 3, "without_an_expert_path": [11]}
+    with pytest.raises(AnalysisError, match="outside the split"):
+        script.scenes_of_the_split(scene_seeds, np.array([10, 14]))
+
+
 def test_scene_without_an_expert_path_counts_as_a_failure(script: ModuleType) -> None:
     rate = script.rate_over_all_scenes(3, 4, 0.95)
 

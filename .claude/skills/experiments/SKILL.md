@@ -41,12 +41,13 @@ git worktree remove --force <dir>   # afterwards
 | Clearance of a scene at start and goal (box, floor, robot itself) | 0.02 m | `endpoint_clearance`, `configs/scenes/*.yaml` |
 | Safety margin of evaluation, of the RRT-Connect baseline, of IL-Hybrid repair and fallback, and of scene surveys | 0.01 m | `configs/collision/checker.yaml` |
 | Safety margin of the expert that plans a dataset | 0.02 m, dataset generation only | `expert_safety_margin`, `configs/datasets/*.yaml` |
-| Development scenes | seeds 0-999 of `configs/scenes/train_middle.yaml` (the box at the middle of the motion, until phase 3, step 7); the development sets of `configs/scenes/train.yaml` are set in step 7 | |
-| Development split, by scene | train 0-699, validation 700-799, test 800-999; 5 planner seeds per scene | `configs/datasets/development.yaml` |
-| Development test set of the benchmark | the 200 scenes 800-999, planner seed 0 | `configs/evaluation/development.yaml` |
-| Final training, validation and test sets, and the final OOD set | scene seeds from 100,000 on | not generated yet |
+| Development scenes | `development_v2` on `configs/scenes/train.yaml`: train 40,000-59,999, validation 60,000-60,999 (100 to select, 900 to report), development test 61,000-61,999, 20 planner seeds; before phase 3, step 7, seeds 0-999 of `configs/scenes/train_middle.yaml` (the box at the middle of the motion) | `configs/datasets/development_v2.yaml` |
+| OOD development sets | seeds 0-999 of `configs/scenes/ood.yaml` ("OOD size and yaw") and `configs/scenes/ood_place.yaml` ("OOD place"); as datasets with expert paths (5 planner seeds) for judging a model, until phase 4 | `configs/evaluation/ood_*.yaml`, `configs/datasets/ood_*_development.yaml` |
+| Development split before step 7, by scene | train 0-699, validation 700-799, test 800-999; 5 planner seeds per scene | `configs/datasets/development.yaml` |
+| Development test set of the benchmark | the 1,000 scenes 61,000-61,999, planner seed 0 (before step 7: the 200 scenes 800-999 of `configs/evaluation/development.yaml`) | `configs/evaluation/development_v2.yaml` |
+| Final training, validation and test sets, and the final OOD sets | scene seeds from 100,000 on | not generated yet |
 
-- Develop on the development dataset and the 200-scene test set. The final sets are used for final results only, and they are generated once, on the owner's word.
+- Develop on `development_v2` and its 1,000-scene development test. The final sets are used for final results only, and they are generated once, on the owner's word.
 - A scene is a pure function of its seed, the scene config, the robot config and the collision config. Changing any of them changes the scenes: surveys, datasets and evaluation sets are then made again, and the old ones are marked superseded, not deleted.
 - Scenes that RRT-Connect does not solve and that are not proven unsolvable stay in the sets and count as failures of every method. Their number caps the success rate; report the cap with the result.
 

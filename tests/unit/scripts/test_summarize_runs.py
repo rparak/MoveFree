@@ -197,15 +197,15 @@ def write_evaluations(
                     "scene_count": 4,
                 },
                 "model": {"checkpoint": "checkpoint.pt", "epoch": 30 + seed},
+                "robot": SCENE_CONFIGS["robot"],
+                "collision": SCENE_CONFIGS["collision"],
             },
         )
         evaluations.append(name)
     rrt = "2026-01-01_0200_evaluation_rrt_connect"
     write_run(runs, rrt, {"queries": {"success_rate": 0.75}})
-    write_config(
-        runs / rrt,
-        {"evaluation": {"first_scene_seed": rrt_first_seed, "scene_count": 4}, **SCENE_CONFIGS},
-    )
+    evaluation = {"method": "rrt_connect", "first_scene_seed": rrt_first_seed, "scene_count": 4}
+    write_config(runs / rrt, {"evaluation": evaluation, **SCENE_CONFIGS})
     queries = [{"scene_seed": seed, "success": seed != 3} for seed in range(4)]
     (runs / rrt / "queries.jsonl").write_text(
         "".join(json.dumps(query) + "\n" for query in queries), encoding="utf-8"
@@ -256,13 +256,25 @@ def test_model_evaluations_are_summarized_with_the_caps_against_the_rrt_run(
     assert config["evaluations"]["ood_base"] == {"rrt_run": rrt, "evaluation_runs": evaluations}
 
 
+def change_config(run: Path, key: str, value: object) -> None:
+    """Sets one top-level entry of the stored config of a run."""
+    config = yaml.safe_load((run / "config.yaml").read_text(encoding="utf-8"))
+    config[key] = value
+    write_config(run, config)
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
         ("rrt_seeds", "scene seeds"),
         ("rrt_scenes", "another scenes config"),
+        ("rrt_method", "is a run of"),
+        ("model_collision", "another collision config"),
+        ("model_robot", "another robot config"),
         ("other_split", "not on the same split"),
+        ("disagree", "disagree on the scenes without a path"),
         ("missing_query", "no query for the scenes"),
+        ("without_outside_the_split", "outside the split"),
     ],
 )
 def test_evaluations_that_do_not_match_their_rrt_run_leave_no_run(
@@ -274,23 +286,28 @@ def test_evaluations_that_do_not_match_their_rrt_run_leave_no_run(
 ) -> None:
     runs, data, rrt, evaluations = write_evaluations(
         tmp_path,
-        without=(2, 9) if change == "missing_query" else (2, 3),
+        without=(2, 9) if change == "without_outside_the_split" else (2, 3),
         rrt_first_seed=1 if change == "rrt_seeds" else 0,
     )
     if change == "rrt_scenes":
-        write_config(
-            runs / rrt,
-            {
-                "evaluation": {"first_scene_seed": 0, "scene_count": 4},
-                **SCENE_CONFIGS,
-                "scenes": {"obstacle": "train"},
-            },
-        )
+        change_config(runs / rrt, "scenes", {"obstacle": "train"})
+    if change == "rrt_method":
+        evaluation = {"method": "il", "first_scene_seed": 0, "scene_count": 4}
+        change_config(runs / rrt, "evaluation", evaluation)
+    if change == "model_collision":
+        change_config(runs / evaluations[1], "collision", {"m": 2})
+    if change == "model_robot":
+        change_config(runs / evaluations[0], "robot", {"name": "another"})
     if change == "other_split":
-        path = runs / evaluations[1] / "config.yaml"
-        config = yaml.safe_load(path.read_text(encoding="utf-8"))
-        config["dataset"]["split"] = "test"
-        write_config(runs / evaluations[1], config)
+        dataset = yaml.safe_load((runs / evaluations[1] / "config.yaml").read_text())["dataset"]
+        change_config(runs / evaluations[1], "dataset", {**dataset, "split": "test"})
+    if change == "disagree":
+        metrics = evaluation_metrics(1, [2])
+        (runs / evaluations[1] / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+    if change == "missing_query":
+        queries = runs / rrt / "queries.jsonl"
+        lines = queries.read_text(encoding="utf-8").splitlines(keepends=True)
+        queries.write_text("".join(lines[:-1]), encoding="utf-8")
     before = sorted(runs.iterdir())
 
     code = script.main(
@@ -306,14 +323,30 @@ def test_evaluations_that_do_not_match_their_rrt_run_leave_no_run(
 
 
 @pytest.mark.parametrize(
+    ("group", "message"),
+    [(["ood_base", "rrt"], "an RRT run and an evaluation run"), (["ood_base"], "an RRT run")],
+)
+def test_evaluations_without_an_evaluation_run_leave_no_run(
+    script: ModuleType, tmp_path: Path, caplog: pytest.LogCaptureFixture, group: list, message: str
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+
+    assert script.main(["--name", "summary", "--runs-dir", str(runs), "--evaluations", *group]) == 1
+    assert list(runs.iterdir()) == []
+    assert message in caplog.text
+
+
+@pytest.mark.parametrize(
     "settings",
     [
         [["k5", "2026-01-01_0000_missing"]],
         [["k5"]],
         [["k5", "2026-01-01_0000_k5_s0"], ["k5", "2026-01-01_0000_k5_s0"]],
+        [["k5", "2026-01-01_0000_k5_s0", "2026-01-01_0000_k5_s0"]],
         [],
     ],
-    ids=["missing run", "no run", "same name twice", "nothing to summarize"],
+    ids=["missing run", "no run", "same name twice", "same run twice", "nothing to summarize"],
 )
 def test_unreadable_settings_leave_no_run(
     script: ModuleType, tmp_path: Path, settings: list[list[str]]

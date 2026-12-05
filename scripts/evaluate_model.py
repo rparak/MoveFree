@@ -7,8 +7,9 @@ trained on: the development sets of the OOD scenes are datasets of their own
 (``configs/datasets/ood_*_development.yaml``). Every scene of the split is
 rebuilt from its encoding and the model is asked for N samples, as in a
 validation pass of its training (N and the seed of its training config); every
-sample is judged by the judge of the benchmark with the collision checker of
-the evaluation (``movefree.learning.Validator``). The stored paths of the
+sample is judged by the judge of the benchmark (``movefree.learning.Validator``)
+with the collision config of the training run, whose safety margin must be the
+evaluation margin that the dataset records. The stored paths of the
 split are the expert's: they give the homotopy classes of a scene that the
 class coverage is measured against, and nothing else. The run reports:
 
@@ -85,6 +86,31 @@ def split_scene_seeds(manifest: dict[str, Any], split: str) -> np.ndarray:
     return np.arange(seeds["first"], seeds["first"] + seeds["count"])
 
 
+def scenes_of_the_split(scene_seeds: np.ndarray, expert_scene_seeds: np.ndarray) -> dict[str, Any]:
+    """The scenes of a split: all of them, those that are judged, those without an expert path.
+
+    Args:
+        scene_seeds: The seeds of all scenes of the split.
+        expert_scene_seeds: The scene seed of every stored path of the split.
+
+    Returns:
+        ``of_the_split``, the number of scenes of the split; ``judged``, the
+        number of scenes with an expert path, on which the model is asked; and
+        ``without_an_expert_path``, the seeds of the others, ascending.
+
+    Raises:
+        AnalysisError: If a stored path belongs to a scene outside the split.
+    """
+    if np.setdiff1d(expert_scene_seeds, scene_seeds).size:
+        raise AnalysisError("the dataset has paths of scenes outside the split")
+    without = np.setdiff1d(scene_seeds, expert_scene_seeds)
+    return {
+        "of_the_split": len(scene_seeds),
+        "judged": len(np.unique(expert_scene_seeds)),
+        "without_an_expert_path": [int(scene_seed) for scene_seed in without],
+    }
+
+
 def rate_over_all_scenes(
     successful_scenes: int, all_scenes: int, confidence_level: float
 ) -> dict[str, Any]:
@@ -151,10 +177,13 @@ def main(argv: list[str] | None = None) -> int:
             raise AnalysisError(
                 f"{args.dataset} was generated for another robot config than the model's"
             )
+        if collision.safety_margin != manifest["evaluation_safety_margin"]:
+            raise AnalysisError(
+                f"the model's safety margin {collision.safety_margin} m is not the evaluation "
+                f"margin {manifest['evaluation_safety_margin']} m of {args.dataset}"
+            )
         scene_seeds = split_scene_seeds(manifest, args.split)
-        without_a_path = np.setdiff1d(scene_seeds, expert.scene_seeds)
-        if np.setdiff1d(expert.scene_seeds, scene_seeds).size:
-            raise AnalysisError(f"{args.dataset}: paths of scenes outside the split {args.split}")
+        scenes = scenes_of_the_split(scene_seeds, expert.scene_seeds)
         samples, seed = training.validation.samples, training.seed
         validator = Validator(expert, robot, collision, REPO_ROOT, samples, seed)
         config = {
@@ -194,6 +223,11 @@ def main(argv: list[str] | None = None) -> int:
     model = checkpoint.model
     try:
         report = validator(model)
+        if len(report.scenes) != scenes["judged"]:
+            raise AnalysisError(
+                f"the model was judged on {len(report.scenes)} scenes, not on the "
+                f"{scenes['judged']} with an expert path"
+            )
         rates = summarize_rates(report, analysis.confidence_level)
         failures = summarize_failures(
             diagnose_pass(validator, model, report),
@@ -207,13 +241,9 @@ def main(argv: list[str] | None = None) -> int:
     metrics = {
         "confidence_level": analysis.confidence_level,
         "samples": samples,
-        "scenes": {
-            "of_the_split": len(scene_seeds),
-            "judged": len(report.scenes),
-            "without_an_expert_path": [int(scene_seed) for scene_seed in without_a_path],
-        },
+        "scenes": scenes,
         "any_of_n_success_of_all_scenes": rate_over_all_scenes(
-            rates["any_of_n_success"]["count"], len(scene_seeds), analysis.confidence_level
+            rates["any_of_n_success"]["count"], scenes["of_the_split"], analysis.confidence_level
         ),
         "judged_scenes": rates,
         "failures": failures,

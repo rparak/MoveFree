@@ -1284,3 +1284,17 @@ def test_model_is_judged_on_the_scenes_of_a_dataset_split_like_in_its_analysis(
     assert refused.returncode == 1
     assert "another robot config" in refused.stderr
     assert sorted((tmp_path / "runs").iterdir()) == before
+
+    # So is a dataset whose evaluation margin is not the safety margin of the model.
+    manifest = json.loads((dataset_dir / "manifest.json").read_text(encoding="utf-8"))
+    manifest["evaluation_safety_margin"] *= 2
+    (other / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    refused = run_script(
+        repo_root,
+        "evaluate_model.py",
+        *("--run", str(run_dir), *split, "--name", "refused"),
+        *("--runs-dir", str(tmp_path / "runs"), "--data-dir", str(other.parent)),
+    )
+    assert refused.returncode == 1
+    assert "is not the evaluation margin" in refused.stderr
+    assert sorted((tmp_path / "runs").iterdir()) == before
