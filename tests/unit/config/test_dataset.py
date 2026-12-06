@@ -199,3 +199,71 @@ def test_ood_development_datasets_hold_the_scenes_of_their_benchmark(
     for field in ("planner", "checked_waypoints", "expert_safety_margin"):
         assert getattr(config, field) == getattr(development, field), field
     assert config.planner_seeds == 5
+
+
+def test_final_dataset_has_the_expert_of_development_v2_on_scenes_of_its_own(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+    config = load_config(configs / "datasets" / "final.yaml", DatasetConfig)
+    development = load_config(configs / "datasets" / "development_v2.yaml", DatasetConfig)
+
+    # The scenes, expert and planner seeds of development_v2; 20,000 training scenes
+    # (docs/DECISIONS.md, 2026-12-06).
+    for field in (
+        "robot",
+        "scenes",
+        "collision",
+        "planner",
+        "planner_seeds",
+        "checked_waypoints",
+        "expert_safety_margin",
+    ):
+        assert getattr(config, field) == getattr(development, field), field
+    assert {split.name: (split.first_scene_seed, split.scene_count) for split in config.splits} == {
+        "train": (100000, 20000),
+        "validation": (120000, 1000),
+        "test": (121000, 1000),
+    }
+
+
+def test_final_sets_start_at_100000_and_share_no_scene_seed(repo_root: Path) -> None:
+    configs = repo_root / "configs" / "datasets"
+    final = ("final.yaml", "ood_size_yaw_final.yaml", "ood_place_final.yaml")
+    seeds = {
+        name: [
+            seed
+            for split in load_config(configs / name, DatasetConfig).splits
+            for seed in split.scene_seeds
+        ]
+        for name in final
+    }
+
+    every = [seed for found in seeds.values() for seed in found]
+    assert min(every) >= 100000
+    assert len(set(every)) == len(every)
+    for other in sorted(configs.glob("*.yaml")):
+        if other.name in final:
+            continue
+        dataset = load_config(other, DatasetConfig)
+        used = {seed for split in dataset.splits for seed in split.scene_seeds}
+        assert used.isdisjoint(every), other.name
+
+
+@pytest.mark.parametrize("name", ["ood_size_yaw", "ood_place"])
+def test_final_ood_datasets_hold_the_scenes_of_their_benchmark(repo_root: Path, name: str) -> None:
+    configs = repo_root / "configs"
+    config = load_config(configs / "datasets" / f"{name}_final.yaml", DatasetConfig)
+    development = load_config(configs / "datasets" / f"{name}_development.yaml", DatasetConfig)
+    benchmark = load_config(configs / "evaluation" / f"{name}_final.yaml", EvaluationConfig)
+
+    # The development set of the same kind on the seeds of the final benchmark.
+    (split,) = config.splits
+    assert split.name == "test"
+    assert (split.first_scene_seed, split.scene_count) == (
+        benchmark.first_scene_seed,
+        benchmark.scene_count,
+    )
+    for field in ("scenes", "robot", "collision"):
+        assert getattr(config, field) == getattr(benchmark, field), field
+    assert config == dataclasses.replace(development, splits=config.splits)

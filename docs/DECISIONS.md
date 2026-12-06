@@ -815,3 +815,38 @@ Log of project decisions with their rationale. Newest entries at the bottom.
   - 5,000 scenes, one seed: any of 8 67.6 %, per sample 32.3 %;
   - per sample at 10,000 and 20,000 scenes: 40.1 % (spread 2.0) and 43.3 % (6.9);
   - the MSE baseline at 20,000 scenes, seed 0: 19.0 % per sample and a class coverage of 11.9 %, against 43.3 % and 54.9 % for the CVAE. It was selected at its last pass, epoch 75, and trains longer in the final training, so that C4 compares both models at their tuned configs.
+
+## 2026-12-06 – The final sets, the final training in two parts, and the final test split untouched until phase 5
+- **Decision:**
+  1. **The final dataset** (`configs/datasets/final.yaml`) has the scenes, the expert and the 20 planner seeds of `development_v2`:
+     - training seeds 100,000–119,999 (20,000 scenes);
+     - validation 120,000–120,999 (300 to select, 700 to report);
+     - the final test 121,000–121,999.
+  2. **The final OOD sets:** "OOD size and yaw" on seeds 130,000–130,999 and "OOD place" on 140,000–140,999, 1,000 scenes each. Each is surveyed with 5 planner seeds at 0.01 m for its unsolved cap, with a long search (200,000 iterations, 5 seeds) of the scenes that the survey of "OOD size and yaw" leaves unsolved. Each also has a dataset with expert paths (`configs/datasets/ood_*_final.yaml`, 5 planner seeds, 0.02 m, split `test`), for the judging of a model.
+  3. **The RRT-Connect evaluation configs of phase 5** (`configs/evaluation/final_test.yaml`, `ood_size_yaw_final.yaml`, `ood_place_final.yaml`) are written now and not run before phase 5. They run on a quiet machine, after `scripts/evaluate.py` stores the load.
+  4. **The final training** (`configs/tuning/final/`) runs on the folder of the final dataset, which `tune.py --dataset` names:
+     - the CVAE with seeds 0–2 at 75 epochs, warm-up 13, a pass every 3, selected after the warm-up on 300 scenes;
+     - the MSE baseline with seeds 0–2 at 300 epochs, a pass every 12.
+
+     An MSE seed selected at its last pass is trained again at 600 epochs with a pass every 24 (`configs/tuning/final/mse_long_s*.yaml`), as a separate command after the training, only if needed.
+  5. **The runs go in two parts:**
+     - part A: the final dataset, both surveys with their analyses, the long search, both OOD datasets (about 6 h);
+     - part B, after part A: the final training (about 5.5 h).
+
+     No library code changes until part B has finished.
+  6. **The final test split stays untouched until phase 5:**
+     - no model is analyzed or judged on it;
+     - no number of it is reported before phase 5, except the counts of the dataset generation;
+     - the report of the final training uses the 700 report scenes of the validation split only.
+- **Rationale:** decided by the owner.
+  - The final test set measures the criteria once; any look at it before the methods are fixed would make it part of the development.
+  - Splitting the runs keeps each part within a working day or a night.
+  - The baseline trains longer because at 75 epochs it was selected at its last pass. Its validation loss had been flat since about epoch 21, and its any-of-8 rate jumped between 7.7 % and 21.3 % from pass to pass. Training longer lets C4 compare both models at their tuned configs.
+  - Scene seeds from 100,000 on keep the final sets disjoint from every development set.
+- **Alternatives considered:**
+  - one chain of about 11.5 hours;
+  - the baseline at the 75 epochs of the CVAE;
+  - analyses of the final models on the test split in phase 3.
+- **Consequences:**
+  - `tests/unit/config/` checks the seed ranges, that the final sets share no scene seed with any other dataset, that the OOD datasets hold the scenes of their benchmarks, and that the final CVAE is the 20,000-scene CVAE of the curve on another dataset.
+  - The analysis of a model (`scripts/analyze_model.py`) reads the validation and training splits only, so the final training does not touch the test split.

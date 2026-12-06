@@ -131,3 +131,34 @@ def test_development_test_set_of_step_7_is_the_test_split_of_its_dataset(repo_ro
     (test_split,) = (split for split in dataset.splits if split.name == "test")
     assert config.scene_seeds == test_split.scene_seeds
     assert config.scenes == dataset.scenes
+
+
+@pytest.mark.parametrize(
+    ("name", "scenes", "first_scene_seed"),
+    [
+        ("final_test", "scenes/train.yaml", 121000),
+        ("ood_size_yaw_final", "scenes/ood.yaml", 130000),
+        ("ood_place_final", "scenes/ood_place.yaml", 140000),
+    ],
+)
+def test_final_sets_differ_from_the_development_test_in_their_scenes_only(
+    repo_root: Path, name: str, scenes: str, first_scene_seed: int
+) -> None:
+    configs = repo_root / "configs" / "evaluation"
+    development = load_config(configs / "development_v2.yaml", EvaluationConfig)
+
+    config = load_config(configs / f"{name}.yaml", EvaluationConfig)
+
+    assert config == dataclasses.replace(
+        development, scenes=Path(scenes), first_scene_seed=first_scene_seed, scene_count=1000
+    )
+
+
+def test_final_test_set_is_the_test_split_of_the_final_dataset(repo_root: Path) -> None:
+    configs = repo_root / "configs"
+    config = load_config(configs / "evaluation" / "final_test.yaml", EvaluationConfig)
+    dataset = load_config(configs / "datasets" / "final.yaml", DatasetConfig)
+
+    (test_split,) = (split for split in dataset.splits if split.name == "test")
+    assert config.scene_seeds == test_split.scene_seeds
+    assert config.scenes == dataset.scenes

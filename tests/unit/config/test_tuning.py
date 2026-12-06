@@ -141,9 +141,11 @@ def test_shipped_tuning_configs_name_configs_that_exist(repo_root: Path) -> None
 
 def test_tuning_configs_of_stored_runs_still_select_from_the_first_pass(repo_root: Path) -> None:
     configs = repo_root / "configs"
-    # The configs of the end of phase 3 are the first ones to wait for the warm-up.
+    # The configs of the end of phase 3 and of the final training wait for the warm-up.
     shipped = sorted(
-        file for file in (configs / "tuning").rglob("*.yaml") if file.parent.name != "scene_curve"
+        file
+        for file in (configs / "tuning").rglob("*.yaml")
+        if file.parent.name not in {"scene_curve", "final"}
     )
     base = {name: load_yaml(configs / "training" / name) for name in ("cvae.yaml", "mse.yaml")}
 
@@ -305,3 +307,49 @@ def test_scene_curve_trains_every_size_for_equal_steps_and_selects_after_the_war
     cvae, mse = trainings["cvae_scenes20000_s0"], trainings["mse_scenes20000_s0"]
     assert mse.model == "mse" and mse.cvae is None
     assert to_data(mse) == to_data(cvae) | {"model": "mse", "cvae": None}
+
+
+def test_final_training_is_the_curve_at_20000_scenes_and_the_baseline_trains_longer(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+
+    def training_of(file: Path) -> object:
+        config = load_config(file, TuningConfig)
+        # The dataset of the final runs is given by tune.py --dataset, as it is generated
+        # after the config.
+        if file.parent.name == "final":
+            assert "data.dataset" not in {value.key for value in config.fixed}, file.name
+        (setting,) = expand_settings(load_yaml(configs / config.base), config, file.name)
+        return setting.training
+
+    files = sorted((configs / "tuning" / "final").glob("*.yaml"))
+    assert sorted(file.stem for file in files) == sorted(
+        f"{kind}_s{seed}" for kind in ("cvae", "mse", "mse_long") for seed in range(3)
+    )
+    curve = configs / "tuning" / "scene_curve"
+    for seed in range(3):
+        cvae = training_of(configs / "tuning" / "final" / f"cvae_s{seed}.yaml")
+        reference = training_of(curve / f"cvae_scenes20000_s{seed}.yaml")
+        assert to_data(cvae)["data"] | {"dataset": None} == to_data(reference)["data"] | {
+            "dataset": None
+        }
+        assert to_data(cvae) | {"data": None} == to_data(reference) | {"data": None}
+        baseline = training_of(curve / "mse_scenes20000_s0.yaml")
+        for kind, epochs, every in (("mse", 300, 12), ("mse_long", 600, 24)):
+            mse = training_of(configs / "tuning" / "final" / f"{kind}_s{seed}.yaml")
+            assert (mse.optimization.epochs, mse.validation.every_epochs) == (epochs, every)
+            assert mse.optimization.epochs // mse.validation.every_epochs == 25
+            assert mse.seed == seed
+            assert to_data(mse) | {
+                "data": None,
+                "optimization": None,
+                "validation": None,
+                "seed": None,
+            } == (
+                to_data(baseline)
+                | {"data": None, "optimization": None, "validation": None, "seed": None}
+            )
+            assert to_data(mse)["validation"] == to_data(baseline)["validation"] | {
+                "every_epochs": every
+            }
