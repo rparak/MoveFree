@@ -353,3 +353,10 @@ def test_final_training_is_the_curve_at_20000_scenes_and_the_baseline_trains_lon
             assert to_data(mse)["validation"] == to_data(baseline)["validation"] | {
                 "every_epochs": every
             }
+            # The same data and optimizer as the baseline of the curve, on another dataset.
+            assert to_data(mse)["data"] | {"dataset": None} == to_data(baseline)["data"] | {
+                "dataset": None
+            }
+            assert to_data(mse)["optimization"] == to_data(baseline)["optimization"] | {
+                "epochs": epochs
+            }

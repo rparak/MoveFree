@@ -45,9 +45,10 @@ git worktree remove --force <dir>   # afterwards
 | OOD development sets | seeds 0-999 of `configs/scenes/ood.yaml` ("OOD size and yaw") and `configs/scenes/ood_place.yaml` ("OOD place"); as datasets with expert paths (5 planner seeds) for judging a model, until phase 4 | `configs/evaluation/ood_*.yaml`, `configs/datasets/ood_*_development.yaml` |
 | Development split before step 7, by scene | train 0-699, validation 700-799, test 800-999; 5 planner seeds per scene | `configs/datasets/development.yaml` |
 | Development test set of the benchmark | the 1,000 scenes 61,000-61,999, planner seed 0 (before step 7: the 200 scenes 800-999 of `configs/evaluation/development.yaml`) | `configs/evaluation/development_v2.yaml` |
-| Final training, validation and test sets, and the final OOD sets | scene seeds from 100,000 on | not generated yet |
+| Final dataset | train 100,000-119,999, validation 120,000-120,999 (300 to select, the other 699 with an expert path to report), test 121,000-121,999, 20 planner seeds: `data/2026-12-06_0818_final` | `configs/datasets/final.yaml`, `configs/tuning/final/` |
+| Final OOD sets | "OOD size and yaw" 130,000-130,999, "OOD place" 140,000-140,999; datasets with expert paths `data/2026-12-06_1400_ood_size_yaw_final`, `data/2026-12-06_1407_ood_place_final` | `configs/datasets/ood_*_final.yaml`, `configs/evaluation/final_test.yaml`, `configs/evaluation/ood_*_final.yaml` |
 
-- Develop on `development_v2` and its 1,000-scene development test. The final sets are used for final results only, and they are generated once, on the owner's word.
+- Develop on `development_v2`, its 1,000-scene development test and the OOD development sets. The final sets are generated (2026-12-06). The final test split and the final OOD sets stay untouched until phase 5: no model is analyzed or judged on them, no RRT-Connect evaluation runs on them, and only the counts of their generation and the caps of their surveys are reported before then (`docs/DECISIONS.md`, 2026-12-06). The final training is reported on the report scenes of the final validation split.
 - A scene is a pure function of its seed, the scene config, the robot config and the collision config. Changing any of them changes the scenes: surveys, datasets and evaluation sets are then made again, and the old ones are marked superseded, not deleted.
 - Scenes that RRT-Connect does not solve and that are not proven unsolvable stay in the sets and count as failures of every method. Their number caps the success rate; report the cap with the result.
 

@@ -1,11 +1,10 @@
 # Project Status
-Updated: 2026-12-05
+Updated: 2026-12-06
 
 ## Current phase
-Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. `main` already holds the first part of the phase: the owner merged pull request #3 on 2 December with the branch at `3f2f02d` (steps 1 and 2 and one WIP status commit), as the merge commit `8280a8f`. The rest of the phase reaches `main` through pull request #4, a draft that is merged only at the end of the phase (see "Pull requests of phase 3"). The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. The owner accepted step 3 on 2026-12-03, after the MSE numbers on the validation set and the checks of the pipeline, which found no fault of it (see "Validation of the MSE baseline"), and gave the go-ahead for step 4, a measurement of the spread of the expert paths within a class, and step 5, the CVAE, up to its first stored run. Step 4, the picture of the MSE problem, is done: `scripts/render_mse_problem.py` with its stored run (see "The picture of the MSE problem"). The spread of the expert within a class is measured (see "The spread of the expert within a class"). Step 5, the CVAE, is implemented and has its first stored run (see "First stored run of the CVAE"); the owner accepted steps 4 and 5 on 2026-12-03 and confirmed its starting values as the starting point of the tuning. Step 6, the tuning, is done (2026-12-04, see "Tuning (phase 3, step 6)"): the owner set the defaults of both models after it, every stored path of a scene with beta 0.1 (`docs/DECISIONS.md`, 2026-12-04). Step 7, set by the owner on 2026-12-04, places the box along the whole direct motion instead of at its middle: after a survey of the place the owner set the place to 0.2–0.8 and replaced the OOD set by two, "OOD size and yaw" and "OOD place" (`docs/DECISIONS.md`, 2026-12-04). Step 7 is done (2026-12-05, see "The box along the whole direct motion (phase 3, step 7)"): the new development dataset `development_v2`, the measurement of paths per scene (k = 20), both encodings with the no-box control on it and on the two OOD development sets, and RRT-Connect on its development test and on both OOD sets. Left for the end of phase 3 (item 8 of "Next step", after the seven steps of the plan):
-- the MSE baseline on `development_v2` for C4;
-- a learning curve over scenes, before the size of the final dataset is decided;
-- the selection of the final training on 300 scenes, and not before the end of the KL warm-up, which needs a reviewed change of the library. Phase 2 is done and merged into `main` by pull request #2 as `4f06258`. The final dataset is not generated.
+Phase 3 – IL models: **done on 2026-12-06,** on the branch `phase-3-il-models`. It reaches `main` through pull request #4, which the owner marks ready and merges after CI is green. Its output, the trained CVAE and the picture of the MSE problem, exists: the final training of the CVAE and of the MSE baseline on the final dataset (see "The end of phase 3"). The final test split and the final OOD sets stay untouched until phase 5 (`docs/DECISIONS.md`, 2026-12-06). Next: phase 4 – IL-Hybrid, not started; it opens with the change for the trajectories below the margin and the load of the machine (see "Next step").
+
+The history of the phase: started on 2026-12-02. The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. `main` already holds the first part of the phase: the owner merged pull request #3 on 2 December with the branch at `3f2f02d` (steps 1 and 2 and one WIP status commit), as the merge commit `8280a8f`. The rest of the phase reaches `main` through pull request #4, a draft that is merged only at the end of the phase (see "Pull requests of phase 3"). The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. The owner accepted step 3 on 2026-12-03, after the MSE numbers on the validation set and the checks of the pipeline, which found no fault of it (see "Validation of the MSE baseline"), and gave the go-ahead for step 4, a measurement of the spread of the expert paths within a class, and step 5, the CVAE, up to its first stored run. Step 4, the picture of the MSE problem, is done: `scripts/render_mse_problem.py` with its stored run (see "The picture of the MSE problem"). The spread of the expert within a class is measured (see "The spread of the expert within a class"). Step 5, the CVAE, is implemented and has its first stored run (see "First stored run of the CVAE"); the owner accepted steps 4 and 5 on 2026-12-03 and confirmed its starting values as the starting point of the tuning. Step 6, the tuning, is done (2026-12-04, see "Tuning (phase 3, step 6)"): the owner set the defaults of both models after it, every stored path of a scene with beta 0.1 (`docs/DECISIONS.md`, 2026-12-04). Step 7, set by the owner on 2026-12-04, places the box along the whole direct motion instead of at its middle: after a survey of the place the owner set the place to 0.2–0.8 and replaced the OOD set by two, "OOD size and yaw" and "OOD place" (`docs/DECISIONS.md`, 2026-12-04). Step 7 is done (2026-12-05, see "The box along the whole direct motion (phase 3, step 7)"): the new development dataset `development_v2`, the measurement of paths per scene (k = 20), both encodings with the no-box control on it and on the two OOD development sets, and RRT-Connect on its development test and on both OOD sets. Item 8, the end of phase 3, is done (2026-12-06): the selection after the KL warm-up on 300 scenes, the learning curve over scenes with the MSE baseline, the decision for 20,000 training scenes, the final sets and the final training (see "The end of phase 3"). Phase 2 is done and merged into `main` by pull request #2 as `4f06258`.
 
 ## Phases
 | Phase | Status | Note |
@@ -13,18 +12,20 @@ Phase 3 – IL models: **in progress, started on 2026-12-02.** The work is on th
 | 0. Setup | done | CI is green on ubuntu-latest and macos-latest for `main` at `82d8d61` |
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
-| 3. IL models | in progress | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through the draft pull request #4; the decisions and the plan of the phase are recorded; steps 1 to 7 are done (training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem; the CVAE with its first stored run; the tuning, with the large development dataset and the defaults after it; step 7, the box along the whole direct motion, with `development_v2`, the OOD development sets and `scripts/evaluate_model.py`); left: the MSE baseline on `development_v2`, a learning curve over scenes, and no selection before the end of the KL warm-up; CI runs on every push and, through pull request #4, with the integration tests |
+| 3. IL models | done | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through pull request #4, merged by the owner after CI is green. Training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem; the CVAE; the tuning with the defaults after it; step 7, the box along the whole direct motion, with `development_v2`, the OOD development sets and `scripts/evaluate_model.py`; the selection after the KL warm-up on 300 scenes; the learning curve over scenes; the final dataset, the final OOD sets and the final training of both models. All of it reviewed by the reviewer agent |
 | 4. IL-Hybrid | pending | |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
 ## Latest results (criteria in docs/PROJECT.md)
 | ID | Measured | Run |
 |---|---|---|
-| C1 | – | |
-| C2 | – | |
-| C3 | – | |
-| C4 | – | |
-| C5 | – | |
+| C1 | open | |
+| C2 | open | |
+| C3 | open | |
+| C4 | open; development result, not a pass: on the 699 report scenes of the validation split of the final dataset, per sample CVAE 45.3 % (spread 4.1) against MSE 16.3 % (1.1), class coverage 56.2 % (6.1) against 10.3 % (0.8); mean of three seeds each, the MSE at 300 epochs | `runs/2026-12-06_2104_summary_end_of_phase_3` (settings `final_cvae` and `final_mse`; training and analysis runs `runs/2026-12-06_1439_final_cvae_s0` to `runs/2026-12-06_2017_analysis_final_mse_s2_base_s2`) |
+| C5 | open | |
+
+The criteria are measured on the final test set in phase 5; until then a number here is a development result (`docs/DECISIONS.md`, 2026-12-06).
 
 ## Scene surveys (phase 2)
 
@@ -683,6 +684,84 @@ Times are in seconds as median / mean / 95th percentile. They are over the 995 t
   - The base models spread by 13 points on "OOD size and yaw", against 6 on the report scenes. A model selected on development scenes is not necessarily the best one out of distribution.
 - **The model selected on 100 scenes is above the model after the last epoch** in every seed, by 1.1 to 9.6 points in any of 8, 6.0 in the mean, but the selection is noisy. Models were selected inside the warm-up: the no-box controls, and in the measurement one run of 5,000 scenes. Any of 8 moves by up to about 20 points between two passes.
 
+## The end of phase 3
+Item 8 of the plan, set by the owner on 2026-12-05 (`docs/DECISIONS.md`, "The rest of phase 3" and the entries after it). Every run is from a clean tree at the commit named with it. Three training seeds are given as their mean and, in round brackets, their spread (largest minus smallest value). All model numbers are development numbers and measure no criterion; nothing here comes from the final test split or from a model on the final OOD sets.
+
+### The selection after the warm-up
+A model of the CVAE is selected only from the end of the KL warm-up on (`validation.selection_start: after_warmup`, `52d250a`, reviewed). Stored runs, whose configs lack the key, load with `first_pass`, the selection of before; every older tuning config pins it. The config refuses `after_warmup` with a warm-up as long as the training, and the training stops with an error if not even the last pass may be selected. The shipped `cvae.yaml`, `cvae_wide.yaml` and `mse.yaml` select after the warm-up. The same commit removed the comparison of wall-clock times from a unit test of the metrics, which had failed once under load.
+
+### The learning curve over scenes
+On `development_v2` (k = 20, base encoding, the defaults of step 6), from `013b64a`: `runs/2026-12-05_2225_curve_cvae_scenes20000_s0` to `runs/2026-12-06_0541_analysis_curve_cvae_scenes5000_s0_base_s0`, summarized in `runs/2026-12-06_2104_summary_end_of_phase_3` (settings `curve_*`). Every run has about 234,000 optimizer steps (75, 150 and 300 epochs), the warm-up and the validation interval scaled with them. The model is selected by any of 8 on the 300 validation scenes with the lowest seeds, after the warm-up, and reported on the other 700.
+
+| Training scenes | Seeds | Selected epochs | Any of 8 | Any of 64 | Per sample | Class coverage |
+|---|---|---|---|---|---|---|
+| 5,000 | 1 | 192 of 300 | 67.6 % | 86.1 % | 32.3 % | 44.3 % |
+| 10,000 | 3 | 138 / 102 / 84 of 150 | 77.0 % (2.4) | 90.9 % (1.6) | 40.1 % (2.0) | 51.1 % (1.8) |
+| 20,000 | 3 | 51 / 48 / 48 of 75 | 80.5 % (6.0) | 93.7 % (1.7) | 43.3 % (6.9) | 54.9 % (6.7) |
+| 20,000, MSE baseline | 1 | 75 of 75 | 19.0 % | – | 19.0 % | 11.8 % |
+
+- Any of 8 rises by 3.4 points from 10,000 to 20,000 scenes: more than the spread at 10,000 scenes, not more than that at 20,000. With the rule read with the larger spread, the final training set has 20,000 scenes (owner, `docs/DECISIONS.md`, 2026-12-06).
+- The models of 20,000 scenes are those of step 7, weight for weight: the selection on 300 scenes chose the same epochs.
+- The MSE baseline was selected at its last pass, so the final training gives it 300 epochs.
+
+### The final sets
+Generated by the owner in part A from `e6da958`, with the expert of `development_v2` (50 shortcut iterations, margin 0.02 m). Every target passes the generator's check at K = 16.
+
+**The final dataset,** `data/2026-12-06_0818_final` (content hash `6d7afc9c…`, 5.46 h with 12 workers, 20 planner seeds):
+
+| Split | Scene seeds | Queries solved | Paths | Scenes without a path |
+|---|---|---|---|---|
+| train | 100,000–119,999 | 399,780 of 400,000 | 399,780 | 11 |
+| validation | 120,000–120,999 | 19,980 of 20,000 | 19,980 | 1 (seed 120406) |
+| test | 121,000–121,999 | 20,000 of 20,000 | 20,000 | 0 |
+
+Every query without a path hit the iteration limit, all in scenes that no planner seed solved. The training split has the classes left / right / over / under in 34.7 / 34.1 / 26.1 / 5.1 % of its paths; shortcut and prune changed the class of 9.6 %. Of the test split only these counts are reported before phase 5.
+
+**The final OOD sets,** surveyed with 5 planner seeds at 0.01 m from `e6da958`:
+- **"OOD size and yaw"**, seeds 130,000–130,999 (`runs/2026-12-06_1347_survey_ood_size_yaw_final`, `runs/2026-12-06_1349_analysis_ood_size_yaw_final`): 991 scenes solved by every seed, 9 by none. The long search of the 9 with 200,000 samples and 5 seeds solved none of its 45 queries (`runs/2026-12-06_1350_long_search_ood_size_yaw_final_unsolved`). For all 9 the links that the first joints move are connected, so none is proven unsolvable: 130013, 130048, 130149, 130384, 130536, 130558, 130585, 130865, 130904. The cap of the survey is 99.1 %. 16 goals were rejected as proven unreachable before a scene was kept; the slowest scene took 8.5 s to generate.
+- **"OOD place"**, seeds 140,000–140,999 (`runs/2026-12-06_1358_survey_ood_place_final`, `runs/2026-12-06_1359_analysis_ood_place_final`): every scene solved by every seed, so the cap is 100 %. No goal was proven unreachable.
+
+**The final OOD datasets with expert paths** (5 planner seeds, 0.02 m, split `test`):
+
+| | `data/2026-12-06_1400_ood_size_yaw_final` | `data/2026-12-06_1407_ood_place_final` |
+|---|---|---|
+| Generation | 426 s | 246 s |
+| Paths | 4,915 of 5,000 | 5,000 of 5,000 |
+| Scenes without a path | 17 | 0 |
+| Cap of a model judged through it | 98.3 % | 100 % |
+| Content hash | `ff7880d0…` | `70120c6f…` |
+
+The 17 scenes of "OOD size and yaw" without an expert path are the 9 unsolved scenes of the survey and 8 that the survey solved at 0.01 m: 130078, 130332, 130336, 130571, 130757, 130763, 130810, 130992. The cap of RRT-Connect comes from its own run with planner seed 0 in phase 5. The final OOD sets stay untouched until phase 5, as the test split (`docs/DECISIONS.md`, 2026-12-06).
+
+### The final training
+Run by the owner in part B from `e6da958` on `data/2026-12-06_0818_final` (`configs/tuning/final/`): `runs/2026-12-06_1439_final_cvae_s0` to `runs/2026-12-06_2017_analysis_final_mse_s2_base_s2`, summarized in `runs/2026-12-06_2104_summary_end_of_phase_3` (settings `final_cvae` and `final_mse`). The CVAE trains for 75 epochs with a warm-up of 13 and a pass every 3, the MSE baseline for 300 epochs with a pass every 12. Both are selected by any of 8 on the validation scenes 120,000–120,299, the CVAE after the warm-up.
+
+They are reported on the other 699 scenes of the validation split. Scene 120406 has no expert path, so it is not in the split and not in the count (`docs/DECISIONS.md`, 2026-12-06).
+
+| Model | Selected epoch | Any of 8 | Any of 64 | Per sample | Class coverage |
+|---|---|---|---|---|---|
+| CVAE s0 | 48 of 75 | 83.8 % | 94.6 % | 48.0 % | 59.9 % |
+| CVAE s1 | 36 of 75 | 79.8 % | 93.0 % | 44.1 % | 54.7 % |
+| CVAE s2 | 63 of 75 | 81.1 % | 93.7 % | 43.9 % | 53.8 % |
+| **CVAE** | | **81.6 % (4.0)** | **93.8 % (1.6)** | **45.3 % (4.1)** | **56.2 % (6.1)** |
+| MSE s0 | 108 of 300 | 16.7 % | – | 16.7 % | 10.7 % |
+| MSE s1 | 144 of 300 | 16.5 % | – | 16.5 % | 10.3 % |
+| MSE s2 | 12 of 300 | 15.6 % | – | 15.6 % | 9.8 % |
+| **MSE** | | **16.3 % (1.1)** | – | **16.3 % (1.1)** | **10.3 % (0.8)** |
+
+- **The MSE baseline returns one path per scene,** so its any of 8 is its per-sample rate.
+- **No MSE seed was selected at its last pass,** so none was trained again at 600 epochs: the owner ran the check of the 600-epoch rule, and it found every seed selected before its last pass. Seed 2 was selected at its first pass.
+- **Coverage by class,** the share of the report scenes where the expert has the class and a successful sample of the model has it too, mean of three seeds: CVAE left / right / over / under 56.6 / 53.9 / 56.0 / 13.9 %, MSE 6.7 / 6.6 / 12.0 / 1.0 %.
+- **Failures:**
+  - CVAE: 2,908 to 3,135 of the 5,592 samples per seed fail. 2,903 to 3,127 of them fail at the box, 35 to 58 on the floor (most also at the box), one sample of seed 2 on the robot itself. 26 to 29 % of the box failures have a link through the box; of all samples 14.6 to 15.3 %.
+  - MSE: 582 to 590 of the 699 paths fail, all at the box; 53 to 57 % of those have a link through it.
+- **C4, development result:** per sample 45.3 % against 16.3 %, class coverage 56.2 % against 10.3 %. The CVAE is above the baseline in both in every seed; the lowest lower bound of the 95 % interval of the CVAE per sample, 40.3 %, is above the highest upper bound of the MSE, 19.7 %. C4 is measured on the final test set in phase 5.
+
+### Findings of the end of phase 3
+- **The final CVAE repeats the curve at 20,000 scenes** on new scenes: any of 8 81.6 % (4.0) against 80.5 % (6.0), per sample 45.3 % (4.1) against 43.3 % (6.9). The models differ from those of the curve, since their training scenes differ.
+- **Training the MSE baseline four times longer did not raise its rate:** 16.3 % per sample at 300 epochs against 19.0 % at 75 epochs on the scenes of `development_v2` (other scenes, one seed). Its three seeds were selected at epochs 12, 108 and 144.
+- **"Under" stays rare and poorly covered:** 5.1 % of the training paths, and the CVAE covers it in 13.9 % of the report scenes where the expert found it.
+
 ## Renders
 - The confirmed look (`docs/DECISIONS.md`, 2026-12-01), commit `d442615`, clean tree: `runs/2026-12-01_1432_example_renders_confirmed_train/figures/` (training scenes 8 and 7) and `runs/2026-12-01_1432_example_renders_confirmed_ood/figures/` (OOD scenes 388 and 569). These still show the path after shortcut and prune; since `6f1ecf1` the line is the spline and the motion the timed trajectory, as in the images of the survey scenes (section "Scene surveys") and in the animation.
 - The animation of the README, `docs/assets/motion.gif`: training scene 8 with planner seed 0 (the arm passes the box on the left), 800 × 450 px, 20 frames per second in real time, 58 frames of 50 ms with the last one held 1.0 s longer, 3.9 s per loop (0.5 s at rest, the trajectory of 1.83 s, 0.5 s at rest, then the hold), 0.79 MB, looping. The file stores 38 frames, since identical frames at rest are merged. Made by `scripts/make_readme_assets.py` from the frames of `runs/2026-12-01_1727_readme_motion_frames` (commit `6f1ecf1`, clean tree). All frames share one palette of 256 colours built from the colours of the scene and refined, every pixel has the palette entry nearest to its colour, and a fixed pattern of 3 levels hides the steps of the floor gradient (`docs/DECISIONS.md`, 2026-12-01, the last three entries). `docs/assets/assets.json` records how far the colours are from the frames of the run: for single pixels the largest difference of a channel is 1.5 of 255 levels in the mean, 6 at the 99th percentile and 27 at most; the mean colour of a patch of 9 × 9 pixels is shifted by 6.4 levels at most. Throwaway check on five frames across the motion: no patch inside a blue joint cap is shifted by more than 6 levels, no neutral pixel is drawn pink, neutral pixels are 1.5 to 4.9 levels bluer than red, and no pixel changes between two frames where the frames of the run are the same. Four earlier versions were each found faulty by a review: shifted colours (a palette per frame through matplotlib), flicker behind the moving arm (the error of the palette carried from pixel to pixel), blue-tinted grey links and a visible texture (the colour lookup of Pillow with a pattern of 8 levels), teal patches on the blue caps and a pink band on a grey link (a palette without refinement).
@@ -716,32 +795,24 @@ Read from GitHub on 3 December 2026; times are UTC.
 - The owner pushes after every reviewed commit since 3 December, so that a new test runs on Linux at once (`docs/DECISIONS.md`, 2026-12-03).
 
 ## Done in the last session
-The sessions of 2026-12-04 and 2026-12-05 covered phase 3, step 7, in the order the owner set. The numbers are in "The box along the whole direct motion (phase 3, step 7)".
+The sessions of 2026-12-05 and 2026-12-06 closed step 7 and covered item 8, the end of phase 3. The numbers are in "The end of phase 3".
 
-- **Reviewed by the reviewer agent,** library code with its tests: the paths of the first k planner seeds of a scene, `data.planner_seeds` (`d06a4c3`). The key of the target-check cache changes with k.
-- **Configs and scripts** got one combined review at the end of the step:
-  - the scenes of step 7, with the box from 0.2 to 0.8, the two OOD sets and `train_middle.yaml` for the scenes of before (`d7b9b65`);
-  - `development_v2` and the three evaluation configs (`64b7b95`);
-  - the twelve configs of the measurement of paths per scene (`37e4a42`);
-  - `scripts/summarize_runs.py`, extended with the model evaluations and their caps (`881a2d1`, `c01dbc1`);
-  - `scripts/evaluate_model.py` with the two OOD development datasets (`d8b9c75`);
-  - the six configs of item 4 (`fd63040`).
-- **Run by the owner** from the commands of the session:
-  - the place survey and the two OOD surveys;
-  - `development_v2` and the two OOD development datasets;
-  - the twelve runs of the measurement and its summary;
-  - the six runs of item 4 with the 18 OOD evaluations and their summary;
-  - the three RRT-Connect evaluations;
-  - the three analyses after the last epoch.
-- **`docs/BACKLOG.md`:** the evidence of step 7 for a loss that accounts for the clearance to the box.
-- **Decisions of the owner** (`docs/DECISIONS.md`, 2026-12-04 and 2026-12-05):
-  - the place, the OOD sets, the development sets, k = 20 and C3 on the method;
-  - the OOD evaluation of a model through datasets with expert paths;
-  - no change of the main tree while a chain of runs is running;
-  - `tool_frame` off by default;
-  - the trajectories below the margin and the load of the machine as work of phase 4;
-  - the rest of phase 3 and the selection of the final training.
-- **`docs/PROJECT.md`:** the target of C3, a sentence on C4 at n = 1, and the development test of 1,000 scenes.
+- **Reviewed by the reviewer agent,** library code with its tests: the selection after the KL warm-up, `validation.selection_start` (`52d250a`).
+- **Configs, scripts and docs** got one combined review at the end of the phase:
+  - the configs of the learning curve over scenes, `configs/tuning/scene_curve/` (`013b64a`);
+  - the final dataset, the final OOD datasets, the RRT-Connect evaluation configs of phase 5 and the final training, `configs/tuning/final/` (`e6da958`);
+  - their tests in `tests/unit/config/`;
+  - the docs of the end of phase 3.
+- **Run by the owner** from the commands of the session, all from a clean tree:
+  - the learning curve with the MSE baseline (`013b64a`);
+  - part A: the final dataset, both final OOD surveys with their analyses, the long search, both final OOD datasets (`e6da958`);
+  - part B: the final training of both models, and the check of the 600-epoch rule, which trained nothing (`e6da958`);
+  - the summary `runs/2026-12-06_2104_summary_end_of_phase_3` (`e6da958`).
+- **Decisions of the owner** (`docs/DECISIONS.md`, 2026-12-05 and 2026-12-06):
+  - the learning curve as the rule for the size of the final training set, and MuJoCo 4.0.1 for the project;
+  - 20,000 training scenes, the rule read with the larger spread;
+  - the final sets, the runs in two parts, the final test split untouched until phase 5;
+  - the final OOD sets untouched until phase 5 as well; C4 as a development result; the report on 699 scenes.
 
 ## Open points
 - The status sections "Validation of the MSE baseline" and "First stored run of the CVAE", committed as "WIP: pending review" in `b36df67` and `041ec55`, were reviewed with the cache of the target check on 2026-12-03: every number was compared with the stored runs, one was wrong (the range of the validation passes of the CVAE from epoch 200 on) and is corrected, and the sentences that read a result more firmly than its numbers allow are reworded.
@@ -767,19 +838,18 @@ The plan of phase 3, set by the owner on 2026-12-02 and changed on 2026-12-04. D
    3. `development_v2` with the OOD development sets, and the option of the first k planner seeds;
    4. both encodings and the no-box control at k = 20, also on the OOD sets;
    5. RRT-Connect on the development test and on both OOD sets.
-8. **The end of phase 3** (set by the owner on 2026-12-05; `docs/DECISIONS.md`, "The rest of phase 3"). Nothing is started yet:
-   1. **The MSE baseline on `development_v2`,** for C4: the per-sample rate at n = 1 against the CVAE, with the class coverage.
-   2. **A learning curve over scenes on the new distribution,** before the size of the final dataset is decided. On `development_v2`, more scenes were worth far more than more paths of a scene.
-   3. **No selection before the end of the KL warm-up:** one reviewed change of the library (`movefree.learning.training`). The final training selects by any of 8 on 300 selection scenes of the final validation split (`validation.scenes`), as decided on 2026-12-05 from "The model after the last epoch".
+8. **The end of phase 3** (done, 2026-12-06): see "The end of phase 3". The selection after the KL warm-up, the learning curve over scenes with the MSE baseline, 20,000 training scenes, the final sets and the final training.
 
-**Set for phase 4 so far** (`docs/DECISIONS.md`, 2026-12-05, "Trajectories below the margin and the load of the machine"). Both items are one change, reviewed together, made before any final evaluation and before any time is used for C2:
+Phase 3 is done. The owner marks pull request #4 ready and merges it after CI is green; phase 4 starts on a new branch from `main` after that.
+
+**Set for phase 4 so far** (`docs/DECISIONS.md`, 2026-12-05, "Trajectories below the margin and the load of the machine"). Both items are one change, reviewed together, made before any final evaluation and before any time is used for C2. It is the first work of phase 4:
 
 - **Find why the recheck of the spline passes the 4 trajectories** of the development test and of "OOD place" that come closer to the box than 0.01 m: compare the step size of the recheck with the time step of the evaluation's check. Then propose a fix.
 - **`scripts/evaluate.py` stores the load average of the machine** at the start and at the end of a run.
 
 Notes of the session, not part of the owner's plan:
 
-- The old development datasets and their runs stay as they are, as the record of phase 3 so far. The final test and OOD sets from scene seed 100,000 on still wait for the owner's word. The RRT-Connect times of step 7 are development times with the load not recorded; the times for C2 come from runs that store the load.
+- The old development datasets and their runs stay as they are, as the record of phase 3. The final sets from scene seed 100,000 on are generated; the final test split and the final OOD sets stay untouched until phase 5, and their RRT-Connect evaluation configs (`configs/evaluation/final_test.yaml`, `ood_size_yaw_final.yaml`, `ood_place_final.yaml`) are not run before then. The RRT-Connect times of step 7 are development times with the load not recorded; the times for C2 come from runs that store the load.
 - The OOD numbers of a model come from `scripts/evaluate_model.py` on the OOD development datasets, with the caps recorded by `scripts/summarize_runs.py --evaluations` against the RRT run on the same scenes. This lasts until the learned methods join `scripts/evaluate.py` in phase 4.
 - With "all paths" as the default a dataset with 20 planner seeds per scene gives about four times the training paths of one with 5: the epoch, the one-time target check (about 16 ms per path) and the validation loss grow with it.
 - `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`); it is updated with the next change of the layout.
@@ -789,6 +859,7 @@ Notes of the session, not part of the owner's plan:
 - **Unsolved OOD scenes:** of "OOD size and yaw", 7 of 1,000 scenes (seeds 3, 533, 782, 790, 869, 881, 934) are unsolved by RRT-Connect, also with 200,000 samples, without a proof that they cannot be solved. They stay in the set and count as failures of every method, which caps its success rate on seeds 0–999 at 99.3 %. "OOD place" has none.
   - The expert of the OOD development dataset leaves 6 more scenes of "OOD size and yaw" without a path; RRT-Connect solves them at 0.01 m. They cap a model judged through that dataset at 98.7 %.
   - The OOD set before step 7 had 8 unsolved scenes (99.2 %, `docs/DECISIONS.md`, 2026-12-01).
+  - The final "OOD size and yaw" set (seeds 130,000–130,999) has 9 unsolved scenes, also with 200,000 samples, none proven unsolvable: a cap of 99.1 % in its survey. Its dataset with expert paths leaves 17 scenes without a path, a cap of 98.3 % for a model judged through it. The final "OOD place" set has none.
 - **Trajectories below the margin:** 4 of the 3,000 timed trajectories of the RRT-Connect runs of step 7 come closer to the box than the 0.01 m margin, although their paths keep it, and their queries count as successes. Smallest clearance of the trajectory against that of the path:
   - development test seed 61225: 0.009994 m against 0.010028 m;
   - development test seed 61291: 0.009947 m against 0.010119 m;
@@ -797,11 +868,10 @@ Notes of the session, not part of the owner's plan:
 
   The spline is rechecked in steps of at most 0.5° per joint; the evaluation checks the trajectory every 0.37 ms. The run of 2026-12-01 had 200 of 200 valid trajectories. To be fixed in phase 4 before any final evaluation (see "Next step").
 - **The load of the machine is not recorded** by `scripts/evaluate.py`, although the timing protocol of `docs/PROJECT.md` asks for it. The RRT-Connect times of step 7 are development times with the load not recorded; phase 4 adds the load average at the start and the end of a run.
-- **The selection on 100 validation scenes is noisy:** any of 8 moves by up to about 20 points between two passes, and models are sometimes chosen inside the KL warm-up (the no-box controls of step 7 at epochs 6 to 9). Of the base models on "OOD size and yaw", one is 10 to 13 points below the other two. The final training selects on 300 scenes and not before the end of the warm-up (`docs/DECISIONS.md`, 2026-12-05).
+- **The selection on 100 validation scenes is noisy:** any of 8 moves by up to about 20 points between two passes, and models are sometimes chosen inside the KL warm-up (the no-box controls of step 7 at epochs 6 to 9). Of the base models on "OOD size and yaw", one is 10 to 13 points below the other two. The final training selects on 300 scenes and not before the end of the warm-up (`docs/DECISIONS.md`, 2026-12-05); its CVAE models were selected at epochs 36, 48 and 63 of 75, and its MSE models at epochs 12, 108 and 144 of 300. The any-of-8 rate of the MSE on the 300 selection scenes moves without a trend: over the 25 passes it spans 6.7–18.0 %, 8.3–19.7 % and 7.0–16.0 % for the three seeds, and changes by up to 8.0 points from one pass to the next.
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
-- "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths, 5.9 % of the large development dataset and 5.1 % of `development_v2`. The models of step 7 cover it in about 11 % of the report scenes where the expert found it, against 46 to 56 % for the other classes (base and `tool_frame`).
+- "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths, 5.9 % of the large development dataset and 5.1 % of `development_v2`. The models of step 7 cover it in about 11 % of the report scenes where the expert found it, against 46 to 56 % for the other classes (base and `tool_frame`); the final CVAE in 13.9 %, against 54 to 57 %.
 - The training loss of a model and its judged success diverge: in step 6 a wider decoder and longer training lowered the training loss without raising success; the validation loss did not fall (`docs/BACKLOG.md`, a loss that accounts for the clearance to the box).
-- **A unit test of the library is sensitive to the load of the machine:** `tests/unit/learning/test_metrics.py::test_time_of_a_pass_is_measured_by_step` compares wall-clock times. It failed once in the combined review of step 7 and passed on its own three times and in the full suite after. It is fixed in a reviewed change of the library tests.
 - **The OOD example of the README** (`scripts/replay.py --mode frames ... --scenes configs/scenes/ood.yaml --scene-seeds 388`) uses a seed chosen under the OOD definition before step 7. It still renders an OOD scene, but a different one.
 - **The models generalize poorly to the OOD sets:** with the box along the whole motion the true box now adds 29 points over no box at all (step 7; 1 to 3 points with the box at the middle, step 6). But any of 8 falls from 80.9 % on the report scenes to 60.6 % on "OOD place" and to 42.9 % on "OOD size and yaw", and more of the failed samples have a link through the box.
 - The classic renderer has no soft shadows; shadows are lightened and the picture is averaged down from twice its size. In the viewer window an edge of the box shows through a ghost in front of it. The Filament renderer stays out (`docs/BACKLOG.md`).

@@ -814,7 +814,7 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Consequences:** the final training trains on 20,000 scenes for 75 epochs, with a warm-up of 13 and a pass every 3 (2026-12-05). From now on, a rule of this form compares the gain with the larger of the two seed spreads. The other runs of the curve, on the same report scenes:
   - 5,000 scenes, one seed: any of 8 67.6 %, per sample 32.3 %;
   - per sample at 10,000 and 20,000 scenes: 40.1 % (spread 2.0) and 43.3 % (6.9);
-  - the MSE baseline at 20,000 scenes, seed 0: 19.0 % per sample and a class coverage of 11.9 %, against 43.3 % and 54.9 % for the CVAE. It was selected at its last pass, epoch 75, and trains longer in the final training, so that C4 compares both models at their tuned configs.
+  - the MSE baseline at 20,000 scenes, seed 0: 19.0 % per sample and a class coverage of 11.8 %, against 43.3 % and 54.9 % for the CVAE. It was selected at its last pass, epoch 75, and trains longer in the final training, so that C4 compares both models at their tuned configs.
 
 ## 2026-12-06 – The final sets, the final training in two parts, and the final test split untouched until phase 5
 - **Decision:**
@@ -850,3 +850,21 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Consequences:**
   - `tests/unit/config/` checks the seed ranges, that the final sets share no scene seed with any other dataset, that the OOD datasets hold the scenes of their benchmarks, and that the final CVAE is the 20,000-scene CVAE of the curve on another dataset.
   - The analysis of a model (`scripts/analyze_model.py`) reads the validation and training splits only, so the final training does not touch the test split.
+
+## 2026-12-06 – The final OOD sets stay untouched until phase 5, like the final test split
+- **Decision:** the final OOD scene sets ("OOD size and yaw", seeds 130,000–130,999; "OOD place", seeds 140,000–140,999) and their datasets with expert paths (`data/2026-12-06_1400_ood_size_yaw_final`, `data/2026-12-06_1407_ood_place_final`) stay untouched until phase 5, as the final test split:
+  - no model is analyzed or judged on them, and no RRT-Connect evaluation runs on them before phase 5;
+  - what is reported before phase 5 is only what was measured when they were made: the surveys with their long search, the counts of the dataset generation and the caps that follow from them.
+- **Rationale:** decided by the owner. The final OOD sets measure the generalization of the final methods once, in the evaluation of phase 5 (`docs/PROJECT.md`, "In-distribution vs. OOD scenes"); a model judged on them before the methods are fixed would make them part of the development. The OOD development sets (seeds 0–999) stay for development.
+- **Alternatives considered:** judging the final models on the final OOD datasets in phase 3, through `scripts/evaluate_model.py`.
+- **Consequences:** this extends item 6 of "The final sets, the final training in two parts, and the final test split untouched until phase 5" (2026-12-06) to the OOD sets. Until phase 5, OOD numbers of a model come from the OOD development datasets only.
+
+## 2026-12-06 – The end of phase 3: C4 as a development result on 699 report scenes; the baseline keeps 300 epochs
+- **Decision:**
+  1. **C4 is not passed in phase 3.** `docs/PROGRESS.md` shows it as a development result: on the report scenes of the validation split of the final dataset, per sample CVAE 45.3 % against MSE 16.3 %, class coverage 56.2 % against 10.3 % (three seeds each; `runs/2026-12-06_2104_summary_end_of_phase_3`, from `e6da958` with a clean tree). Every criterion is measured on the final test set in phase 5 (`docs/PROJECT.md`, "Success Criteria"); C1, C2, C3 and C5 stay open.
+  2. **The final training is reported on 699 scenes:** validation scene 120406 has no expert path (no planner seed solved it), so it is not in the split, and the report scenes are 120,300–120,999 without it. The 300 selection scenes, 120,000–120,299, are complete. This corrects "700" in items 1 and 6 of "The final sets, the final training in two parts, and the final test split untouched until phase 5" (2026-12-06) for the final dataset; the comments of `configs/datasets/final.yaml` and `configs/tuning/final/` keep "700", the number of a validation split in which every scene has an expert path.
+  3. **The MSE baseline of C4 is the one of 300 epochs.** The rule of 2026-12-06 (an MSE seed selected at its last pass trains again at 600 epochs) trained nothing: the three seeds were selected at epochs 12, 108 and 144 of 300.
+  4. **Phase 3 is done** when the combined review of its last configs, tests and docs is fixed and committed; the owner merges pull request #4 after CI is green.
+- **Rationale:** decided by the owner on the report of the final training. The test split and the final OOD sets are the only scenes that neither the selection nor any decision of the development has seen. A scene without an expert path cannot be reported through a dataset, which judges a model against the expert paths of a scene; in phase 5 `scripts/evaluate.py` counts every scene.
+- **Alternatives considered:** C4 marked as passed on the validation scenes; scene 120406 counted as a failure of both models.
+- **Consequences:** the phase 3 row of `docs/PROGRESS.md` is done, "Latest results" shows C4 as open with the development result. Phase 4 opens with the change for the trajectories below the margin and the load of the machine (2026-12-05).
