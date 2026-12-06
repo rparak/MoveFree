@@ -795,3 +795,23 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** decided by the owner. MuJoCo 4.1 changed `mj_geomDistance` for a capsule through a box, which the collision checker works around and which two of its tests pin (`docs/DECISIONS.md`, 2026-11-30 and 2026-12-01). Every stored survey, dataset and run was made with 4.0.1, and the results of the compared methods must come from one version.
 - **Alternatives considered:** upgrading before the final dataset, as `docs/BACKLOG.md` proposed until now.
 - **Consequences:** this replaces the revisit point "before the final dataset" of the BACKLOG entries "Upgrade to MuJoCo 4.1" and "Report the capsule-through-box distance issue to MuJoCo"; both are now revisited after phase 5. The final dataset is made with 4.0.1.
+
+## 2026-12-06 – The final training set has 20,000 scenes; the rule is read with the larger seed spread
+- **Decision:** the final training set has 20,000 scenes. The rule of 2026-12-05 ("at least 2 points, in the mean of the three seeds, and by more than the spread of the seeds") is read with the larger of the two seed spreads: the gain from 10,000 to 20,000 scenes must exceed the spread at both sizes. On the 700 report scenes of `development_v2` (`runs/2026-12-05_2225_curve_cvae_scenes20000_s0` to `runs/2026-12-06_0454_curve_cvae_scenes5000_s0` with their training and analysis runs, all from `013b64a` with a clean tree):
+  - any of 8 rises from 77.05 % (10,000 scenes; spread 2.43: 78.00 / 75.57 / 77.57) to 80.48 % (20,000 scenes; spread 6.00: 84.29 / 78.29 / 78.86), by 3.43 points;
+  - that is at least 2 points and more than 2.43, but not more than 6.00, so the rule asks for 20,000 scenes.
+- **Rationale:** decided by the owner. The recorded text does not say which spread is meant. The reading was fixed after the results were known, and the owner fixed it for two reasons:
+  - it is the reading with which the rule for the 50-seed dataset was applied on 2026-12-05, where the result was compared with the spread at both k = 10 and k = 20;
+  - it is the conservative reading.
+
+  With the spread of 10,000 scenes alone the rule would have asked for 40,000 scenes.
+- **Observations that lean the other way,** recorded as observations, not as part of the rule:
+  - the ranges of the seeds do not overlap: at most 78.00 % at 10,000 scenes, at least 78.29 % at 20,000;
+  - any of 64 is separated: 90.29–91.86 % against 93.00–94.71 %.
+
+  The spread at 20,000 scenes comes from seed 0 (84.29 %), as in step 7. The models of 20,000 scenes are those of step 7, weight for weight: the selection on 300 scenes chose the same epochs, 51, 48 and 48.
+- **Alternatives considered:** the spread at 10,000 scenes only (40,000 scenes, about 17 to 18 hours of final runs instead of about 10).
+- **Consequences:** the final training trains on 20,000 scenes for 75 epochs, with a warm-up of 13 and a pass every 3 (2026-12-05). From now on, a rule of this form compares the gain with the larger of the two seed spreads. The other runs of the curve, on the same report scenes:
+  - 5,000 scenes, one seed: any of 8 67.6 %, per sample 32.3 %;
+  - per sample at 10,000 and 20,000 scenes: 40.1 % (spread 2.0) and 43.3 % (6.9);
+  - the MSE baseline at 20,000 scenes, seed 0: 19.0 % per sample and a class coverage of 11.9 %, against 43.3 % and 54.9 % for the CVAE. It was selected at its last pass, epoch 75, and trains longer in the final training, so that C4 compares both models at their tuned configs.

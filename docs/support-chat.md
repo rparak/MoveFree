@@ -248,3 +248,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-05 – The rest of phase 3; the model of the final training is selected on 300 validation scenes, after the warm-up
 - 2026-12-05 – The learning curve over scenes decides the size of the final training set; the final training keeps the optimizer steps of the curve
 - 2026-12-05 – MuJoCo stays at 4.0.1 for this project
+- 2026-12-06 – The final training set has 20,000 scenes; the rule is read with the larger seed spread
