@@ -1071,3 +1071,14 @@ Log of project decisions with their rationale. Newest entries at the bottom.
   - N is the N of C3. Pure IL with N = 16 reached 90.0, 84.3 and 89.4 % on the validation report scenes of seeds 0, 1 and 2. These are development results, not C3, which is measured on the final test set in phase 5.
   - The unfinished run `runs/2026-12-07_1542_choice_rrt_connect` (50 queries, no metrics) is an interrupted first start of stage 1 and is not used.
   - `scripts/evaluate.py` stores `--max-load` with each run from now on.
+
+## 2026-12-07 – The OOD dry run before the end of phase 4
+- **Decision:** before the pull request of phase 4, the owner runs six runs on the OOD development sets (seeds 0–999 of `configs/scenes/ood.yaml` and `configs/scenes/ood_place.yaml`), with the final CVAE of seed 0:
+  - IL-Hybrid with N = 16 and a repair budget of 0.05 s;
+  - IL-Hybrid with N = 16 and a repair budget of 0.1 s;
+  - pure IL with N = 16.
+
+  The configs are `configs/evaluation/ood_size_yaw_dry_run.yaml` and `ood_place_dry_run.yaml`: the step-7 configs of the RRT-Connect runs, with the settings and the models added. The RRT-Connect runs of step 7 (`runs/2026-12-05_1901_evaluation_ood_size_yaw_rrt_connect`, `runs/2026-12-05_1913_evaluation_ood_place_rrt_connect`) are the reference; their success counts are judged on the path, which the change of the check of the trajectory (2026-12-07) did not touch. Their trajectory verdicts are those of the earlier check in time and are not compared, and they store no load average, so their planning times are compared with the dry run only as development times.
+- **Rationale:** decided by the owner on the proposal of 2026-12-07. The final OOD sets are measured once, in phase 5, so the full pipeline of the learned methods is tried on the OOD development sets first. The run also shows how often the smaller budget sends a query to the fallback where the model fails more often.
+- **Alternatives considered:** no dry run; all three seeds.
+- **Consequences:** information only. The results cannot change the choice of N and the repair budget ("The plan of phase 4", item 8); they are reported in `docs/PROGRESS.md` at the end of phase 4.

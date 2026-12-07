@@ -285,3 +285,37 @@ def test_config_of_the_choice_is_the_grid_on_the_validation_report_scenes(
         for budget, label in ((0.05, "0p05"), (0.1, "0p1"), (0.2, "0p2"), (0.5, "0p5"))
     ]
     assert list(config.settings) == expected
+
+
+@pytest.mark.parametrize("name", ["ood_size_yaw", "ood_place"])
+def test_configs_of_the_ood_dry_run_are_the_development_sets_with_three_settings(
+    repo_root: Path, name: str
+) -> None:
+    configs = repo_root / "configs" / "evaluation"
+    reference = load_config(configs / f"{name}.yaml", EvaluationConfig)
+    choice = load_config(configs / "choice_validation.yaml", EvaluationConfig)
+
+    config = load_config(configs / f"{name}_dry_run.yaml", EvaluationConfig)
+
+    # The scenes, the judge and the post-processing of the RRT-Connect run of step 7, the
+    # models of the choice, and the chosen N with both budgets in question
+    # (docs/DECISIONS.md, 2026-12-07, "The OOD dry run").
+    assert config == dataclasses.replace(reference, settings=config.settings, models=config.models)
+    assert config.models == choice.models
+    assert list(config.settings) == [
+        PlannerSetting("il_n16", "il", Path("planners/il.yaml"), candidates=16),
+        PlannerSetting(
+            "il_hybrid_n16_b0p05",
+            "il_hybrid",
+            Path("planners/il_hybrid.yaml"),
+            candidates=16,
+            repair_budget=0.05,
+        ),
+        PlannerSetting(
+            "il_hybrid_n16_b0p1",
+            "il_hybrid",
+            Path("planners/il_hybrid.yaml"),
+            candidates=16,
+            repair_budget=0.1,
+        ),
+    ]
