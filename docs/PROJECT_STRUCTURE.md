@@ -78,6 +78,7 @@ movefree/
 │   ├── analysis/overfit.yaml     # overfit check: which model learns how many one-class training scenes by heart, for how many epochs
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
+│   ├── evaluation/choice_validation.yaml # the choice of N and the repair budget: the 700 validation report scenes, the grid of planner settings, the three final CVAE models
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
 │   ├── viz/readme_assets.yaml    # the stored runs that the README figures, the animation and the direct-path figure are made from
 │   └── viz/mse_problem.yaml      # the picture of the MSE problem: the rule that chooses its scene (the classes the expert must have found), the opacity of the box and of the robot in it
@@ -106,7 +107,7 @@ movefree/
 │   ├── render_mse_problem.py     # the picture of the MSE problem from a training run: the path of the baseline through the box next to the expert's paths, in a validation scene chosen by a stored rule, and the plot of the deviation from the straight motion against the expert; writes a run
 │   ├── measure_class_spread.py   # averages every pair of stored expert paths of a scene and judges the mean path, within a homotopy class and across classes, with the distances between the paths; no model; writes a run
 │   ├── check_overfit.py          # trains a model on a few one-class training scenes without selection and validates it on them: a check of the way from the dataset to the judge; writes a run
-│   ├── evaluate.py               # benchmark of one method on one scene set, judged by the evaluation; the verdict on C1–C5 joins with the learned methods
+│   ├── evaluate.py               # benchmark of one method (RRT-Connect, pure IL, IL-Hybrid) on one scene set, judged by the evaluation; a planner setting and a model by name; the load average stored, and a run that does not start above --max-load
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/
 │   ├── make_support_chat.py      # builds docs/support-chat.md from PROJECT, PROGRESS, DECISIONS

@@ -13,7 +13,11 @@ from movefree.config import (
     ConfigError,
     DatasetConfig,
     EvaluationConfig,
+    ILHybridPlannerConfig,
+    ILPlannerConfig,
+    PlannerSetting,
     PostProcessingConfig,
+    TrainedModel,
     from_dict,
     load_config,
 )
@@ -54,7 +58,7 @@ def test_valid_evaluation_config_is_loaded() -> None:
 @pytest.mark.parametrize(
     ("name", "value", "message"),
     [
-        ("method", "prm", "expected one of 'rrt_connect'"),
+        ("method", "prm", "expected one of 'rrt_connect', 'il', 'il_hybrid'"),
         ("trajectory_check_time_step", 0.0, "trajectory_check_time_step must be positive"),
         ("first_scene_seed", -1, "first_scene_seed and planner_seed must not be negative"),
         ("planner_seed", -1, "first_scene_seed and planner_seed must not be negative"),
@@ -162,3 +166,122 @@ def test_final_test_set_is_the_test_split_of_the_final_dataset(repo_root: Path) 
     (test_split,) = (split for split in dataset.splits if split.name == "test")
     assert config.scene_seeds == test_split.scene_seeds
     assert config.scenes == dataset.scenes
+
+
+def test_settings_and_models_are_named_once_and_found_by_their_name() -> None:
+    data = valid_evaluation() | {
+        "settings": [
+            {
+                "name": "rrt_connect",
+                "method": "rrt_connect",
+                "planner": "planners/rrt_connect.yaml",
+            },
+            {"name": "il_n16", "method": "il", "planner": "planners/il.yaml", "candidates": 16},
+            {
+                "name": "il_hybrid_n8_b0p2",
+                "method": "il_hybrid",
+                "planner": "planners/il_hybrid.yaml",
+                "candidates": 8,
+                "repair_budget": 0.2,
+            },
+        ],
+        "models": [{"name": "s0", "training_run": "runs/a"}],
+    }
+
+    config = from_dict(EvaluationConfig, data)
+
+    assert config.setting("il_n16") == PlannerSetting(
+        "il_n16", "il", Path("planners/il.yaml"), candidates=16
+    )
+    assert config.setting("il_hybrid_n8_b0p2").repair_budget == 0.2
+    assert config.setting("rrt_connect").candidates is None
+    assert config.model("s0") == TrainedModel("s0", Path("runs/a"))
+    with pytest.raises(ValueError, match="no planner setting 'il_n8' .*it has rrt_connect, il_n16"):
+        config.setting("il_n8")
+    with pytest.raises(ValueError, match="no model 's1' in the evaluation config \\(it has s0\\)"):
+        config.model("s1")
+    # Without settings and models, as the configs of the benchmark of phase 3.
+    plain = from_dict(EvaluationConfig, valid_evaluation())
+    assert (plain.settings, plain.models) == ((), ())
+    with pytest.raises(ValueError, match="it has none"):
+        plain.model("s0")
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ({"name": "il-n8", "method": "il"}, "lowercase letters, digits and underscores"),
+        ({"name": "prm", "method": "prm"}, "expected one of"),
+        ({"name": "rrt", "method": "rrt_connect", "candidates": 8}, "only a learned method"),
+        ({"name": "il", "method": "il", "candidates": 0}, "candidates must be at least 1"),
+        ({"name": "il", "method": "il", "repair_budget": 0.1}, "only IL-Hybrid has a repair"),
+        ({"name": "h", "method": "il_hybrid", "repair_budget": 0.0}, "must be positive"),
+    ],
+)
+def test_invalid_setting_is_rejected(setting: dict, message: str) -> None:
+    data = valid_evaluation() | {"settings": [{"planner": "planners/il.yaml"} | setting]}
+
+    with pytest.raises(ConfigError, match=message):
+        from_dict(EvaluationConfig, data)
+
+
+def test_names_of_settings_and_models_are_unique_and_well_formed() -> None:
+    twice = {"name": "il_n8", "method": "il", "planner": "planners/il.yaml"}
+    with pytest.raises(ConfigError, match="every setting must have a name of its own"):
+        from_dict(EvaluationConfig, valid_evaluation() | {"settings": [twice, twice]})
+    model = {"name": "s0", "training_run": "runs/a"}
+    with pytest.raises(ConfigError, match="every model must have a name of its own"):
+        from_dict(EvaluationConfig, valid_evaluation() | {"models": [model, model]})
+    with pytest.raises(ConfigError, match="lowercase letters"):
+        from_dict(EvaluationConfig, valid_evaluation() | {"models": [model | {"name": "S0"}]})
+
+
+def test_config_of_the_choice_is_the_grid_on_the_validation_report_scenes(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+    config = load_config(configs / "evaluation" / "choice_validation.yaml", EvaluationConfig)
+    development = load_config(configs / "evaluation" / "development_v2.yaml", EvaluationConfig)
+    dataset = load_config(configs / "datasets" / "final.yaml", DatasetConfig)
+
+    # The validation split of the final dataset without its 300 selection scenes
+    # (docs/DECISIONS.md, 2026-12-07, "The plan of phase 4").
+    (validation,) = (split for split in dataset.splits if split.name == "validation")
+    assert config.scenes == dataset.scenes
+    assert config.scene_seeds == range(validation.first_scene_seed + 300, 121000)
+    assert config.scene_count == 700
+    # The judge, the post-processing and the warm-up of the benchmark of step 7.
+    assert config == dataclasses.replace(
+        development,
+        first_scene_seed=config.first_scene_seed,
+        scene_count=config.scene_count,
+        settings=config.settings,
+        models=config.models,
+    )
+    # The final CVAE of each training seed.
+    assert [(model.name, model.training_run) for model in config.models] == [
+        ("s0", Path("runs/2026-12-06_1632_final_cvae_s0_base_s0")),
+        ("s1", Path("runs/2026-12-06_1711_final_cvae_s1_base_s1")),
+        ("s2", Path("runs/2026-12-06_1751_final_cvae_s2_base_s2")),
+    ]
+    il = load_config(configs / "planners" / "il.yaml", ILPlannerConfig)
+    hybrid = load_config(configs / "planners" / "il_hybrid.yaml", ILHybridPlannerConfig)
+    assert il.training_run == hybrid.training_run == config.models[0].training_run
+    # The grid: RRT-Connect, pure IL for every N and IL-Hybrid for every N and budget.
+    expected = [PlannerSetting("rrt_connect", "rrt_connect", Path("planners/rrt_connect.yaml"))]
+    expected += [
+        PlannerSetting(f"il_n{n}", "il", Path("planners/il.yaml"), candidates=n)
+        for n in (8, 16, 32, 64)
+    ]
+    expected += [
+        PlannerSetting(
+            f"il_hybrid_n{n}_b{label}",
+            "il_hybrid",
+            Path("planners/il_hybrid.yaml"),
+            candidates=n,
+            repair_budget=budget,
+        )
+        for n in (8, 16, 32, 64)
+        for budget, label in ((0.05, "0p05"), (0.1, "0p1"), (0.2, "0p2"), (0.5, "0p5"))
+    ]
+    assert list(config.settings) == expected

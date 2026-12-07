@@ -74,6 +74,15 @@ _REFINEMENT = 2
 _KEPT_STEP_SHARE = 0.5
 # The progress of a run is logged about this many times.
 _PROGRESS_REPORTS = 10
+# What IL-Hybrid reports of a query (movefree.hybrid; a test holds the names equal):
+# the last stage that ran, by the names of its steps, and how much was repaired.
+_STAGE = "stage"
+_STAGES = ("check", "repair", "fallback")
+_REPAIR, _FALLBACK = "repair", "fallback"
+_REPAIRED_FRACTION = "repaired_fraction"
+_REPAIRED_STRETCHES = "repaired_stretches"
+_REPAIR_ITERATIONS = "repair_iterations"
+_FALLBACK_ITERATIONS = "fallback_iterations"
 
 
 class Planner(Protocol):
@@ -214,6 +223,17 @@ class EvaluationRecord:
         velocity_usage: Largest joint velocity of the trajectory as a share
             of its limit, measured by the evaluation.
         acceleration_usage: Largest joint acceleration as a share of its limit.
+        stage: For IL-Hybrid, the last stage that ran: ``check``,
+            ``repair`` or ``fallback`` (``PlanResult.details``); ``None`` for
+            the other methods and without a result of the planner.
+        repaired_stretches: For IL-Hybrid, the colliding stretches that the
+            repair replaced.
+        repaired_fraction: For IL-Hybrid, the share of the joint-space length
+            of the path that RRT-Connect planned; ``None`` without a path.
+        repair_iterations: For IL-Hybrid, the samples of the searches of the
+            repair.
+        fallback_iterations: For IL-Hybrid, the samples of the search of the
+            fallback.
     """
 
     scene_seed: int
@@ -248,6 +268,11 @@ class EvaluationRecord:
     time_scale: float | None
     velocity_usage: float | None
     acceleration_usage: float | None
+    stage: str | None = None
+    repaired_stretches: int | None = None
+    repaired_fraction: float | None = None
+    repair_iterations: int | None = None
+    fallback_iterations: int | None = None
 
 
 def path_is_valid(
@@ -484,6 +509,11 @@ def record_of(
         time_scale=None if trajectory is None else trajectory.time_scale,
         velocity_usage=judgement.velocity_usage,
         acceleration_usage=judgement.acceleration_usage,
+        stage=result.details.get(_STAGE),
+        repaired_stretches=result.details.get(_REPAIRED_STRETCHES),
+        repaired_fraction=result.details.get(_REPAIRED_FRACTION),
+        repair_iterations=result.details.get(_REPAIR_ITERATIONS),
+        fallback_iterations=result.details.get(_FALLBACK_ITERATIONS),
     )
 
 
@@ -674,7 +704,21 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
           their spline (``not_free_in_time_only``); the counts of the
           post-processing outcomes; how many trajectories were slowed down
           to keep the limits; and the largest use of the velocity and
-          acceleration limits.
+          acceleration limits;
+        * ``repairs``, for a method that reports the stage of its queries
+          (IL-Hybrid), else ``None``: over the queries for which the
+          planner returned a result (warm-up queries included, queries
+          without a scene and queries whose planner raised left out), how
+          many ended in each stage (``by_stage``), how many ran
+          the local repair (``repair_runs``, with their ``repair_share``) and
+          how many of those it solved (``repaired``), how many ran the full
+          fallback (``fallback_runs``, ``fallback_share``) and how many of those
+          it solved (``fallback_successes``); over the successful queries the
+          share of the length of the path that RRT-Connect planned
+          (``repaired_fraction``: 0 for a candidate, 1 for the fallback), and
+          over those solved by the repair that share and the number of
+          repaired stretches (``repaired_fraction_of_repairs``,
+          ``repaired_stretches``).
 
         Statistics are ``None`` where there is nothing to take them of.
     """
@@ -762,6 +806,34 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
                 default=None,
             ),
         },
+        "repairs": _repairs([record for record in with_scene if record.stage is not None]),
+    }
+
+
+def _repairs(records: list[EvaluationRecord]) -> dict[str, Any] | None:
+    """The frequency of local repairs and fallbacks and the fraction of the paths repaired."""
+    if not records:
+        return None
+    stages = collections.Counter(record.stage for record in records)
+    repair_runs = [record for record in records if record.stage in (_REPAIR, _FALLBACK)]
+    fallback_runs = [record for record in records if record.stage == _FALLBACK]
+    repaired = [record for record in records if record.stage == _REPAIR and record.success]
+    return {
+        "queries": len(records),
+        "by_stage": {stage: stages[stage] for stage in _STAGES},
+        "repair_runs": len(repair_runs),
+        "repair_share": len(repair_runs) / len(records),
+        "repaired": len(repaired),
+        "fallback_runs": len(fallback_runs),
+        "fallback_share": len(fallback_runs) / len(records),
+        "fallback_successes": sum(record.success for record in fallback_runs),
+        "repaired_fraction": _statistics(
+            [record.repaired_fraction for record in records if record.success]
+        ),
+        "repaired_fraction_of_repairs": _statistics(
+            [record.repaired_fraction for record in repaired]
+        ),
+        "repaired_stretches": _statistics([record.repaired_stretches for record in repaired]),
     }
 
 

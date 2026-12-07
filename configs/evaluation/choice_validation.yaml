@@ -1,0 +1,84 @@
+# The runs of the choice of N and the repair budget (phase 4): the 700 report scenes of
+# the validation split of the final dataset, scene seeds 120,300-120,999 of
+# configs/scenes/train.yaml, as a plain scene set (owner, docs/DECISIONS.md,
+# 2026-12-07, "The plan of phase 4"). The 300 selection scenes 120,000-120,299, which
+# chose the models, the final test set and the final OOD sets are not used.
+# Scene 120406 has no expert path in the dataset; here it is a scene like the others.
+# Schema: movefree.config.EvaluationConfig. Paths are relative to configs/, those of
+# the models to the repository root.
+# Run by: python scripts/evaluate.py --config configs/evaluation/choice_validation.yaml
+#   --setting <setting> --model <model> --max-load <threshold> --name <name>
+# (--model for the learned methods, which need one; not for rrt_connect).
+# The two stages of the choice are in docs/DECISIONS.md, 2026-12-07.
+
+# Without --setting, a run measures RRT-Connect, the reference of rule (b).
+method: rrt_connect
+planner: planners/rrt_connect.yaml
+
+robot: robots/ur5e.yaml
+scenes: scenes/train.yaml
+first_scene_seed: 120300
+scene_count: 700
+
+# The evaluation margin, the post-processing, the warm-up and the judge of every
+# benchmark run (configs/evaluation/development_v2.yaml).
+collision: collision/checker.yaml
+postprocessing: planners/postprocessing.yaml
+planner_seed: 0
+warmup_queries: 5
+goal_tolerance: 1.0e-9
+# The evaluation checks every timed trajectory itself: for collisions at samples
+# of its spline that it takes by the rule of the recheck (docs/DECISIONS.md,
+# 2026-12-07), and against the velocity and acceleration limits at samples in
+# time this far apart, where it also measures the clearance for information.
+# Not the step at which the post-processing checked the limits (1 ms) nor a
+# multiple of it, so that the two checks look at different samples.
+trajectory_check_time_step: 0.00037
+
+# The final CVAE of each training seed, its selected epoch (the checkpoint of the
+# planner configs).
+models:
+  - {name: s0, training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0}
+  - {name: s1, training_run: runs/2026-12-06_1711_final_cvae_s1_base_s1}
+  - {name: s2, training_run: runs/2026-12-06_1751_final_cvae_s2_base_s2}
+
+# The grid of the choice: RRT-Connect, pure IL for every N, and IL-Hybrid for every N
+# and repair budget [s]. The other values are those of the planner configs.
+settings:
+  - {name: rrt_connect, method: rrt_connect, planner: planners/rrt_connect.yaml}
+  - {name: il_n8, method: il, planner: planners/il.yaml, candidates: 8}
+  - {name: il_n16, method: il, planner: planners/il.yaml, candidates: 16}
+  - {name: il_n32, method: il, planner: planners/il.yaml, candidates: 32}
+  - {name: il_n64, method: il, planner: planners/il.yaml, candidates: 64}
+  - {name: il_hybrid_n8_b0p05, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 8, repair_budget: 0.05}
+  - {name: il_hybrid_n8_b0p1, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 8, repair_budget: 0.1}
+  - {name: il_hybrid_n8_b0p2, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 8, repair_budget: 0.2}
+  - {name: il_hybrid_n8_b0p5, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 8, repair_budget: 0.5}
+  - {name: il_hybrid_n16_b0p05, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 16, repair_budget: 0.05}
+  - {name: il_hybrid_n16_b0p1, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 16, repair_budget: 0.1}
+  - {name: il_hybrid_n16_b0p2, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 16, repair_budget: 0.2}
+  - {name: il_hybrid_n16_b0p5, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 16, repair_budget: 0.5}
+  - {name: il_hybrid_n32_b0p05, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 32, repair_budget: 0.05}
+  - {name: il_hybrid_n32_b0p1, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 32, repair_budget: 0.1}
+  - {name: il_hybrid_n32_b0p2, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 32, repair_budget: 0.2}
+  - {name: il_hybrid_n32_b0p5, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 32, repair_budget: 0.5}
+  - {name: il_hybrid_n64_b0p05, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 64, repair_budget: 0.05}
+  - {name: il_hybrid_n64_b0p1, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 64, repair_budget: 0.1}
+  - {name: il_hybrid_n64_b0p2, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 64, repair_budget: 0.2}
+  - {name: il_hybrid_n64_b0p5, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 64, repair_budget: 0.5}

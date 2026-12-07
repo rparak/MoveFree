@@ -867,6 +867,78 @@ def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
             assert result.details["stage"] in ("repair", "fallback")
         checker = build_planning_scene(ur5e, collision, scene.obstacles, repo_root).checker
         assert path_is_valid(result.path, q_start, q_goal, checker, 0.0)
+    # Both learned methods through the benchmark script, with the model of the run and
+    # their N in place of those of the planner configs, on the validation scenes.
+    benchmark = {
+        "method": "rrt_connect",
+        "robot": "robots/ur5e.yaml",
+        "scenes": DATASET["scenes"],
+        "collision": "collision/checker.yaml",
+        "planner": "planners/rrt_connect.yaml",
+        "postprocessing": "planners/postprocessing.yaml",
+        "first_scene_seed": 20,
+        "scene_count": 3,
+        "planner_seed": 0,
+        "warmup_queries": 1,
+        "goal_tolerance": 1e-9,
+        "trajectory_check_time_step": 0.00037,
+        "models": [{"name": "tiny", "training_run": str(run_dir)}],
+        "settings": [
+            {"name": "il", "method": "il", "planner": "planners/il.yaml", "candidates": SAMPLES},
+            {
+                "name": "hybrid",
+                "method": "il_hybrid",
+                "planner": "planners/il_hybrid.yaml",
+                "candidates": SAMPLES,
+                "repair_budget": 0.2,
+            },
+        ],
+    }
+    benchmark_file = tmp_path / "evaluation.yaml"
+    benchmark_file.write_text(yaml.safe_dump(benchmark), encoding="utf-8")
+    evaluations = tmp_path / "evaluations"
+    for setting in ("il", "hybrid"):
+        evaluated = subprocess.run(
+            [
+                sys.executable,
+                str(repo_root / "scripts" / "evaluate.py"),
+                *("--config", str(benchmark_file), "--setting", setting, "--model", "tiny"),
+                *("--name", setting, "--runs-dir", str(evaluations)),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert evaluated.returncode == 0, evaluated.stderr
+    runs = {path.name.split("_", 2)[2]: path for path in evaluations.iterdir()}
+    stored = {
+        name: yaml.safe_load((path / "config.yaml").read_text(encoding="utf-8"))
+        for name, path in runs.items()
+    }
+    measured = {
+        name: json.loads((path / "metrics.json").read_text(encoding="utf-8"))
+        for name, path in runs.items()
+    }
+    for name, method in (("il", "il"), ("hybrid", "il_hybrid")):
+        assert (stored[name]["method"], stored[name]["model"]) == (method, "tiny")
+        # The stored evaluation config and every query name the method that was measured.
+        assert stored[name]["evaluation"]["method"] == method
+        assert stored[name]["evaluation"]["planner"] == f"planners/{method}.yaml"
+        lines = (runs[name] / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+        assert {json.loads(line)["method"] for line in lines} == {method}
+        assert stored[name]["planner"]["training_run"] == str(run_dir)
+        assert stored[name]["planner"]["candidates"] == SAMPLES
+        assert stored[name]["torch_threads"] == 1
+    assert stored["hybrid"]["planner"]["repair_budget"] == 0.2
+    assert list(measured["il"]["step_time_s"]) in ([], ["sampling", "check"])
+    assert measured["il"]["repairs"] is None
+    # IL-Hybrid solves every scene, and says how: by a candidate, a repair or a fallback.
+    assert measured["hybrid"]["queries"]["success_rate"] == 1.0
+    repairs = measured["hybrid"]["repairs"]
+    assert repairs["queries"] == 3 and sum(repairs["by_stage"].values()) == 3
+    assert repairs["by_stage"]["check"] == measured["il"]["queries"]["successes"]
+    assert list(measured["hybrid"]["step_time_s"]) == ["sampling", "check", "repair", "fallback"]
+
     # A model of another robot config is refused.
     renamed = dataclasses.replace(ur5e, name="ur5e_copy")
     with pytest.raises(ILPlannerError, match="trained with another robot config"):

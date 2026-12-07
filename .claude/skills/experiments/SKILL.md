@@ -46,6 +46,7 @@ git worktree remove --force <dir>   # afterwards
 | Development split before step 7, by scene | train 0-699, validation 700-799, test 800-999; 5 planner seeds per scene | `configs/datasets/development.yaml` |
 | Development test set of the benchmark | the 1,000 scenes 61,000-61,999, planner seed 0 (before step 7: the 200 scenes 800-999 of `configs/evaluation/development.yaml`) | `configs/evaluation/development_v2.yaml` |
 | Final dataset | train 100,000-119,999, validation 120,000-120,999 (300 to select, the other 699 with an expert path to report), test 121,000-121,999, 20 planner seeds: `data/2026-12-06_0818_final` | `configs/datasets/final.yaml`, `configs/tuning/final/` |
+| Scenes of the choice of N and the repair budget (phase 4) | the 700 report scenes 120,300-120,999 of the final validation split, as a plain scene set (scene 120406 included); the grid of settings and the three final CVAE models | `configs/evaluation/choice_validation.yaml` |
 | Final OOD sets | "OOD size and yaw" 130,000-130,999, "OOD place" 140,000-140,999; datasets with expert paths `data/2026-12-06_1400_ood_size_yaw_final`, `data/2026-12-06_1407_ood_place_final` | `configs/datasets/ood_*_final.yaml`, `configs/evaluation/final_test.yaml`, `configs/evaluation/ood_*_final.yaml` |
 
 - Develop on `development_v2`, its 1,000-scene development test and the OOD development sets. The final sets are generated (2026-12-06). The final test split and the final OOD sets stay untouched until phase 5: no model is analyzed or judged on them, no RRT-Connect evaluation runs on them, and only the counts of their generation and the caps of their surveys are reported before then (`docs/DECISIONS.md`, 2026-12-06). The final training is reported on the report scenes of the final validation split.
@@ -83,7 +84,7 @@ python scripts/generate_dataset.py --resume data/<folder>      # same commit as 
 python scripts/evaluate.py --config configs/evaluation/development.yaml --name evaluation_development_<method>
 ```
 
-- Evaluation runs only through this script. Methods are compared by their runs on the **same** evaluation config; only the method and its planner config differ.
+- Evaluation runs only through this script. Methods are compared by their runs on the **same** scenes, judge and post-processing; only the method and its planner config differ. An evaluation config may name planner settings and trained models: `--setting <name> --model <name>` runs one of them, and the run stores both names with the resolved planner config (`configs/evaluation/choice_validation.yaml`).
 - The evaluation judges every result itself, with its own checker at the evaluation margin. A query succeeds if its path is valid and its planning time is within the 5 s limit. A valid path after the limit is a failure and is counted apart. A planner that raises an exception fails that query only; the exception is logged with its traceback and counted apart. State both counts prominently in any report, also when they are zero.
 - Planning time is the time to the geometric path, reported by step. Post-processing time (spline, TOPP-RA) is reported apart from it. The first queries of a run are warm-up and are left out of the timing statistics.
 
@@ -92,7 +93,7 @@ python scripts/evaluate.py --config configs/evaluation/development.yaml --name e
 A time that is reported for a criterion (C2) or as a baseline comes from a run on a machine that does nothing else.
 
 1. Nothing else runs: no agent, no test suite, no survey or dataset generation, no rendering. Close what can be closed.
-2. Look at the load before the start (`uptime`) and write it into `docs/PROGRESS.md` with the result. Above about 1 on this machine, wait or say so.
+2. `scripts/evaluate.py` stores the load average at the start and the end of a run (`metrics.json`, `load_average`). With `--max-load <threshold>` a run does not start above the threshold and exits with code 3; for the runs of the choice of phase 4 the threshold is the 1-minute load of the machine at rest plus 0.5, and a run that starts above it is repeated (`docs/DECISIONS.md`, 2026-12-07). Write the load into `docs/PROGRESS.md` with the result.
 3. One process, one query at a time, as `scripts/evaluate.py` and `scripts/measure_shortcut.py` do. Times taken by parallel workers (surveys, dataset generation) are never benchmark timings.
 4. One run on one machine is said to be that. A time that decides a criterion is repeated.
 

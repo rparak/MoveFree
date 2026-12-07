@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from movefree import hybrid
+from movefree.bench import evaluation
 from movefree.bench.evaluation import (
     ERROR,
     EvaluationRecord,
@@ -733,3 +735,82 @@ def test_unsolved_query_is_recorded_without_path_metrics(
     assert dict(record.step_times)["search"] == pytest.approx(record.planning_time)
     assert dict(record.step_times)["shortcut_and_prune"] == 0.0
     json.dumps(dataclasses.asdict(record), allow_nan=False)
+
+
+def test_record_carries_what_il_hybrid_reports_of_a_query(
+    planned: PlanResult, checker: CollisionChecker, robot: RobotModel
+) -> None:
+    details = {
+        hybrid.STAGE: hybrid.REPAIR_STEP,
+        hybrid.REPAIRED_STRETCHES: 2,
+        hybrid.REPAIRED_FRACTION: 0.25,
+        hybrid.REPAIR_ITERATIONS: 40,
+        hybrid.FALLBACK_ITERATIONS: 0,
+    }
+    reported = dataclasses.replace(planned, details=details)
+    arguments = {"scene_seed": 1, "planner_seed": 0, "warmup": False, "wall_time": 1.0}
+
+    record = record_of(reported, judged(reported, checker, robot), method="il_hybrid", **arguments)
+
+    assert (record.stage, record.repaired_stretches, record.repaired_fraction) == (
+        "repair",
+        2,
+        0.25,
+    )
+    assert (record.repair_iterations, record.fallback_iterations) == (40, 0)
+    # The other methods report nothing of the kind.
+    plain = record_of(planned, judged(planned, checker, robot), method="rrt_connect", **arguments)
+    assert plain.stage is plain.repaired_fraction is plain.repair_iterations is None
+    json.dumps(dataclasses.asdict(record), allow_nan=False)
+
+
+def test_repairs_and_fallbacks_are_counted_for_a_method_that_reports_its_stages() -> None:
+    def staged(scene_seed: int, stage: str, **changes: object) -> EvaluationRecord:
+        fraction = {"check": 0.0, "repair": 0.2 * scene_seed, "fallback": 1.0}[stage]
+        return dataclasses.replace(
+            query(scene_seed, **changes),
+            stage=stage,
+            repaired_stretches=scene_seed if stage == "repair" else 0,
+            repaired_fraction=fraction if changes.get("status", "success") == "success" else None,
+        )
+
+    # Two queries with a free candidate, two repaired with one and two stretches, one
+    # repair that ran out of time, one fallback that succeeded and one that did not.
+    records = [
+        staged(0, "check", warmup=True),
+        staged(1, "check"),
+        staged(2, "repair"),
+        staged(3, "repair"),
+        staged(4, "repair", status="timeout"),
+        staged(5, "fallback"),
+        staged(6, "fallback", status="iteration_limit"),
+        unplanned_record(
+            scene_seed=9, planner_seed=0, method="il_hybrid", warmup=False, status=NO_SCENE
+        ),
+    ]
+
+    repairs = summarize_evaluation(records)["repairs"]
+
+    assert repairs["queries"] == 7
+    assert repairs["by_stage"] == {"check": 2, "repair": 3, "fallback": 2}
+    assert (repairs["repair_runs"], repairs["repair_share"]) == (5, pytest.approx(5 / 7))
+    assert repairs["repaired"] == 2
+    assert (repairs["fallback_runs"], repairs["fallback_share"]) == (2, pytest.approx(2 / 7))
+    assert repairs["fallback_successes"] == 1
+    # Over the five successes: 0, 0, 0.4, 0.6 and 1.
+    assert repairs["repaired_fraction"]["mean"] == pytest.approx(2.0 / 5)
+    assert repairs["repaired_fraction_of_repairs"]["mean"] == pytest.approx(0.5)
+    assert repairs["repaired_stretches"]["median"] == pytest.approx(2.5)
+    # Methods without stages have no such metrics.
+    assert summarize_evaluation(RECORDS)["repairs"] is None
+    json.dumps(repairs, allow_nan=False)
+
+
+def test_names_of_what_il_hybrid_reports_are_those_of_the_planner() -> None:
+    assert evaluation._STAGE == hybrid.STAGE
+    assert evaluation._STAGES == (hybrid.CHECK_STEP, hybrid.REPAIR_STEP, hybrid.FALLBACK_STEP)
+    assert (evaluation._REPAIR, evaluation._FALLBACK) == (hybrid.REPAIR_STEP, hybrid.FALLBACK_STEP)
+    assert evaluation._REPAIRED_FRACTION == hybrid.REPAIRED_FRACTION
+    assert evaluation._REPAIRED_STRETCHES == hybrid.REPAIRED_STRETCHES
+    assert evaluation._REPAIR_ITERATIONS == hybrid.REPAIR_ITERATIONS
+    assert evaluation._FALLBACK_ITERATIONS == hybrid.FALLBACK_ITERATIONS

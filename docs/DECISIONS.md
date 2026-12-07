@@ -1015,3 +1015,24 @@ Log of project decisions with their rationale. Newest entries at the bottom.
     - 34 with a free candidate, 5 with a repair (one or two stretches, 14 to 72 % of the length of the path, the repair in 15 to 103 ms), and 1 with the fallback (repair 100 ms, fallback 276 ms).
 - **Alternatives considered:** repairing the next candidate when the repair of the shortest fails; a fraction of the path repaired measured on the candidate instead of on the returned path.
 - **Consequences:** `scripts/evaluate.py` takes both learned methods in step 4 of the plan and turns `details` into the metrics of repairs and fallbacks.
+
+## 2026-12-07 – Both learned methods in the benchmark; a grid of settings and models in one evaluation config
+- **Decision:**
+  1. **`scripts/evaluate.py` measures pure IL and IL-Hybrid** (`method: il`, `il_hybrid`) as it measures RRT-Connect, with the same judge, post-processing and timing protocol. A learned planner loads its model when it is built, before the first query.
+  2. **An evaluation config may name planner settings and trained models** (`settings`, `models`). `--setting <name>` measures a setting in place of the method and planner of the config: its method, its planner config and, where it names them, N and the repair budget. `--model <name>` uses a model in place of the training run of the planner config; a model is refused for RRT-Connect. For a learned method of a config that names models, `--model` is required. A run stores the names of both, the evaluation config with the method and planner it measured, the resolved planner config and, for a learned method, the threads of PyTorch.
+  3. **`configs/evaluation/choice_validation.yaml` is the config of the choice:**
+     - the 700 report scenes 120,300–120,999 of `configs/scenes/train.yaml`;
+     - the judge, the post-processing and the warm-up of `configs/evaluation/development_v2.yaml`;
+     - the three final CVAE models `s0`, `s1` and `s2`;
+     - the 21 settings of stage 1: `rrt_connect`, `il_n8` to `il_n64`, and `il_hybrid_n<N>_b<budget>`.
+  4. **Records of IL-Hybrid** carry what it reports of a query: `stage`, `repaired_stretches`, `repaired_fraction`, `repair_iterations` and `fallback_iterations`. Its metrics add `repairs`:
+     - over the queries for which the planner returned a result: the count of each final stage, how many ran the repair and how many of those it solved, how many ran the fallback and how many of those it solved;
+     - over the successful queries: the fraction of the path repaired;
+     - over those solved by the repair: that fraction and the number of repaired stretches.
+
+     These are the metrics "frequency of local repairs and full fallbacks" and "fraction of the path repaired" of `docs/PROJECT.md`.
+  5. **`--max-load <threshold>`:** a run whose 1-minute load average at its start is above the threshold writes nothing and exits with code 3. A chain of runs can then start it again; this is the load rule of the choice (previous entry).
+- **Rationale:** the rule of the choice needs 21 runs on one scene set, and a stage 2 that is known only after stage 1. One config that names the grid keeps the scenes, the judge and the models the same for every run; the run names what it measured. The fields of the record are typed, so that the query log is read back by the strict loader.
+  - A throwaway timing of the first 40 report scenes, from a modified tree into the scratchpad, on the development machine with other programs open (no benchmark timing): about 25 s for RRT-Connect, 9–10 s for pure IL and 12–13 s for IL-Hybrid, each run with about 3 s of start.
+- **Alternatives considered:** one evaluation config per setting; overrides of the planner config on the command line; a free mapping of the details of a query in the record.
+- **Consequences:** the evaluation configs of phase 3 are unchanged; a config without settings and models runs as before. The stage-1 runs of the choice are run by the owner.

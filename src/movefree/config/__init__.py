@@ -3,7 +3,13 @@
 from movefree.config.analysis import ClassSpreadConfig, ModelAnalysisConfig, OverfitCheckConfig
 from movefree.config.collision import CollisionConfig
 from movefree.config.dataset import DatasetConfig, SplitConfig
-from movefree.config.evaluation import METHODS, EvaluationConfig
+from movefree.config.evaluation import (
+    LEARNED_METHODS,
+    METHODS,
+    EvaluationConfig,
+    PlannerSetting,
+    TrainedModel,
+)
 from movefree.config.loader import ConfigError, from_dict, load_config, load_yaml, to_data
 from movefree.config.planner import (
     ILHybridPlannerConfig,
@@ -60,6 +66,7 @@ from movefree.config.viz import (
 )
 
 __all__ = [
+    "LEARNED_METHODS",
     "MAX_OBSTACLES",
     "METHODS",
     "CameraConfig",
@@ -92,6 +99,7 @@ __all__ = [
     "PassageColors",
     "ILHybridPlannerConfig",
     "ILPlannerConfig",
+    "PlannerSetting",
     "PlaybackConfig",
     "PlotPaletteConfig",
     "PostProcessingConfig",
@@ -112,6 +120,7 @@ __all__ = [
     "Target",
     "Encoding",
     "TimeParametrizationConfig",
+    "TrainedModel",
     "TrainingConfig",
     "TrainingDataConfig",
     "TuningConfig",
