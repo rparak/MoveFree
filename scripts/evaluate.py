@@ -17,7 +17,9 @@ to the geometric path, split into the steps of the method; the time of the
 post-processing and the time to build the collision model of a scene are
 reported apart from it. A path that arrives after the time limit is not a
 success. The machine, the library versions and the thread settings of the
-environment are stored with the run.
+environment are stored with the run, and the load average of the machine at
+the start and at the end of the run with its metrics; the end includes the
+load of the run itself.
 
 A planner that raises an exception fails that query (status ``error``, with
 the message in ``queries.jsonl`` and the traceback in the log); the run goes
@@ -56,7 +58,7 @@ from movefree.bench.evaluation import (
     run_benchmark,
     summarize_evaluation,
 )
-from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
+from movefree.bench.runs import METRICS_FILE, RunError, create_run, load_average, write_json
 from movefree.bench.survey import QueryLog
 from movefree.config import (
     METHODS,
@@ -155,6 +157,9 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_arguments(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
+        # Read first, before this run loads the machine itself.
+        load_at_start = load_average()
+        logger.info("load average at the start: %s", load_at_start)
         evaluation = load_config(args.config, EvaluationConfig)
         robot_config = load_config(CONFIGS_DIR / evaluation.robot, RobotConfig)
         scenes = load_config(CONFIGS_DIR / evaluation.scenes, SceneConfig)
@@ -194,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
             logger=logger,
         )
         metrics = summarize_evaluation(log.read())
+    load_at_end = load_average()
+    metrics["load_average"] = {"start": load_at_start, "end": load_at_end}
     write_json(run_dir / METRICS_FILE, metrics)
 
     logger.info("queries: %s", metrics["queries"])
@@ -201,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("planning time by step [s]: %s", metrics["step_time_s"])
     logger.info("post-processing time [s]: %s", metrics["postprocessing_time_s"])
     logger.info("trajectories: %s", metrics["trajectories"])
+    logger.info("load average at the end: %s", load_at_end)
     logger.info("wrote %s", run_dir)
     return 0
 

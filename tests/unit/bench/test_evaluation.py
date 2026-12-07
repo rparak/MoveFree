@@ -34,7 +34,7 @@ from movefree.config import (
     SplineConfig,
     TimeParametrizationConfig,
 )
-from movefree.optim import PathSpline, time_parametrize
+from movefree.optim import PathSpline, spline_configurations, time_parametrize
 from movefree.planning import PlanResult, PlanStatus, RRTConnectPlanner
 from movefree.robots import RobotModel
 from movefree.scenes import Obstacle, Scene, build_scene_model
@@ -252,6 +252,8 @@ def test_trajectory_is_judged_by_its_ends_by_collisions_and_by_the_limits(
     without = judged(dataclasses.replace(planned, trajectory=None, duration=None), checker, robot)
     assert without.trajectory_valid is None and without.trajectory_reaches_goal is None
     assert without.trajectory_min_clearance is None and without.velocity_usage is None
+    assert without.trajectory_free_in_time is None
+    assert without.trajectory_min_clearance_in_time is None
     assert without.success
     # Another goal than the one the motion ends at: only that check fails.
     elsewhere = judged(planned, checker, robot, goal=GOAL + 0.01)
@@ -302,6 +304,37 @@ def test_motion_is_judged_itself_not_the_spline_that_the_planner_reports(
     # A trajectory without any report of a post-processing is judged all the same.
     bare = dataclasses.replace(swapped, postprocessing=None)
     assert judged(bare, checker, robot).trajectory_collision_free is False
+
+
+def test_motion_is_judged_at_the_samples_of_its_spline_by_the_rule_of_the_recheck(
+    planned: PlanResult, checker: CollisionChecker, robot: RobotModel
+) -> None:
+    trajectory = planned.trajectory
+    # The samples that the recheck of the post-processing checks, taken from the spline
+    # of the motion, and the samples of the motion in time.
+    on_spline = spline_configurations(trajectory.spline, COLLISION.max_joint_step)
+    in_time = motion_configurations(trajectory, CHECK_STEP, COLLISION.max_joint_step)
+    spline_clearance = min(checker.obstacle_clearance(q) for q in on_spline)
+    time_clearance = min(checker.obstacle_clearance(q) for q in in_time)
+    assert spline_clearance != time_clearance
+
+    verdict = judged(planned, checker, robot)
+
+    assert verdict.trajectory_min_clearance == spline_clearance
+    assert verdict.trajectory_min_clearance_in_time == time_clearance
+    assert verdict.trajectory_collision_free is verdict.trajectory_free_in_time is True
+    # A margin between the two smallest clearances: the verdict follows the samples of
+    # the spline, and the samples in time are reported apart from it.
+    between = dataclasses.replace(
+        COLLISION, safety_margin=(spline_clearance + time_clearance) / 2.0
+    )
+    narrow = CollisionChecker(checker._model, robot, between)
+    split = judged(planned, narrow, robot)
+    assert split.trajectory_collision_free is all(narrow.is_free(q) for q in on_spline)
+    assert split.trajectory_free_in_time is all(narrow.is_free(q) for q in in_time)
+    assert split.trajectory_collision_free is (spline_clearance > time_clearance)
+    assert split.trajectory_free_in_time is (time_clearance > spline_clearance)
+    assert split.trajectory_valid is split.trajectory_collision_free
 
 
 def test_path_that_arrives_after_the_time_limit_is_not_a_success(
@@ -508,6 +541,8 @@ def test_record_holds_the_outcome_and_the_times_of_a_query(
     )
     assert record.path_min_clearance == verdict.path_min_clearance
     assert record.trajectory_min_clearance == verdict.trajectory_min_clearance
+    assert record.trajectory_free_in_time is verdict.trajectory_free_in_time is True
+    assert record.trajectory_min_clearance_in_time == verdict.trajectory_min_clearance_in_time
     assert record.postprocessing_status == "success"
     assert record.duration == planned.trajectory.duration
     assert record.time_scale == planned.trajectory.time_scale
@@ -529,6 +564,7 @@ def query(
     postprocessing_status: str | None = "success",
     within_limits: bool = True,
     collision_free: bool = True,
+    free_in_time: bool = True,
 ) -> EvaluationRecord:
     """A hand-made record; every time and clearance differs from scene to scene."""
     has_path = status == "success"
@@ -562,6 +598,8 @@ def query(
         trajectory_within_limits=within_limits if timed else None,
         trajectory_valid=(within_limits and collision_free) if timed else None,
         trajectory_min_clearance=0.02 + 0.001 * scene_seed if timed else None,
+        trajectory_free_in_time=free_in_time if timed else None,
+        trajectory_min_clearance_in_time=0.019 + 0.001 * scene_seed if timed else None,
         duration=duration if has_path else None,
         spline_refits=0 if has_path else None,
         time_scale=time_scale if timed else None,
@@ -573,17 +611,19 @@ def query(
 # Scene 0 is a warm-up query that took long. Scene 3 ran into the time limit. Scene 4
 # was claimed by the planner and refused by the evaluation, with a long trajectory.
 # Scene 5 has a path without a trajectory. Scene 6 was slowed down and exceeds a limit
-# for the evaluation. Scene 7 collides along its motion. Scene 8 came in too late.
-# Scene 9 gave no scene, and the planner raised an exception in scene 10.
+# for the evaluation. Scene 7 collides along its motion, also at its samples in time;
+# scene 2 keeps the margin at the samples of its spline but not at those in time. Scene
+# 8 came in too late. Scene 9 gave no scene, and the planner raised an exception in
+# scene 10.
 RECORDS = [
     query(0, warmup=True, planning_time=4.0),
     query(1, planning_time=0.1, duration=1.0),
-    query(2, planning_time=0.3, duration=3.0),
+    query(2, planning_time=0.3, duration=3.0, free_in_time=False),
     query(3, status="timeout", planning_time=5.0),
     query(4, path_valid=False, planning_time=0.2, duration=50.0),
     query(5, planning_time=0.2, duration=None, postprocessing_status="no_spline"),
     query(6, planning_time=0.4, duration=2.0, time_scale=1.01, within_limits=False),
-    query(7, planning_time=0.6, duration=4.0, collision_free=False),
+    query(7, planning_time=0.6, duration=4.0, collision_free=False, free_in_time=False),
     query(8, planning_time=5.2, over_time_limit=True),
     unplanned_record(
         scene_seed=9, planner_seed=0, method="rrt_connect", warmup=False, status=NO_SCENE
@@ -643,12 +683,15 @@ def test_metrics_follow_the_evaluation_protocol() -> None:
     # of the refused query is not among them.
     assert metrics["trajectory_duration_s"]["mean"] == pytest.approx(2.4)
     assert metrics["trajectory_min_clearance_m"]["min"] == pytest.approx(0.02)
+    assert metrics["trajectory_min_clearance_in_time_m"]["min"] == pytest.approx(0.019)
     assert metrics["trajectories"] == {
         "count": 5,
         "valid": 3,
         "reach_goal": 5,
         "collision_free": 4,
         "within_limits": 4,
+        "not_free_in_time": 2,
+        "not_free_in_time_only": 1,
         "by_postprocessing_status": {"no_spline": 1, "success": 5},
         "slowed_down": 1,
         "max_velocity_usage": pytest.approx(0.97),
@@ -666,6 +709,8 @@ def test_metrics_of_no_query_are_empty() -> None:
     assert metrics["step_time_s"] == {}
     assert metrics["postprocessing_time_s"] is None
     assert metrics["trajectories"]["max_acceleration_usage"] is None
+    assert metrics["trajectory_min_clearance_in_time_m"] is None
+    assert metrics["trajectories"]["not_free_in_time"] == 0
     json.dumps(metrics, allow_nan=False)
 
 

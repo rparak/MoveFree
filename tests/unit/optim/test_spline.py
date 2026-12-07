@@ -154,6 +154,35 @@ def test_spline_is_rechecked_in_the_joint_steps_of_the_checker(
     assert len(samples) > 100
 
 
+@pytest.mark.parametrize("path", [OVER_THE_PLATE, AT_THE_LIMIT], ids=["at_once", "refitted"])
+def test_samples_of_a_spline_are_those_its_recheck_checked_in_the_last_round(
+    arm3: RobotConfig, fixtures_root: Path, path: np.ndarray
+) -> None:
+    # The judge of the benchmark checks a timed trajectory at spline_configurations of its
+    # spline (movefree.bench.evaluation.judge); these must be the configurations at which
+    # the recheck accepted that spline, bit for bit.
+    checker = CheckerWithRecord(checker_of(arm3, fixtures_root))
+
+    fit = fit_spline(path, checker, ROUNDS)
+
+    assert fit.spline is not None
+    samples = spline_configurations(fit.spline, COLLISION.max_joint_step)
+    knots = fit.spline.knots
+    # The last round asks for every knot, then for every stretch from knot to knot with
+    # both of its ends: a knot between two stretches is asked twice.
+    last_round = np.array(checker.asked[-(len(knots) + len(samples) + len(knots) - 2) :])
+    assert np.array_equal(last_round[: len(knots)], knots)
+    stretches = last_round[len(knots) :]
+    repeated = np.all(stretches[1:] == stretches[:-1], axis=1)
+    checked = np.concatenate([stretches[:1], stretches[1:][~repeated]])
+    assert len(checked) == len(samples)
+    assert np.array_equal(checked[:-1], samples[:-1])
+    # The end of the last stretch is the spline evaluated at its length, which equals
+    # its last knot up to rounding; that knot is checked exactly among the knots.
+    assert checked[-1] == pytest.approx(samples[-1], abs=1e-12)
+    assert np.array_equal(samples[-1], knots[-1])
+
+
 def test_added_knots_are_configurations_that_the_check_of_the_path_found_free(
     arm3: RobotConfig, fixtures_root: Path
 ) -> None:

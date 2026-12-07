@@ -7,6 +7,7 @@ from movefree.bench.runs import (
     create_run,
     environment,
     git_state,
+    load_average,
     stored_git_state,
     write_json,
 )
@@ -38,6 +39,7 @@ __all__ = [
     "environment",
     "git_state",
     "homotopy_class",
+    "load_average",
     "pending_queries",
     "read_queries",
     "run_queries",

@@ -880,3 +880,83 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** decided by the owner on 2026-12-07. GitHub Actions stopped on 2026-12-07 because the included usage of the account ran out; the owner set a monthly budget of 15 USD. With the draft pull request open, every push of phase 3 started two runs, that of the push (unit tests on Linux and macOS) and that of the pull request (the same and the integration tests): about 76–90 Linux-equivalent minutes per push, billed per job in whole minutes with macOS at ten times Linux, of which about 60 for the two macOS jobs, for about 19 pushes. A push of a phase branch now costs about 3–6 minutes, what the Linux unit job billed in runs #20 to #57. The integration tests took 5.8 minutes on Linux at `2fd431f` (77 passed, 16 skipped) and 9.5 to 17 minutes at `e6da958`, `591f43d` and `e81db89` (89 passed, 17 skipped, the same tests in all three). Of the 13 tests added since `2fd431f`, 11 are in `tests/integration/test_train.py` (about 2 minutes locally) and 2 are the cases of the new OOD config `ood_place`, one per test function, in `tests/integration/test_rrt_connect.py` (about 1 minute locally); the rest of the spread is the speed of the runner, with the same image in the last three runs (the run at `2fd431f` had an earlier image version).
 - **Alternatives considered:** the macOS job only on pull requests and on pushes to `main`, which saves only the macOS job of the push run while a pull request is open; the integration tests sped up with `pytest-xdist` or with a trained model shared by the training tests.
 - **Consequences:** failures on macOS or in the integration tests show only when the pull request of a phase is marked ready, or in a run started by hand. The session runs `pytest tests/integration` locally before every commit that touches a planner, the collision checker or a script. While a pull request is ready, a push starts a run of the push and a run of the pull request, so the Linux unit tests run twice. A pushed tag runs like a push to a phase branch; the project pushes no tags. The integration tests are not changed. `CLAUDE.md` and `docs/PROJECT_STRUCTURE.md` describe the new triggers.
+
+## 2026-12-07 – The plan of phase 4: the learned planners, the scenes and the rule for N and the repair budget
+- **Decision:** the owner answered the open questions of the plan of phase 4:
+  1. **Trajectories below the margin:** fix A (the recheck of the spline at a finer joint step) if, on 200 scenes of the development test set and the 4 known queries, a recheck step gives no trajectory that fails the evaluation's check of the trajectory and no "no spline" result more than today; it is taken at the smallest such step. Otherwise B: the evaluation judges a trajectory at the samples of its spline. The measurement gave B (next entry).
+  2. **Models:** the three final CVAE models, `runs/2026-12-06_1632_final_cvae_s0_base_s0`, `runs/2026-12-06_1711_final_cvae_s1_base_s1` and `runs/2026-12-06_1751_final_cvae_s2_base_s2`. N and the repair budget are tuned with seed 0 and confirmed with seeds 1 and 2; phase 5 reports all three.
+  3. **IL-Hybrid repairs the shortest candidate** when no candidate is collision-free.
+  4. **A repaired stretch is pruned, not shortened** by the random shortcut. The fallback is the full RRT-Connect planner, with shortcut and prune, within the time that is left of the 5 s.
+  5. **One repair budget per query,** spent by the colliding stretches in the order of the path.
+  6. **Timed runs of IL and IL-Hybrid run the model on the CPU with one thread.** The inference on a GPU is timed apart in phase 5.
+  7. **N and the repair budget are chosen on the 700 report scenes of the validation split of the final dataset,** scene seeds 120,300–120,999 of `configs/scenes/train.yaml`, as a plain scene set of `scripts/evaluate.py`. Scene 120406, which has no expert path, is a scene of that set and is counted. The 300 selection scenes, which chose the models, the final test set and the final OOD sets are not used.
+  8. **The OOD development sets** may be used for measurements of interest in phase 4, never for the choice of N or of the budget.
+  9. **The rule for N and the repair budget,** recorded before the grid runs:
+     - (a) only an N for which pure IL on the 700 scenes has a lower bound of the 95 % interval of its success rate of at least 80 % (C3); the interval is the Wilson interval, as for every rate of a model in this project (`configs/analysis/model.yaml`);
+     - (b) among those, the settings whose IL-Hybrid success rate is at least 99 % of that of RRT-Connect on the same scenes (C1);
+     - (c) among those, the lowest median planning time; settings tied within the spread over the seeds go to the smaller N, then to the smaller budget.
+
+     The grid is N ∈ {8, 16, 32, 64} × repair budget ∈ {0.05, 0.1, 0.2, 0.5} s. Pure IL runs for every N of the grid, as part of the choice. RRT-Connect runs on the same scenes on a quiet machine with the load stored, as the reference of (b).
+- **The model of a learned planner is loaded once, when the planner is built.** Loading is not part of the planning time, like the collision model of a scene, and the warm-up queries of a run are left out of the timing statistics. The planners state this in their documentation.
+- **Rationale:** decided by the owner on the proposed plan of phase 4. The scenes of the choice are scenes that neither the selection of a model nor any test has used. The rule puts C3 first, since N is the N of pure IL as well (2026-12-05), then C1, then the planning time of C2.
+- **Alternatives considered:** the development test set as the scenes of the choice; repairing the candidate with the fewest colliding segments; a shortcut of the repaired stretches; a budget per stretch.
+- **Consequences:**
+  - **Order of the phase:**
+    1. the change for the trajectories below the margin and the load of the machine;
+    2. pure IL as a planner;
+    3. IL-Hybrid;
+    4. both in `scripts/evaluate.py`;
+    5. the runs of the choice, which the owner runs;
+    6. the decision on N and the budget.
+  - **Not fixed yet, to be proposed with the runs of the choice:** how the spread over the seeds is measured for (c).
+
+## 2026-12-07 – A trajectory is judged at the samples of its spline; the load of the machine is stored with an evaluation run
+- **Decision:**
+  1. **The evaluation judges the collisions of a timed trajectory at samples of its spline** (fix B of the plan of phase 4):
+     - The judge takes the samples itself, from the spline of the trajectory and by the rule of the recheck of the post-processing (`spline_configurations`: no joint moves more than the joint step of the checker, 0.5°, between two samples). It does not read samples or verdicts that the post-processing of a planner reports.
+     - The trajectory follows its spline by construction. The judge still checks its ends, the velocity and acceleration limits at its samples in time, gridpoints and knots, and the position limits exactly, from the extremes of the spline.
+     - For information, and in no verdict, the judge also checks the trajectory at its samples in time, as it did before. Each query records whether those samples keep the margin and their smallest clearance (`trajectory_free_in_time`, `trajectory_min_clearance_in_time`). The metrics count the trajectories that do not keep it (`not_free_in_time`) and those of them that pass the check of their spline (`not_free_in_time_only`).
+     - The post-processing is not changed.
+  2. **`scripts/evaluate.py` stores the load average of the machine** (over 1, 5 and 15 minutes) at the start and at the end of a run, in `metrics.json` under `load_average`, and logs both. The start is read before the run builds anything. The end is read after the queries, so it includes the run itself: a single-threaded run adds about 1 to the 1-minute value.
+- **Rationale:** the rule of the owner (previous entry, item 1) gave B: no recheck step gave both no failing trajectory and no more "no spline" results.
+
+  **Why the recheck passed the 4 trajectories** (throwaway diagnosis; the 4 queries planned again with seed 0 reproduced the stored paths and trajectory clearances exactly):
+  - In every case the deepest point lies between two recheck samples about 0.5° apart, both of which keep the margin.
+  - The evaluation's samples in time lie elsewhere and closer together, at about 0.25°, and land in the dip.
+  - The paths themselves do the same: two of the four go below the margin between the samples at which they are checked.
+
+  Clearances in m; the recheck at 0.5°:
+
+  | Query | Lowest recheck sample | Lowest sample of the evaluation | Dense along the spline | Dip below the lower neighbouring recheck sample | Joint step there | Path at its samples / dense |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | development test 61225 | 0.010013 | 0.009994 | 0.009993 | 0.020 mm | 0.496° | 0.010028 / 0.010009 |
+  | development test 61291 | 0.010049 | 0.009947 | 0.009947 | 0.102 mm | 0.490° | 0.010119 / 0.010001 |
+  | "OOD place" 285 | 0.010023 | 0.009988 | 0.009976 | 0.047 mm | 0.499° | 0.010006 / 0.009964 |
+  | "OOD place" 871 | 0.010009 | 0.009939 | 0.009931 | 0.078 mm | 0.498° | 0.010009 / 0.009920 |
+
+  **The recheck at finer steps** (throwaway measurement):
+  - The queries: development test scenes 61,000–61,199 and the 4 known queries, 204 in all, planned with seed 0 without a time limit.
+  - Each path was post-processed with the recheck at each step and judged by the evaluation's check of the trajectory in time.
+  - "Deepest point" is the smallest clearance at the evaluation's samples, over the trajectories that exist.
+
+  | Recheck step | Deepest point | Trajectories that fail the evaluation's check | Refits (queries with a refit; most in one query) | "No spline" | Median spline time |
+  | --- | --- | --- | --- | --- | --- |
+  | 0.5° (before) | 0.009939 m, 0.061 mm below the margin | 4: the 4 known queries | 55 (22; 6) | 0 | 0.030 s |
+  | 0.25° | 0.009994 m, 0.006 mm below | 1: development test 61225 | 63 (23; 9) | 2: "OOD place" 285 and 871 | 0.059 s |
+  | 0.125° | 0.010003 m, none below | 0 | 64 (24; 9) | 2: the same | 0.118 s |
+  | 0.0625° | 0.010003 m, none below | 0 | 64 (24; 9) | 2: the same | 0.236 s |
+
+  - On the 200 development test scenes alone no trajectory failed and none had no spline at any step, with 44 refits at every step.
+  - The two "OOD place" queries are those whose paths go below the margin between their samples: at a finer step the refits pull the spline onto the path, which does not keep the margin densely either, so no spline is found.
+  - The margin is a property of samples at most 0.5° apart, for paths as for trajectories. The 0.01 m covers what the robot moves between two samples (`configs/collision/checker.yaml`); the dips measured here are at most about 0.1 mm.
+
+  The load average: the timing protocol of `docs/PROJECT.md` asks for the load of the machine with every reported time.
+- **Alternatives considered:** fix A at 0.125°, which leaves no failing trajectory, but no trajectory for 2 of the 204 queries; a recheck with a larger margin than that of the path, which fails wherever a path keeps exactly the margin at a knot; the start load in a file of its own, written when the run folder is created. An interrupted run is never used and is started again under a new name, so `metrics.json` holds both values.
+- **Consequences:**
+  - This replaces, for collisions, the samples in time of "The benchmark judges every result itself" (2026-12-01); the limits are still checked in time.
+  - A trajectory that the shared post-processing made with the collision config of the evaluation passes the collision check of the judge by construction, since the judge checks the points that the recheck accepted. The check still catches a trajectory made in another way, or with another collision config.
+  - The stored runs keep their verdicts: in the RRT-Connect runs of step 7 the 4 trajectories stay invalid. Under this rule they are valid, and their samples in time do not keep the margin.
+  - The records of runs made before this change have no fields "in time"; `scripts/summarize_runs.py` reads only their success.
+  - The comments of `configs/evaluation/*.yaml` and the documentation of `trajectory_check_time_step` describe the two checks.
+  - The known issue "Trajectories below the margin" is closed with this change.
+  - The RRT-Connect times for C2 come from runs that store the load (2026-12-05).

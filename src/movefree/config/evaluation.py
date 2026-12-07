@@ -40,11 +40,12 @@ class EvaluationConfig:
         goal_tolerance: Largest difference of any joint between the end of a
             path and the goal configuration at which the goal counts as
             reached [rad].
-        trajectory_check_time_step: Time between two samples at which the
-            evaluation checks a timed trajectory for collisions and against
-            the limits of the robot [s]. Its own value, apart from the step
-            at which the post-processing checked the trajectory, so that the
-            evaluation looks at other samples.
+        trajectory_check_time_step: Time between two samples in time at
+            which the evaluation checks a timed trajectory against the limits
+            of the robot and, for information, measures its clearance [s].
+            Its own value, apart from the step at which the post-processing
+            checked the limits, so that the evaluation looks at other samples.
+            Collisions are judged at samples of the spline of the trajectory.
     """
 
     method: str

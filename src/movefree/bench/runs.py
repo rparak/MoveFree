@@ -225,6 +225,20 @@ def environment() -> dict[str, Any]:
     }
 
 
+def load_average() -> dict[str, float]:
+    """Reads the load average of the machine.
+
+    The timing protocol of docs/PROJECT.md asks for the load of the machine to
+    be noted with every reported time.
+
+    Returns:
+        The average number of processes that ran or waited to run over the
+        last 1, 5 and 15 minutes, by ``1_min``, ``5_min`` and ``15_min``.
+    """
+    one, five, fifteen = os.getloadavg()
+    return {"1_min": one, "5_min": five, "15_min": fifteen}
+
+
 def write_json(path: Path, data: object) -> None:
     """Writes data as JSON to a file that must not exist yet.
 
