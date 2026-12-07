@@ -20,7 +20,7 @@ Load the project-manager skill.
 
 ## Rules
 - Nothing outside the scope in docs/PROJECT.md; ideas go to docs/BACKLOG.md.
-- Before a commit: unit tests pass and Ruff is clean.
+- Before a commit: unit tests pass and Ruff is clean; before a commit that touches a planner, the collision checker or a script, the integration tests pass locally too.
 - Library code under src/ and its tests are reviewed by the reviewer agent before their commit, after each module or major change, with a narrow brief; each reviewed increment is committed on the phase branch. Configs, scripts, status text and docs get one combined review at the end of a step.
 - The reviewer never edits files in the main tree; mutation runs go into a separate worktree or a temporary copy.
 - docs/PROGRESS.md, docs/DECISIONS.md and docs/support-chat.md are updated once, at the end of a step.
@@ -31,7 +31,7 @@ Load the project-manager skill.
 - Never overwrite an existing dataset or run.
 
 ## Commands
-- Tests: `pytest tests/unit` (CI, every push), `pytest tests/integration` (CI, pull requests and pushes to main), `pytest tests/` (full)
+- Tests: `pytest tests/unit` (CI, every push; on Linux alone for a phase branch), `pytest tests/integration` (CI, ready pull requests into main, pushes to main and runs by hand), `pytest tests/` (full)
 - Lint: `ruff check . && ruff format --check .`
 - Models: `python scripts/fetch_models.py`
 - Dataset: `python scripts/generate_dataset.py --config ...`

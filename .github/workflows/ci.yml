@@ -1,8 +1,19 @@
 name: CI
 
+# What runs depends on the event (docs/DECISIONS.md, 2026-12-07):
+#   push to a branch other than main     Ruff and unit tests on Linux
+#   pull request that is a draft         nothing
+#   pull request that is ready, and every later push to it,
+#   push to main, and a run by hand      Ruff and unit tests on Linux and macOS,
+#                                        and the integration tests (of pull requests,
+#                                        only for those into main)
+# The macOS minutes are billed at ten times the Linux minutes.
 on:
   push:
   pull_request:
+    # The default types and ready_for_review, so that marking a draft ready starts a run.
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,14 +30,22 @@ concurrency:
 jobs:
   test:
     name: Ruff and unit tests (${{ matrix.os }})
+    # No job for a draft pull request.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        # Linux alone for a push to a branch other than main, Linux and macOS otherwise.
         # macOS is named by its image: the jobs for macos-latest (macOS 26) of pull
         # request #2 were not given a runner (docs/DECISIONS.md, 2026-12-02).
-        os: [ubuntu-latest, macos-15]
+        os: >-
+          ${{ fromJSON(
+          (github.event_name == 'push' && github.ref != 'refs/heads/main')
+          && '["ubuntu-latest"]'
+          || '["ubuntu-latest", "macos-15"]'
+          ) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -96,11 +115,14 @@ jobs:
 
   integration:
     name: Integration tests (ubuntu-latest)
-    # For pull requests into main, the way the phase branches reach it, and for pushes
-    # to main: a run on main saves the model cache where later pull requests find it.
+    # For pull requests into main that are ready, the way the phase branches reach it,
+    # for pushes to main and for runs by hand: a run on main saves the model cache where
+    # later pull requests find it.
     if: >-
-      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      (github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      !github.event.pull_request.draft) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

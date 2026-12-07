@@ -38,7 +38,7 @@ movefree/
 ├── pyproject.toml                # dependencies, Ruff, pytest (mujoco==4.0.1, toppra==0.6.3, torch==2.15.0)
 ├── .gitignore
 │
-├── .github/workflows/ci.yml      # Ruff + unit tests on every push and pull request; integration tests on pull requests to main and pushes to main
+├── .github/workflows/ci.yml      # by event: a phase branch Ruff + unit tests on Linux; a draft pull request nothing; a ready pull request, main and a run by hand also macOS and the integration tests
 │
 ├── .claude/
 │   ├── skills/
@@ -113,8 +113,8 @@ movefree/
 │   └── repro_mujoco_box_capsule.py # plain-MuJoCo reproduction of a distance issue, for an upstream report
 │
 ├── tests/
-│   ├── unit/                     # fast tests, run in CI on every push and pull request
-│   ├── integration/              # full pipeline on small scenes, run locally and in CI on pull requests and pushes to main
+│   ├── unit/                     # fast tests, run in CI on every push and on every pull request that is not a draft
+│   ├── integration/              # full pipeline on small scenes, run locally and in CI on ready pull requests to main, pushes to main and runs by hand
 │   └── fixtures/                 # fixed scenes with known collision outcomes, analytic test arm
 │
 ├── third_party/mujoco_menagerie/ # downloaded, not committed; keeps its own LICENSE
@@ -140,8 +140,8 @@ movefree/
 |---|---|
 | Configuration | YAML in `configs/`, loaded with `PyYAML` into typed dataclasses; unknown keys and invalid values raise an error |
 | Code style | PEP 8, Google docstrings, type hints, Ruff (lint + format) |
-| Tests | pytest; unit tests in CI on every push and pull request, integration tests locally and in CI on pull requests and pushes to `main`; collision checker covered by fixtures with known outcomes and by the oracle test; a unit test fails if `docs/support-chat.md` differs from the output of its script; tests that draw need a graphics context and are skipped without one |
-| CI | GitHub Actions: Ruff + unit tests on every push and pull request (ubuntu-latest and macos-15); integration tests on pull requests to `main` and on pushes to `main` (ubuntu-latest, robot model cached); a newer run cancels an older one of the same event on the same ref, but no run on `main` in progress; the pip cache is keyed by the OS version; on Linux the CPU-only build of the pinned torch version is installed and checked |
+| Tests | pytest; unit tests in CI on every push and on every pull request that is not a draft, integration tests locally and in CI on ready pull requests to `main`, pushes to `main` and runs by hand; collision checker covered by fixtures with known outcomes and by the oracle test; a unit test fails if `docs/support-chat.md` differs from the output of its script; tests that draw need a graphics context and are skipped without one |
+| CI | GitHub Actions, by event (`docs/DECISIONS.md`, 2026-12-07): a push to a phase branch runs Ruff + unit tests on ubuntu-latest; a draft pull request runs nothing; a ready pull request, a push to `main` and a run by hand run Ruff + unit tests on ubuntu-latest and macos-15 and the integration tests (ubuntu-latest, robot model cached; of pull requests, those into `main`); a newer run cancels an older one of the same event on the same ref, but no run on `main` in progress; the pip cache is keyed by the OS version; on Linux the CPU-only build of the pinned torch version is installed and checked |
 | Reproducibility | explicit seeds; datasets with manifest and content hash; every run stores config, commit, dataset version and environment; every README figure is generated from stored runs and records them |
 | Plots and pictures | every plot uses the style file `src/movefree/viz/movefree.mplstyle` (LaTeX look without a TeX installation; `text.usetex` optional); rendered scenes take camera, lights and colours from `configs/viz/render.yaml`; figures are saved as PDF and PNG |
 | Shared components | one collision checker, one expert pipeline (also the RRT baseline), one post-processing, one benchmark script |

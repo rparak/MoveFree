@@ -252,3 +252,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-06 – The final sets, the final training in two parts, and the final test split untouched until phase 5
 - 2026-12-06 – The final OOD sets stay untouched until phase 5, like the final test split
 - 2026-12-06 – The end of phase 3: C4 as a development result on 699 report scenes; the baseline keeps 300 epochs
+- 2026-12-07 – CI runs by event: a phase branch on Linux alone, a draft pull request not at all
