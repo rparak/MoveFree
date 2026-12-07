@@ -960,3 +960,22 @@ Log of project decisions with their rationale. Newest entries at the bottom.
   - The comments of `configs/evaluation/*.yaml` and the documentation of `trajectory_check_time_step` describe the two checks.
   - The known issue "Trajectories below the margin" is closed with this change.
   - The RRT-Connect times for C2 come from runs that store the load (2026-12-05).
+
+## 2026-12-07 – Pure IL as a planner: its interface, its check and its timing
+- **Decision:** pure IL is `movefree.hybrid.ILPlanner` with the shared interface `plan(q_start, q_goal, scene, time_budget, seed=...)`, configured by `configs/planners/il.yaml` (`ILPlannerConfig`: time limit, training run, stored model, N, torch threads).
+  1. **Sampling:** the scene is encoded with the start and the goal of the query, not those stored in the scene, relative to the robot base, as in a dataset. The model is asked for N candidates with the stream `candidates` of the seed of the query, so the repair of IL-Hybrid can draw from a stream of its own. A model may return fewer, as the MSE baseline returns one.
+  2. **Check:** the candidates are checked shortest first, by joint-space length; candidates of the same length keep the order of the model, and one with a value that is not finite comes last. A candidate is checked as the judge checks a path: its values finite, then its waypoints, then its segments in the joint step of the checker. The first that passes is the path.
+  3. **Outcome:** a query without a collision-free candidate ends with the new status `no_free_candidate`. When the time budget is used up, no further candidate is checked and the query ends with `timeout`. `iterations` counts the checked candidates.
+  4. **Timing:** the planning time runs from the encoding of the scene to the end of the check, by the steps `sampling` and `check`. The model is loaded once by `load_il_planner`, which also sets the threads of PyTorch for the process. Neither that nor the collision model of a scene is part of the planning time (decision of the owner, "The plan of phase 4").
+  5. **The robot config of the planner must be the one the training run stored;** otherwise the planner is not built.
+  6. **N in `configs/planners/il.yaml` is 8,** the N of the validation of phase 3, until the choice of phase 4.
+- **Rationale:** the definitions of pure IL in `docs/PROJECT.md` ("IL-Hybrid", steps 1 and 2) and of C3 (2026-12-05). Checking the shortest first gives the shortest collision-free candidate without checking the others. The judge's order of checks bounds the cost of a candidate far outside the limits.
+  - A throwaway run of the final CVAE of seed 0 on development test scenes 61,000–61,019, with N = 8 and on the development machine with other programs open (no benchmark timing):
+    - 18 of 20 queries succeeded, and the judge accepted the path and the trajectory of each;
+    - the sampling took 0.4–1.1 ms, except 8.4 ms on the first query;
+    - the check took 3–40 ms.
+- **Alternatives considered:** checking every candidate and then taking the shortest free one; the seed of the query for the candidates without a stream of its own.
+- **Consequences:**
+  - The planner config holds the training run, so a run of a learned method names its model through the config it stores.
+  - The shared scene model of a query is built by `movefree.planning.build_planning_scene`, for RRT-Connect and the learned planners alike.
+  - `scripts/evaluate.py` gets the learned methods in step 4 of the plan.

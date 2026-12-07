@@ -58,11 +58,13 @@ class PlanResult:
             succeeded. For this planner it is the path after shortcut and
             prune, whose straight segments are collision-free.
         raw_path: The path of the search before shortcut and prune, shape
-            ``(m, dof)`` [rad]; ``None`` unless the search succeeded.
+            ``(m, dof)`` [rad]; ``None`` unless the search succeeded, and for
+            a planner without a search.
         planning_time: Wall-clock time to the geometric path: the search and
             shortcut and prune together [s]. Building the collision model of
             the scene is not part of it, nor is the post-processing.
-        iterations: Number of samples the search used.
+        iterations: Number of samples the search used; for a learned
+            planner, the number of candidates it checked.
         min_clearance: Smallest distance between the robot and the obstacles
             along the path [m], measured at the configurations at which the
             collision checker samples it and capped at the clearance cutoff
@@ -107,6 +109,29 @@ class PlanningScene:
     model: mujoco.MjModel
     robot: RobotModel
     checker: CollisionChecker
+
+
+def build_planning_scene(
+    robot: RobotConfig, collision: CollisionConfig, obstacles: tuple[Obstacle, ...], root: Path
+) -> PlanningScene:
+    """Builds the collision model and the checker of the obstacles of a scene.
+
+    Args:
+        robot: Robot config.
+        collision: Parameters of the collision checker.
+        obstacles: The obstacles of the scene.
+        root: Directory that ``robot.mjcf_path`` is relative to.
+
+    Returns:
+        The model, the robot binding and the checker.
+
+    Raises:
+        RobotModelError: If the robot model is missing or does not match the
+            robot config.
+    """
+    model = build_scene_model(robot, obstacles, root)
+    binding = RobotModel.from_model(model, robot)
+    return PlanningScene(model, binding, CollisionChecker(model, binding, collision))
 
 
 class RRTConnectPlanner:
@@ -157,10 +182,8 @@ class RRTConnectPlanner:
         # A copy of the obstacles as the key: a scene given a list could change it later.
         obstacles = tuple(scene.obstacles)
         if self._prepared is None or self._prepared[0] != obstacles:
-            model = build_scene_model(self._robot, obstacles, self._root)
-            robot = RobotModel.from_model(model, self._robot)
-            checker = CollisionChecker(model, robot, self._collision)
-            self._prepared = (obstacles, PlanningScene(model, robot, checker))
+            prepared = build_planning_scene(self._robot, self._collision, obstacles, self._root)
+            self._prepared = (obstacles, prepared)
         return self._prepared[1]
 
     def plan(

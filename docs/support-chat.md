@@ -34,7 +34,7 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 4 – IL-Hybrid: **in progress since 2026-12-07,** on the branch `phase-4-il-hybrid`, made from `main` at `e81db89`, the merge of pull request #4. Step 1 of its plan is done: the trajectories below the margin and the load of the machine (see "Next step"). Next: pure IL as a planner.
+Phase 4 – IL-Hybrid: **in progress since 2026-12-07,** on the branch `phase-4-il-hybrid`, made from `main` at `e81db89`, the merge of pull request #4. Steps 1 and 2 of its plan are done: the trajectories below the margin and the load of the machine, and pure IL as a planner (see "Next step"). Next: IL-Hybrid.
 
 Phase 3 – IL models: **done on 2026-12-06** and merged into `main` by pull request #4 as `e81db89` on 2026-12-07; CI on `main` passed (run 47765483206). Its output, the trained CVAE and the picture of the MSE problem, exists: the final training of the CVAE and of the MSE baseline on the final dataset (see "The end of phase 3"). The final test split and the final OOD sets stay untouched until phase 5 (`docs/DECISIONS.md`, 2026-12-06).
 
@@ -48,7 +48,7 @@ The history of phase 3: started on 2026-12-02. The work was on the branch `phase
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
 | 3. IL models | done | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through pull request #4, merged by the owner after CI is green. Training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem; the CVAE; the tuning with the defaults after it; step 7, the box along the whole direct motion, with `development_v2`, the OOD development sets and `scripts/evaluate_model.py`; the selection after the KL warm-up on 300 scenes; the learning curve over scenes; the final dataset, the final OOD sets and the final training of both models. All of it reviewed by the reviewer agent |
-| 4. IL-Hybrid | in progress | branch `phase-4-il-hybrid` from `main` at `e81db89`. Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run |
+| 4. IL-Hybrid | in progress | branch `phase-4-il-hybrid` from `main` at `e81db89`. Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run; pure IL as a planner (`movefree.hybrid.ILPlanner`) |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
 ### Latest results (criteria in docs/PROJECT.md)
@@ -68,7 +68,7 @@ The criteria are measured on the final test set in phase 5; until then a number 
 The plan of phase 4, set by the owner on 2026-12-07 (`docs/DECISIONS.md`, 2026-12-07, "The plan of phase 4"):
 
 1. **Trajectories below the margin and the load of the machine:** done (2026-12-07).
-2. **Pure IL as a planner,** with the shared interface: N candidates of the CVAE, the dense check of the shortest first; the model loaded once when the planner is built, on the CPU with one thread.
+2. **Pure IL as a planner:** done (2026-12-07).
 3. **IL-Hybrid:** local RRT-Connect repair of the shortest candidate within one repair budget per query, the repaired stretches pruned, the full RRT-Connect fallback within the 5 s; planning time by step.
 4. **Both in `scripts/evaluate.py`,** with their planner configs and the metrics of repairs and fallbacks.
 5. **The runs of the choice,** run by the owner on the 700 final validation report scenes: RRT-Connect; pure IL for N ∈ {8, 16, 32, 64}; IL-Hybrid on the grid of N and the repair budget ∈ {0.05, 0.1, 0.2, 0.5} s with seed 0; the best settings with seeds 1 and 2.
@@ -90,6 +90,7 @@ Notes of the session, not part of the owner's plan:
   - The OOD set before step 7 had 8 unsolved scenes (99.2 %, `docs/DECISIONS.md`, 2026-12-01).
   - The final "OOD size and yaw" set (seeds 130,000–130,999) has 9 unsolved scenes, also with 200,000 samples, none proven unsolvable: a cap of 99.1 % in its survey. Its dataset with expert paths leaves 17 scenes without a path, a cap of 98.3 % for a model judged through it. The final "OOD place" set has none.
 - **The safety margin holds at samples:** paths and trajectories keep the 0.01 m at samples at most 0.5° apart per joint, and can come closer between two samples; measured dips are at most about 0.1 mm (`docs/DECISIONS.md`, 2026-12-07). Since 2026-12-07 the evaluation judges a trajectory at samples of its spline and reports its samples in time for information. In the RRT-Connect runs of step 7, 4 of the 3,000 timed trajectories were judged invalid by the check in time (development test seeds 61225 and 61291, "OOD place" seeds 285 and 871); those runs keep their verdicts.
+- **The judge samples a timed trajectory without a bound on the number of samples:** a trajectory whose spline lies far outside the joint limits would be sampled densely over its whole length, at its knots and in time. The shared post-processing never makes one: its spline passes through the waypoints of the path, which the planner has checked to be free before it post-processes the path, and through knots that its recheck found free. Only a planner that times a motion outside the shared post-processing could hand one in (found by the review of 2026-12-07).
 - **The RRT-Connect times of step 7 have no load recorded;** they are development times. `scripts/evaluate.py` stores the load average at the start and the end of a run since 2026-12-07.
 - **The selection on 100 validation scenes is noisy:** any of 8 moves by up to about 20 points between two passes, and models are sometimes chosen inside the KL warm-up (the no-box controls of step 7 at epochs 6 to 9). Of the base models on "OOD size and yaw", one is 10 to 13 points below the other two. The final training selects on 300 scenes and not before the end of the warm-up (`docs/DECISIONS.md`, 2026-12-05); its CVAE models were selected at epochs 36, 48 and 63 of 75, and its MSE models at epochs 12, 108 and 144 of 300. The any-of-8 rate of the MSE on the 300 selection scenes moves without a trend: over the 25 passes it spans 6.7–18.0 %, 8.3–19.7 % and 7.0–16.0 % for the three seeds, and changes by up to 8.0 points from one pass to the next.
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
@@ -242,3 +243,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-07 – CI runs by event: a phase branch on Linux alone, a draft pull request not at all
 - 2026-12-07 – The plan of phase 4: the learned planners, the scenes and the rule for N and the repair budget
 - 2026-12-07 – A trajectory is judged at the samples of its spline; the load of the machine is stored with an evaluation run
+- 2026-12-07 – Pure IL as a planner: its interface, its check and its timing

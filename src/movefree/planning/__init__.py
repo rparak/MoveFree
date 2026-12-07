@@ -6,6 +6,7 @@ from movefree.planning.planner import (
     PlanningScene,
     PlanResult,
     RRTConnectPlanner,
+    build_planning_scene,
 )
 from movefree.planning.resample import fraction_deviation, resample_path
 from movefree.planning.rrt import PlanStatus, RRTConnectResult, rrt_connect
@@ -19,6 +20,7 @@ __all__ = [
     "PlanningScene",
     "RRTConnectPlanner",
     "RRTConnectResult",
+    "build_planning_scene",
     "fraction_deviation",
     "path_length",
     "prune",

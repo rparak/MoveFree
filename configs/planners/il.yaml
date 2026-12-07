@@ -1,0 +1,18 @@
+# Pure IL: the candidates of a trained model, checked shortest first
+# (docs/PROJECT.md, "IL-Hybrid", steps 1 and 2). Schema: movefree.config.ILPlannerConfig.
+# Units: s. Paths are relative to the repository root.
+
+# The same limit as for every method (docs/PROJECT.md, "Compared Methods").
+time_limit: 5.0
+
+# The model: the final CVAE of training seed 0 (docs/DECISIONS.md, 2026-12-07, "The plan
+# of phase 4"), the model of its selected epoch.
+training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0
+checkpoint: selected
+
+# Candidates N per query. A starting value, the N of the validation of phase 3;
+# N is chosen in phase 4 on the validation scenes by the rule of the owner.
+candidates: 8
+
+# PyTorch runs in one thread in every timed run, like the collision checks.
+torch_threads: 1
