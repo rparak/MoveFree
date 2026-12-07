@@ -1,0 +1,34 @@
+# Grid over the weight of the KL term and the size of the latent variable of the
+# CVAE, on the development dataset, everything else as in its training config.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/cvae_beta_latent.yaml --name grid_cvae
+# Decided by the owner (docs/DECISIONS.md, 2026-12-03): in the first stored run
+# z carried about 10 nats, far more than the choice of a way around the box
+# needs; the grid looks for a setting whose samples from the prior are worth
+# what the decoder gives at the mean of the posterior.
+
+# The training config that every setting starts from.
+base: training/cvae.yaml
+# The analysis of every trained model.
+analysis: analysis/model.yaml
+
+# Values that every setting changes in the base config.
+fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
+  # One path per homotopy class: the default when this config was run, kept
+  # so that the config still means that run (docs/DECISIONS.md, 2026-12-04).
+  - {key: data.selection, value: one_per_class}
+
+# Every combination of these values is one setting: 4 x 2 = 8 models per seed.
+# beta 0.02 with latent size 4 is the starting point, the base config when the
+# grid was run.
+grid:
+  - key: cvae.beta
+    values: [0.02, 0.1, 0.5, 2.0]
+  - key: cvae.latent_size
+    values: [2, 4]
+
+# One training seed each; the best settings are repeated with three.
+seeds: [0]

@@ -71,6 +71,35 @@ class ConfigCheck:
 
 
 @dataclass(frozen=True)
+class Clearances:
+    """What one configuration is closest to, by the kind of the checked pairs.
+
+    A measurement for reports: it tells why a configuration is not free. The
+    verdict itself is ``CollisionChecker.is_free``, which this agrees with.
+
+    Attributes:
+        in_limits: True if the configuration respects the joint position limits.
+        obstacles: Smallest signed distance between the robot and the
+            obstacles [m], as ``CollisionChecker.obstacle_clearance`` gives it.
+        floor: Smallest signed distance between the robot and the floor [m].
+        robot: Smallest signed distance between two links of the robot that
+            are checked against each other [m].
+        link_through_obstacle: True if the axis of a link passes through an
+            obstacle; the distance to the obstacles is then minus the radius
+            of that link, a lower bound of the depth.
+
+    Every distance is capped at the clearance cutoff, which it also has
+    without a pair of its kind.
+    """
+
+    in_limits: bool
+    obstacles: float
+    floor: float
+    robot: float
+    link_through_obstacle: bool
+
+
+@dataclass(frozen=True)
 class SegmentCheck:
     """Result of checking a straight joint-space segment.
 
@@ -245,6 +274,35 @@ class CollisionChecker:
             closest_pair=closest_pair,
             obstacle_clearance=min(obstacle_distances, default=cutoff),
             free=in_limits and min_distance >= self._config.safety_margin,
+        )
+
+    def clearances(self, q: np.ndarray) -> Clearances:
+        """Measures one configuration by the kind of what it is close to.
+
+        Slower than ``is_free``, like ``check_config``: every pair is measured
+        up to the clearance cutoff.
+
+        Args:
+            q: Joint angles of shape ``(dof,)`` [rad].
+
+        Returns:
+            The smallest distance to the obstacles, to the floor and between
+            the links of the robot. The configuration is free exactly if it
+            is within the limits and all three are at least the safety margin.
+        """
+        q = self._robot.as_configuration(q)
+        self._update_kinematics(q)
+        cutoff = self._config.clearance_cutoff
+        return Clearances(
+            in_limits=self._robot.within_limits(q),
+            obstacles=min(self._obstacle_distances(cutoff), default=cutoff),
+            floor=min(
+                (self._mujoco_distance(pair, cutoff) for pair in self._floor_pairs), default=cutoff
+            ),
+            robot=min(
+                (self._mujoco_distance(pair, cutoff) for pair in self._self_pairs), default=cutoff
+            ),
+            link_through_obstacle=bool(self._capsule_box.pierced(self._data).any()),
         )
 
     def obstacle_clearance(self, q: np.ndarray) -> float:

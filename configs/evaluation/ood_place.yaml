@@ -1,0 +1,44 @@
+# Benchmark on the development set of "OOD place": the boxes of training, nearer
+# to the start or the goal (owner, docs/DECISIONS.md, 2026-12-04).
+# Schema: movefree.config.EvaluationConfig. Paths are relative to configs/.
+# Run by: python scripts/evaluate.py --config configs/evaluation/ood_place.yaml
+#   --name evaluation_ood_place_rrt_connect
+# One run measures one method on one scene set; every method is run with the
+# same file but for its method and planner entries.
+
+method: rrt_connect
+
+robot: robots/ur5e.yaml
+# Seeds 0-999 of configs/scenes/ood_place.yaml, the scenes of
+# runs/2026-12-04_1411_survey_ood_place: every one solved by every planner seed,
+# so the cap is 100 %. The kept boxes are smaller than the configured range
+# (mean width 0.331 m against 0.350 m), so this set also differs from training
+# in the size of the box, and its success rate is likely somewhat optimistic.
+scenes: scenes/ood_place.yaml
+first_scene_seed: 0
+scene_count: 1000
+
+# The evaluation margin: a path counts as collision-free if this checker
+# accepts it. The planner plans with the same checker config.
+collision: collision/checker.yaml
+
+# The planner of the method. Its time_limit is the limit of every query.
+planner: planners/rrt_connect.yaml
+# The same post-processing for every method.
+postprocessing: planners/postprocessing.yaml
+
+planner_seed: 0
+
+# Queries at the start of a run that are planned and counted, but left out of
+# the timing statistics (docs/PROJECT.md, timing protocol).
+warmup_queries: 5
+
+# A path reaches the goal if its last waypoint differs from the goal
+# configuration by no more than this in any joint.
+goal_tolerance: 1.0e-9
+
+# The evaluation checks every timed trajectory itself, at samples in time this
+# far apart: for collisions, and against the velocity and acceleration limits.
+# Not the step at which the post-processing checked it (1 ms) nor a multiple of
+# it, so that the two checks look at different samples.
+trajectory_check_time_step: 0.00037

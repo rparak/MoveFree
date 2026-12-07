@@ -20,15 +20,38 @@ data:
   # first and the last are the start and the goal, copied from its input.
   # Starting value, tuned later (docs/DECISIONS.md, 2026-12-02).
   waypoints: 16
-  # Paths of a scene that are used. one_per_class, the default of both models:
-  # one path per homotopy class, the one with the lowest planner seed. Options
-  # for a comparison: shortest_per_class (the shortest path of the class in
-  # joint space, on a tie the lowest planner seed) and all.
-  selection: one_per_class
+  # Paths of a scene that are used. all, the default of both models since step
+  # 6: every stored path of a scene (docs/DECISIONS.md, 2026-12-04). Options
+  # for a comparison: one_per_class (one path per homotopy class, the one with
+  # the lowest planner seed; the default before) and shortest_per_class (the
+  # shortest path of the class in joint space, on a tie the lowest planner seed).
+  selection: all
+  # Of how many planner seeds of a scene the paths are used, in training and
+  # validation alike: null, every stored planner seed; k, the planner seeds 0 to
+  # k - 1, whichever of them were solved. For the measurement of paths per scene
+  # of phase 3, step 7 (docs/DECISIONS.md, 2026-12-04).
+  planner_seeds: null
   # Share of the training scenes that are used, in (0, 1]: the scenes with the
   # lowest seeds, their number rounded to the nearest whole scene. 0.25 and 0.5
   # are the other points of the learning curve.
   train_scene_fraction: 1.0
+  # What a model predicts for an inner waypoint. absolute, the default: its
+  # joint angles. Option for one comparison: offsets, its offset from the
+  # straight joint-space motion from the start to the goal.
+  target: absolute
+  # false, the default: the model sees the obstacles. true, for a control: it
+  # is shown every obstacle slot empty, in training, selection and evaluation,
+  # while its paths are judged against the true obstacles.
+  hide_obstacles: false
+  # What a model is given of a scene. base, the default: the scene encoding.
+  # tool_frame: the scene encoding with derived values appended - the tool
+  # position at start, goal and the middle of the straight joint-space motion,
+  # and every obstacle in a frame at that middle tool position
+  # (movefree.learning.features).
+  encoding: base
+  # For tool_frame: the shortest horizontal length [m] of a direction that a
+  # frame takes its first axis from; a shorter one falls back to the next.
+  tool_frame_min_horizontal_distance: 0.01
 
 # Seed of the run. Every source of randomness draws from its own stream, which
 # is derived from this seed and the name of the source.
@@ -46,10 +69,27 @@ device: cpu
 network:
   hidden_sizes: [512, 512, 512]
 
-# Adam on minibatches. Starting values, tuned later. The model of the last
-# epoch is stored; the selection by validation success joins with the
-# validation metrics.
+# Adam on minibatches. Starting values, confirmed by the owner and tuned later.
 optimization:
   learning_rate: 1.0e-3
   batch_size: 128
   epochs: 300
+
+# Validation on the paths of the model, with the collision checker above. In
+# every validation scene the model is asked for `samples` candidate paths (N);
+# the model with the highest any-of-N success rate is stored. A pass runs after
+# every `every_epochs` epochs and after the last one.
+validation:
+  samples: 8
+  every_epochs: 10
+  # The passes of a training run on this many validation scenes, those with
+  # the lowest seeds, and the model is selected on them; the other validation
+  # scenes are held out, and the analysis of the selected model reports on
+  # them. null: all validation scenes, none held out, as for the development
+  # dataset with its 100 validation scenes.
+  scenes: null
+  # From which pass on a model can be selected: after_warmup, only once the
+  # weight of the KL term has reached beta (the CVAE; the baseline has no
+  # warm-up), or first_pass, from the first pass on, as every run before this
+  # option (docs/DECISIONS.md, 2026-12-05).
+  selection_start: after_warmup

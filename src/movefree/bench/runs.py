@@ -31,6 +31,9 @@ METRICS_FILE = "metrics.json"
 # Libraries whose versions can change a result.
 _LIBRARIES = ("movefree", "mujoco", "numpy", "scipy", "toppra", "torch", "PyYAML")
 _RUN_NAME = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
+# A run folder is named by the minute it was started in and the name of the run.
+_STAMP_FORMAT = "%Y-%m-%d_%H%M"
+_STAMPED_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}_(?P<name>[a-z0-9]+(_[a-z0-9]+)*)")
 _LINUX_CPU_INFO = Path("/proc/cpuinfo")
 _BYTES_PER_GIB = 2**30
 _WORK_TREE_CLEAN = "work tree clean"
@@ -82,7 +85,7 @@ def create_run(
     config_text = yaml.safe_dump(dict(config), sort_keys=False)
     described = environment()
 
-    run_dir = Path(runs_dir) / f"{now.strftime('%Y-%m-%d_%H%M')}_{name}"
+    run_dir = Path(runs_dir) / f"{now.strftime(_STAMP_FORMAT)}_{name}"
     try:
         run_dir.mkdir(parents=True)
     except FileExistsError as err:
@@ -91,6 +94,28 @@ def create_run(
     _write_new(run_dir / GIT_COMMIT_FILE, commit_text)
     write_json(run_dir / ENVIRONMENT_FILE, described)
     return run_dir
+
+
+def runs_named(runs_dir: Path, name: str) -> list[Path]:
+    """Finds the run folders of a runs directory that have a given name.
+
+    Args:
+        runs_dir: Directory that holds all runs; it need not exist.
+        name: Name of the runs, as it was given to ``create_run``.
+
+    Returns:
+        The folders ``<time stamp>_<name>`` of the directory, with exactly
+        this name, sorted by their time stamp; finished or not.
+    """
+    runs_dir = Path(runs_dir)
+    if not runs_dir.is_dir():
+        return []
+    found = []
+    for path in sorted(runs_dir.iterdir()):
+        match = _STAMPED_NAME.fullmatch(path.name)
+        if match is not None and match["name"] == name and path.is_dir():
+            found.append(path)
+    return found
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,28 @@
+# Overfit check: can the model learn a few training scenes by heart and pass the
+# validation on them? Schema: movefree.config.OverfitCheckConfig.
+# Run by: python scripts/check_overfit.py --name overfit_mse_development
+# If the rate on the learned scenes is clearly below 1, the fault is between the
+# dataset and the judge (the targets, the normalization of the joint angles
+# there and back, the order of the waypoints, the assembly of a path, the scene
+# of the validator), not in the model. The check does not prove that the model
+# is given the obstacle: scripts/analyze_model.py checks that on a stored
+# model. Paths are relative to configs/.
+
+# The model that is checked: its dataset, K, network, learning rate, batch size
+# and seed. Its path selection is not used: the check trains on one path per
+# homotopy class (one_per_class), whatever the training config names.
+training: training/mse.yaml
+# The level of the intervals and the bins of the failures.
+analysis: analysis/model.yaml
+
+# Training scenes in which the expert found one homotopy class among all its
+# stored paths; the 32 with the lowest seeds. With one path per class such a
+# scene has one path, so nothing can be averaged within a scene.
+scenes: 32
+expert_classes: 1
+
+# No selection: the model after the last epoch is the one that is judged. A
+# fixed number of epochs; the training loss of the baseline on 32 paths reaches
+# its floor before epoch 1,500, with spikes in between.
+epochs: 2000
+validation_every_epochs: 250

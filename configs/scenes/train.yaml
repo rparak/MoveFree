@@ -6,7 +6,10 @@
 # around it. A sampled quantity is a list of intervals; values are drawn from
 # their union.
 #
-# The ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30).
+# The ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30); the place
+# on the direct motion was changed by the owner after the survey of phase 3,
+# step 7 (docs/DECISIONS.md, 2026-12-04). The scenes before that change, with the
+# box at the middle of the motion, are configs/scenes/train_middle.yaml.
 
 obstacle:
   # A plate: extent along the direction it faces, across it, and vertically. Sizes of
@@ -17,8 +20,11 @@ obstacle:
   # Rotation about the vertical axis relative to facing the base from the tool position
   # that the box is placed on: +-30 deg.
   yaw: [{min: -0.5235987755982988, max: 0.5235987755982988}]
-  # The box is placed on the tool position halfway from start to goal.
-  path_fraction: [{min: 0.5, max: 0.5}]
+  # The box is placed on the tool position at a place drawn uniformly from 0.2
+  # to 0.8 of the way from start to goal. Nearer the ends over 60 % of the pairs
+  # that get a box are given up and the kept boxes shrink (the place survey of
+  # phase 3, step 7); 0.1-0.2 and 0.8-0.9 are the place OOD set (ood_place.yaml).
+  path_fraction: [{min: 0.2, max: 0.8}]
   # The box center lies within half of each half extent of that tool position, so
   # the tool position is in the inner half of the box.
   max_center_offset: 0.5

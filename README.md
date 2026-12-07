@@ -161,13 +161,16 @@ print(train.inputs.shape, train.targets.shape)  # (n, 39) (n, 16, 6)
 
 ## Train a model
 
-`scripts/train.py` trains the model of a training config on a dataset. So far the model is the MSE baseline, a regression network that predicts one path per scene; the CVAE joins later. A model predicts the inner waypoints of a path of K waypoints, and the start and the goal are copied from its input. When the data is loaded, every target is checked with the collision checker of the evaluation, and a target that fails ends the run before it starts.
+`scripts/train.py` trains the model of a training config on a dataset. There are two models. The MSE baseline is a regression network that predicts one path per scene. The CVAE has a latent variable z next to the scene in the input of the same network: it returns one path for every draw of z, so several different paths per scene. A model predicts the inner waypoints of a path of K waypoints, and the start and the goal are copied from its input. When the data is loaded, every target is checked with the collision checker of the evaluation, and a target that fails ends the run before it starts. A check that passes leaves a record in `data/target_checks/`, so a later run with the same paths, configs, robot model and code does not check again.
+
+A model is selected by its paths, not by its loss. Every few epochs it is asked for N candidate paths in every validation scene, and every path is judged by the function with which the benchmark judges the path of a planner: within the joint limits and collision-free at the margin of the evaluation. The stored model is that of the epoch with the highest any-of-N success rate, the share of validation scenes with at least one successful path; the shipped configs of the CVAE select only from the passes after the warm-up of its KL weight (`validation.selection_start`).
 
 ```bash
 python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
+python scripts/train.py --config configs/training/cvae.yaml --name train_cvae_development
 ```
 
-The run folder under `runs/` holds the model after the last epoch in `checkpoint.pt`, with the normalization of its data, the dataset it was trained on in `dataset_version.txt` and the losses of every epoch in `metrics.json`. On the CPU, two runs of one config on one machine, with the same number of threads, give the same model. The losses are mean squared errors in normalized units, not what a model is judged by: that is the share of its paths that are collision-free, which is measured apart from the loss. Use a stored model in Python:
+The run folder under `runs/` holds the selected model in `checkpoint.pt` (and the model after the last epoch in `checkpoint_last.pt`), with the normalization of its data and where it came from (training config, dataset, git commit, PyTorch version), the dataset it was trained on in `dataset_version.txt`, and in `metrics.json` the losses of every epoch, the rates of every validation pass and the validation of the selected model: per-sample and any-of-N success, the coverage of the homotopy classes that the expert found, per class, and the path length relative to the expert. On the CPU, two runs of one config on one machine, with the same number of threads, give the same model. The losses are in normalized units and are reported for information: the mean squared error, and for the CVAE also the KL divergence from the posterior of its latent variable to the prior, recorded apart with the weight it had in every epoch. Use a stored model in Python:
 
 ```python
 import torch
@@ -178,6 +181,40 @@ model = load_checkpoint("runs/<folder>/checkpoint.pt", torch.device("cpu")).mode
 # the MSE baseline has one, so read their number from the result.
 paths = model.sample(x, n=8, seed=0)  # (m, 16, 6) with m <= n
 ```
+
+To see why the paths of a stored model fail, analyze its run:
+
+```bash
+python scripts/analyze_model.py --run runs/<training run> --name analysis_mse_development
+```
+
+This writes a run of its own with every rate and its Wilson interval, on the validation scenes and on the training scenes, the success rate by the number of homotopy classes that the expert found in a scene, the reasons of the failures (joint limits, the box, the floor, the robot itself) with the smallest distance of the failed paths to the box, how far the paths leave the straight motion from start to goal against the paths of the expert, and the time of a validation pass by step. `--checkpoint last` analyzes the model after the last epoch instead of the selected one. For a CVAE the analysis also checks for posterior collapse, a model that ignores its latent variable: the KL divergence from the posterior to the prior by latent dimension, how far the samples of one scene are apart next to the paths of the expert, and how many homotopy classes they have. It reports what the decoder reaches when it is given the mean of the posterior of an expert path instead of a sample from the prior, and the any-of-N success rate for several numbers N of candidates with the time it takes to check them.
+
+Several settings of a model, or several training seeds, are run from one tuning config: a base training config, values that are varied, and seeds. Every model is trained and analyzed as a stored run of its own, and a last run holds the table of all of them.
+
+```bash
+python scripts/tune.py --config configs/tuning/cvae_beta_latent.yaml --name grid_cvae
+```
+
+Before a low success rate is read as a property of a model, check the way from the dataset to the judge: a model that learns a few training scenes by heart must pass the validation on them. This proves that targets, normalization, path assembly and the scene of the validator fit together; that the model is given the box, and uses it, is part of the analysis above.
+
+```bash
+python scripts/check_overfit.py --name overfit_mse_development
+```
+
+How much of this is in the data itself is measured without a model: every pair of stored expert paths of a scene is averaged waypoint by waypoint and the mean path is judged like the path of a model, apart for the pairs within one homotopy class and for those across classes.
+
+```bash
+python scripts/measure_class_spread.py --name class_spread_development
+```
+
+The picture of what the baseline does wrong is made from its training run:
+
+```bash
+python scripts/render_mse_problem.py --run runs/<training run> --name mse_problem_development
+```
+
+It draws one validation scene with the path of the baseline and the paths of the expert on the left and on the right of the box, and plots how far the paths of the baseline leave the straight motion against the expert, apart for the scenes in which the expert found one class and for those in which it found several. The scene is chosen by a rule that is stored with the run (`configs/viz/mse_problem.yaml`), not by eye: the expert found both classes there, the path of the baseline has a link through the box, and of such scenes it is the one with the lowest seed.
 
 ## Benchmark a method
 
@@ -211,17 +248,20 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | --- | --- |
 | `configs/robots/ur5e.yaml` | MJCF path, model source, joint names, position, velocity and acceleration limits, start and goal ranges, collision model, reachability test, end effector |
 | `configs/scenes/train.yaml` | in-distribution scenes: size, yaw and place of the box on the direct path from start to goal; clearance at start and goal; rejection of unreachable goals |
-| `configs/scenes/ood.yaml` | out-of-distribution scene ranges |
+| `configs/scenes/ood.yaml` | out-of-distribution scenes "OOD size and yaw": larger boxes, turned further, at the places of training |
+| `configs/scenes/ood_place.yaml` | out-of-distribution scenes "OOD place": the boxes of training, nearer to the start or the goal |
+| `configs/scenes/train_middle.yaml` | the in-distribution scenes before phase 3, step 7, with the box at the middle of the direct path |
 | `configs/collision/checker.yaml` | joint step of segment checks, safety margin, clearance cutoff |
 | `configs/planners/rrt_connect.yaml` | planning time limit, RRT-Connect step length and iteration limit, shortcut iterations |
 | `configs/planners/postprocessing.yaml` | the post-processing of every method: refits of the spline, TOPP-RA gridpoints and margin on the limits, time step of the limit check |
 | `configs/datasets/development.yaml` | development dataset: scene config, planner seeds per scene, safety margin of the expert, waypoints per target, splits by scene seed |
 | `configs/evaluation/development.yaml` | benchmark on the development test set: method, scene set, planner and post-processing configs, warm-up queries, tolerances of the judge |
-| `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device, network size, learning rate, batch size and epochs |
+| `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device, network size, learning rate, batch size and epochs, the samples per scene and the frequency of the validation |
+| `configs/analysis/model.yaml` | analysis of a stored model: level of the confidence intervals, bins of the smallest distance of a failed path to the box |
 | `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, floor, path overlay, playback speed; the colours of plots |
 | `configs/viz/readme_assets.yaml` | the stored runs that the README figures and the animation are made from, and the size and palette of the animation |
 
-Configs for the other planners and for the CVAE are added in the phases that need them.
+`configs/training/cvae.yaml` is the same for the CVAE, with the size of its latent variable, its encoder, and the weight of the KL term of its loss with its warm-up. Configs for the other planners are added in the phases that need them.
 
 The PyTorch device is a value of the training config (`cpu`, `mps` or `cuda`), never a hard-coded choice. The default is `cpu`, which gives the same numbers on every run of a machine. There is no CUDA on Apple Silicon; use `cpu` or `mps` there. `cuda` is untested: the value is accepted, but nothing has been run on an NVIDIA GPU, where PyTorch documents that the deterministic algorithms that `scripts/train.py` asks for need the environment variable `CUBLAS_WORKSPACE_CONFIG`.
 

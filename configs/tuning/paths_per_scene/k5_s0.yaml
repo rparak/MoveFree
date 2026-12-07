@@ -1,0 +1,25 @@
+# The measurement of paths per scene of phase 3, step 7 (docs/DECISIONS.md, 2026-12-04),
+# setting k5, training seed 0: the paths of the first 5 planner seeds of all 20,000
+# training scenes, 300 epochs (the default of step 7). The CVAE with the defaults of
+# step 6 and the base encoding, on development_v2, selected on its 100 validation scenes
+# with the lowest seeds and reported on the other 900. One file per setting and seed, so
+# that a failed run does not stop the next one.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/paths_per_scene/k5_s0.yaml
+#   --name paths_k5_s0
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+
+fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
+  # Generated from configs/datasets/development_v2.yaml.
+  - {key: data.dataset, value: 2026-12-04_1436_development_v2}
+  - {key: validation.scenes, value: 100}
+  - {key: data.planner_seeds, value: 5}
+
+grid: []
+
+seeds: [0]

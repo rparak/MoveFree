@@ -1,0 +1,45 @@
+# Out-of-distribution scenes "OOD place", one of the two OOD sets of the
+# generalization test. Schema: movefree.config.SceneConfig. Units: m, rad.
+# The in-distribution scenes of train.yaml, value for value, with the box placed
+# nearer to the start or to the goal than in training. It measures the
+# generalization in the place of the box on its own (owner, docs/DECISIONS.md,
+# 2026-12-04). The place survey of phase 3, step 7 measured these places
+# (runs/2026-12-04_1310_survey_place_0p1_0p2 and
+# runs/2026-12-04_1318_survey_place_0p8_0p9): every scene solved, but over 60 %
+# of the pairs that get a box are given up there and the kept boxes are smaller.
+
+obstacle:
+  # A plate: extent along the direction it faces, across it, and vertically. Sizes of
+  # the earlier in-distribution plates; the box may float.
+  thickness: [{min: 0.02, max: 0.10}]
+  width: [{min: 0.20, max: 0.50}]
+  height: [{min: 0.20, max: 0.50}]
+  # Rotation about the vertical axis relative to facing the base from the tool position
+  # that the box is placed on: +-30 deg.
+  yaw: [{min: -0.5235987755982988, max: 0.5235987755982988}]
+  # Nearer to the start or to the goal than the places of training (0.2-0.8):
+  # between 0.1 and 0.2, or between 0.8 and 0.9, of the way from start to goal.
+  path_fraction:
+    - {min: 0.1, max: 0.2}
+    - {min: 0.8, max: 0.9}
+  # The box center lies within half of each half extent of that tool position, so
+  # the tool position is in the inner half of the box.
+  max_center_offset: 0.5
+
+# At the start and at the goal the robot keeps this distance from the box, from
+# the floor and between its own links [m]. It is the margin with which the
+# expert plans the paths of a dataset (configs/datasets/), so that the expert
+# can plan in every scene; evaluation uses the safety margin of the collision
+# config, 0.01 m, which is smaller.
+endpoint_clearance: 0.02
+
+# Reject a start and goal pair whose goal is proven unreachable: the links that
+# the first joints move cannot get from the start to the goal joint angles past
+# the obstacle (configs/robots/, reachability). A pair for which nothing is
+# proven is kept.
+reject_unreachable_goal: true
+
+# Sampling budget per scene: pairs of start and goal, and box sizes per pair
+# before another pair is drawn.
+max_pair_attempts: 200
+max_size_attempts: 5

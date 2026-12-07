@@ -1,4 +1,4 @@
-"""Fixtures of the learning tests: the data of a small training run on the test arm."""
+"""Fixtures of the unit tests of learning and of the scripts on models: a small training run."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
@@ -78,7 +79,14 @@ def arm3_training_data(
             for split in (data.train, data.validation)
             for name in ("inputs", "targets", "passages", "scene_seeds", "planner_seeds")
         ),
+        *(
+            getattr(data.validation_expert, name)
+            for name in ("inputs", "passages", "scene_seeds", "planner_seeds", "lengths")
+        ),
     ]
     for array in shared:
-        array.flags.writeable = False
+        # A model of joint angles has no statistics of offsets; the flag of the obstacles
+        # is not an array.
+        if isinstance(array, np.ndarray):
+            array.flags.writeable = False
     return data

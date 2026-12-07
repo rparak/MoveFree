@@ -1,0 +1,36 @@
+# The three comparisons that step 6 holds besides the grid, each against the
+# CVAE of the learning curve at 100 % of the training scenes (beta 0.1, latent
+# size 4, joint angles as targets, one path per class: runs of
+# configs/tuning/learning_curve_cvae.yaml), three training seeds each.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/cvae_comparisons.yaml --name comparisons_cvae
+# Decided by the owner (docs/DECISIONS.md, 2026-12-02 and 2026-12-03).
+
+# Read the losses of a model of offsets by themselves: they are in units of the
+# deviation of the offsets, not of the joint angles, so they do not compare
+# with those of the other models, and the same beta weighs the KL term less
+# against the same error in radians. The success rates compare.
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+
+fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
+  - {key: cvae.beta, value: 0.1}
+
+grid: []
+
+# Each setting changes one of the two values against the reference.
+settings:
+  # The target as offsets from the straight joint-space motion from start to
+  # goal, instead of joint angles.
+  - [{key: data.target, value: offsets}, {key: data.selection, value: one_per_class}]
+  # Every stored path of a scene, instead of one per homotopy class.
+  - [{key: data.target, value: absolute}, {key: data.selection, value: all}]
+  # Of every class the shortest path in joint space, instead of the one with
+  # the lowest planner seed.
+  - [{key: data.target, value: absolute}, {key: data.selection, value: shortest_per_class}]
+
+seeds: [0, 1, 2]

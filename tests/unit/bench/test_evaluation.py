@@ -159,6 +159,57 @@ def test_path_is_judged_whatever_the_planner_claims(checker: CollisionChecker) -
     assert path_is_valid(wrong_start, START, GOAL, checker, 1e-5)
 
 
+def segments_only(path: np.ndarray, checker: CollisionChecker) -> bool:
+    """The verdict of the dense check of the segments alone, as the judge gave it at first."""
+    return all(
+        checker.is_segment_free(start, end) for start, end in zip(path[:-1], path[1:], strict=True)
+    )
+
+
+def test_checking_the_waypoints_first_changes_no_verdict(checker: CollisionChecker) -> None:
+    rng = np.random.default_rng(11)
+    verdicts = []
+    for _ in range(300):
+        # Paths over, beside and through the plate, some beyond the joint limits of 3 rad.
+        middle = rng.uniform(-3.4, 3.4, size=(int(rng.integers(1, 4)), 3))
+        middle[:, 0] *= rng.choice([0.05, 1.0])
+        path = np.array([START, *middle, GOAL])
+
+        valid = path_is_valid(path, START, GOAL, checker, TOLERANCE)
+
+        assert valid == segments_only(path, checker)
+        verdicts.append(valid)
+    # Both verdicts occur, or the comparison would mean little.
+    assert 10 < sum(verdicts) < 290
+
+
+def test_waypoint_that_is_not_free_is_refused_before_any_segment_is_sampled(
+    checker: CollisionChecker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sampled = []
+    is_segment_free = CollisionChecker.is_segment_free
+
+    def record(self: CollisionChecker, q_from: np.ndarray, q_to: np.ndarray) -> bool:
+        sampled.append((q_from, q_to))
+        return is_segment_free(self, q_from, q_to)
+
+    monkeypatch.setattr(CollisionChecker, "is_segment_free", record)
+    # A waypoint far outside the joint limits, as a model that blew up returns it: sampled
+    # every 0.01 rad, the way there would be a hundred million configurations.
+    far_out = np.array([START, [1e6, 0.0, 0.0], GOAL])
+    # A waypoint inside the plate.
+    blocked = np.array([START, (START + GOAL) / 2.0, GOAL])
+
+    assert not path_is_valid(far_out, START, GOAL, checker, TOLERANCE)
+    assert not path_is_valid(blocked, START, GOAL, checker, TOLERANCE)
+    assert sampled == []
+    # A path whose waypoints are free is sampled segment by segment, as before.
+    assert path_is_valid(OVER_THE_PLATE, START, GOAL, checker, TOLERANCE)
+    assert len(sampled) == len(OVER_THE_PLATE) - 1
+    # Free waypoints do not make a path valid: the straight motion ends free and is blocked.
+    assert not path_is_valid(THROUGH_THE_PLATE, START, GOAL, checker, TOLERANCE)
+
+
 @pytest.mark.parametrize(
     "path",
     [

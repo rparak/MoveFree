@@ -1,5 +1,6 @@
 """YAML configuration loaded into typed dataclasses with strict validation."""
 
+from movefree.config.analysis import ClassSpreadConfig, ModelAnalysisConfig, OverfitCheckConfig
 from movefree.config.collision import CollisionConfig
 from movefree.config.dataset import DatasetConfig, SplitConfig
 from movefree.config.evaluation import METHODS, EvaluationConfig
@@ -19,14 +20,19 @@ from movefree.config.robot import (
 )
 from movefree.config.scene import MAX_OBSTACLES, Interval, ObstacleConfig, SceneConfig
 from movefree.config.training import (
+    CvaeConfig,
     Device,
+    Encoding,
     Model,
     NetworkConfig,
     OptimizationConfig,
     Selection,
+    Target,
     TrainingConfig,
     TrainingDataConfig,
+    ValidationConfig,
 )
+from movefree.config.tuning import FixedValue, GridAxis, TuningConfig
 from movefree.config.viz import (
     CameraConfig,
     DirectPathFigureConfig,
@@ -34,6 +40,7 @@ from movefree.config.viz import (
     ImageConfig,
     LightingConfig,
     MotionGifConfig,
+    MseProblemFigureConfig,
     OverlayConfig,
     PaletteConfig,
     PassageColors,
@@ -49,23 +56,30 @@ __all__ = [
     "MAX_OBSTACLES",
     "METHODS",
     "CameraConfig",
+    "ClassSpreadConfig",
     "CollisionConfig",
     "ConfigError",
+    "CvaeConfig",
     "DatasetConfig",
     "Device",
     "DirectPathFigureConfig",
     "EvaluationConfig",
+    "FixedValue",
     "FloorConfig",
+    "GridAxis",
     "ImageConfig",
     "Interval",
     "JointConfig",
     "LightingConfig",
     "ModelSourceConfig",
     "Model",
+    "ModelAnalysisConfig",
     "MotionGifConfig",
+    "MseProblemFigureConfig",
     "NetworkConfig",
     "ObstacleConfig",
     "OptimizationConfig",
+    "OverfitCheckConfig",
     "OverlayConfig",
     "PaletteConfig",
     "PassageColors",
@@ -85,9 +99,13 @@ __all__ = [
     "SplineConfig",
     "SplitConfig",
     "SurveyPlotsConfig",
+    "Target",
+    "Encoding",
     "TimeParametrizationConfig",
     "TrainingConfig",
     "TrainingDataConfig",
+    "TuningConfig",
+    "ValidationConfig",
     "from_dict",
     "hex_to_rgb",
     "load_config",

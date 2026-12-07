@@ -243,6 +243,16 @@ def path_is_valid(
         True if the path has at least two finite waypoints of the right
         shape, starts at the start and ends at the goal within the tolerance,
         and every straight segment between two waypoints is collision-free.
+
+    The waypoints are checked before the segments. A waypoint is an end of a
+    segment and so one of the configurations that the dense check of the
+    segments visits: a path with a waypoint that is not free is refused either
+    way, and the order changes no verdict. It bounds the cost: a waypoint far
+    outside the joint position limits, as a learned model can return it, is
+    refused at once, where the dense check would first sample the whole way
+    to it, a number of configurations without a bound. Between two waypoints
+    within the limits a segment has at most as many samples as the ranges of
+    the joints allow.
     """
     if path is None:
         return False
@@ -258,6 +268,8 @@ def path_is_valid(
         np.max(np.abs(waypoints[0] - q_start)) > goal_tolerance
         or np.max(np.abs(waypoints[-1] - q_goal)) > goal_tolerance
     ):
+        return False
+    if not all(checker.is_free(q) for q in waypoints):
         return False
     return all(
         checker.is_segment_free(start, end)

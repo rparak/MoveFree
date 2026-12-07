@@ -4,7 +4,8 @@
 scene looks: the image, the camera, the lights, the colour palette, the floor,
 the path overlay and the playback. It also holds the colours of plots.
 ``readme_assets.yaml`` (``ReadmeAssetsConfig``) names the stored runs that the
-figures of the README are made from.
+figures of the README are made from. ``mse_problem.yaml``
+(``MseProblemFigureConfig``) says how the picture of the MSE problem is made.
 
 Units: angles in radians, lengths in meters, time in seconds. Colours are hex
 strings ``#rrggbb``; opacities and light intensities lie within [0, 1].
@@ -12,9 +13,11 @@ strings ``#rrggbb``; opacities and light intensities lie within [0, 1].
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 _HEX_BASE = 16
@@ -572,6 +575,50 @@ class DirectPathFigureConfig:
             )
         if self.scene_seed < 0:
             raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
+
+
+# The names of the homotopy classes, as the palettes name their colours.
+_PASSAGE_NAMES = tuple(field.name for field in dataclasses.fields(PassageColors))
+# Two ways around an obstacle are needed for a mean of them.
+_MIN_CLASSES = 2
+
+
+@dataclass(frozen=True)
+class MseProblemFigureConfig:
+    """The picture of the MSE problem: an averaged path through the box, next to the expert.
+
+    The scene is chosen by a rule, not by eye: a validation scene in which
+    the expert found every class of ``expert_classes`` and in which the path
+    of the model has a link whose axis passes through the box; of the scenes
+    that qualify, the one with the lowest seed.
+
+    Attributes:
+        render: Render config, as a path relative to ``configs/``.
+        expert_classes: The homotopy classes that the expert must have found
+            in the scene, at least two different ones of ``left``, ``right``,
+            ``over`` and ``under``. One expert path of each is drawn: the one
+            with the lowest planner seed.
+        obstacle_opacity: Opacity of the box in the picture, within [0, 1];
+            below 1 the link inside the box is seen.
+        collision_ghost_opacity: Opacity of the robot that is drawn at a
+            configuration of the path of the model at which a link passes
+            through the box, within [0, 1].
+    """
+
+    render: Path
+    expert_classes: tuple[str, ...]
+    obstacle_opacity: float
+    collision_ghost_opacity: float
+
+    def __post_init__(self) -> None:
+        classes = self.expert_classes
+        unknown = [name for name in classes if name not in _PASSAGE_NAMES]
+        if unknown or len(set(classes)) != len(classes) or len(classes) < _MIN_CLASSES:
+            raise ValueError(
+                f"expert_classes must name at least {_MIN_CLASSES} different classes of "
+                f"{', '.join(_PASSAGE_NAMES)}, got {list(classes)}"
+            )
+        _require_unit_interval(self, ("obstacle_opacity", "collision_ghost_opacity"))
 
 
 @dataclass(frozen=True)

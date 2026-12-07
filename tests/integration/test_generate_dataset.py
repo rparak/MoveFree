@@ -15,9 +15,13 @@ from movefree.config import RobotConfig
 from movefree.learning import load_split
 
 # Six training scenes and three test scenes with two planner seeds each: 18 queries.
+# The scenes are those of before phase 3, step 7, with the box at the middle of the
+# direct motion: with the expert at the margin of the evaluation, every target of
+# these scenes passes the check, which the test relies on (in the scenes of today one
+# of the 18 does not, which is why datasets are planned at 0.02 m).
 DATASET = {
     "robot": "robots/ur5e.yaml",
-    "scenes": "scenes/train.yaml",
+    "scenes": "scenes/train_middle.yaml",
     "collision": "collision/checker.yaml",
     "planner": "planners/rrt_connect.yaml",
     "planner_seeds": 2,

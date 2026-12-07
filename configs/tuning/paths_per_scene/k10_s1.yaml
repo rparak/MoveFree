@@ -1,0 +1,29 @@
+# The measurement of paths per scene of phase 3, step 7 (docs/DECISIONS.md, 2026-12-04),
+# setting k10, training seed 1: the paths of the first 10 planner seeds of all 20,000
+# training scenes, 150 epochs, so that the optimizer steps are those of k = 5 at 300
+# epochs; the warm-up of the KL weight and the validation interval are halved with the
+# epochs. The CVAE with the defaults of step 6 and the base encoding, on development_v2,
+# selected on its 100 validation scenes with the lowest seeds and reported on the other
+# 900. One file per setting and seed, so that a failed run does not stop the next one.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/paths_per_scene/k10_s1.yaml
+#   --name paths_k10_s1
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+
+fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
+  # Generated from configs/datasets/development_v2.yaml.
+  - {key: data.dataset, value: 2026-12-04_1436_development_v2}
+  - {key: validation.scenes, value: 100}
+  - {key: data.planner_seeds, value: 10}
+  - {key: optimization.epochs, value: 150}
+  - {key: cvae.beta_warmup_epochs, value: 25}
+  - {key: validation.every_epochs, value: 5}
+
+grid: []
+
+seeds: [1]

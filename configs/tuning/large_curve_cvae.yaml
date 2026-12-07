@@ -1,0 +1,35 @@
+# Learning curve of the CVAE on the large development dataset: 700, 2,000, 7,000
+# and 20,000 training scenes, three training seeds each.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/large_curve_cvae.yaml --name large_curve_cvae
+# Decided by the owner (docs/DECISIONS.md, 2026-12-03): to learn whether more
+# data helps at all. The defaults as they were then: joint angles as targets,
+# one path per class, latent size 4; beta 0.1 as in the learning curve on the
+# small dataset.
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+
+fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
+  # One path per homotopy class: the default when this config was run, kept
+  # so that the config still means that run (docs/DECISIONS.md, 2026-12-04).
+  - {key: data.selection, value: one_per_class}
+  # Generated from configs/datasets/development_large.yaml.
+  - {key: data.dataset, value: 2026-12-03_1741_development_large}
+  - {key: cvae.beta, value: 0.1}
+  # The model is selected on the 100 validation scenes with the lowest seeds and
+  # reported on the other 900 of the 1,000 validation scenes of the dataset.
+  - {key: validation.scenes, value: 100}
+
+# Shares of the 20,000 training scenes, lowest seeds first: 700, 2,000, 7,000
+# and all of them. Every size trains for the 300 epochs of the base config, so
+# a larger set also means more gradient steps (about 10 to 273 per epoch). The
+# selected epoch of every model is recorded.
+grid:
+  - key: data.train_scene_fraction
+    values: [0.035, 0.1, 0.35, 1.0]
+
+seeds: [0, 1, 2]

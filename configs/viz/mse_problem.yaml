@@ -1,0 +1,26 @@
+# The picture of the MSE problem: the path of the MSE baseline in a scene where
+# the expert passes the box on both sides, and a plot of how far the paths of
+# the model leave the straight motion, against the expert.
+# Schema: movefree.config.MseProblemFigureConfig. Paths are relative to configs/.
+# Run by: python scripts/render_mse_problem.py --run runs/<training run> --name mse_problem_development
+
+# The look of the picture and the colours of the plot.
+render: viz/render.yaml
+
+# The scene is chosen by a rule, not by eye (decided by the owner,
+# docs/DECISIONS.md, 2026-12-03): a validation scene in which the stored paths
+# of the expert include every class named here, and in which the path of the
+# selected model has a link whose axis passes through the box. Of the scenes
+# that qualify, the one with the lowest scene seed. A class is one label here,
+# as in every scene with one obstacle. One expert path per class
+# is drawn, the one with the lowest planner seed, in the colour of its class.
+expert_classes: [left, right]
+
+# The box is drawn see-through, so that the link inside it is seen. What lies
+# behind the box takes on some of its colour.
+obstacle_opacity: 0.45
+
+# The robot at a configuration of the path of the model at which a link passes
+# through the box, in the colour of that path: the middle one of the samples of
+# the dense check that have such a link.
+collision_ghost_opacity: 0.5

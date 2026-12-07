@@ -31,6 +31,7 @@ from movefree.learning import (
     DatasetWorker,
     content_hash,
     discard_unfinished_arrays,
+    load_expert_paths,
     load_split,
     split_arrays,
     summarize_paths,
@@ -590,6 +591,46 @@ def test_one_path_per_class_and_scene_can_be_selected_at_load_time(dataset_dir: 
     assert len(split.inputs) == 3
 
 
+def test_paths_of_the_first_planner_seeds_can_be_chosen_at_load_time(tmp_path: Path) -> None:
+    # The manifest of a generated dataset records its planner seeds.
+    write_dataset(
+        tmp_path, RECORDS, (TRAIN, TEST), 5, {"name": "x", "config": {"planner_seeds": [0, 1, 2]}}
+    )
+
+    def rows(**options: object) -> list[tuple[int, int]]:
+        split = load_split(tmp_path, "train", waypoints=5, **options)
+        return list(zip(split.scene_seeds.tolist(), split.planner_seeds.tolist(), strict=True))
+
+    # Scene 0 has seeds 0, 1 and 2, scene 1 only seed 0 (seed 1 found no path).
+    assert rows(planner_seeds=1) == [(0, 0), (1, 0)]
+    assert rows(planner_seeds=2) == [(0, 0), (0, 1), (1, 0)]
+    assert rows(planner_seeds=3) == rows() == [(0, 0), (0, 1), (0, 2), (1, 0)]
+    # The selection chooses among the paths of the first seeds: seeds 0 and 1 of scene 0
+    # both pass on the left, so one of them is kept, and "over" of seed 2 is not there.
+    assert rows(planner_seeds=2, selection="one_per_class") == [(0, 0), (1, 0)]
+    assert rows(planner_seeds=3, selection="one_per_class") == [(0, 0), (0, 2), (1, 0)]
+    with pytest.raises(DatasetError, match="has the planner seeds 0 to 2; the first 4 are asked"):
+        rows(planner_seeds=4)
+    for wrong in (0, -1, 1.5, True):
+        with pytest.raises(DatasetError, match="planner_seeds must be a whole number"):
+            rows(planner_seeds=wrong)
+
+
+def test_first_planner_seeds_need_a_manifest_that_records_them(
+    tmp_path: Path, dataset_dir: Path
+) -> None:
+    # The hand-made dataset of the other tests records no planner seeds.
+    with pytest.raises(DatasetError, match="does not record the planner seeds"):
+        load_split(dataset_dir, "train", waypoints=5, planner_seeds=1)
+    other = tmp_path / "other"
+    other.mkdir()
+    write_dataset(
+        other, RECORDS, (TRAIN, TEST), 5, {"name": "x", "config": {"planner_seeds": [1, 2]}}
+    )
+    with pytest.raises(DatasetError, match="records the planner seeds \\[1, 2\\], not 0 to n - 1"):
+        load_split(other, "train", waypoints=5, planner_seeds=1)
+
+
 def test_shortest_path_per_class_can_be_selected_with_ties_to_the_lowest_seed(
     tmp_path: Path,
 ) -> None:
@@ -611,10 +652,19 @@ def test_shortest_path_per_class_can_be_selected_with_ties_to_the_lowest_seed(
         record(1, 2, "right"),
         record(1, 3, "right", waypoints=cut_corner),
     ]
-    write_dataset(tmp_path, records, (TRAIN,), 5, {"name": "hand_made"})
+    write_dataset(
+        tmp_path,
+        records,
+        (TRAIN,),
+        5,
+        {"name": "hand_made", "config": {"planner_seeds": [0, 1, 2, 3]}},
+    )
 
     lowest = load_split(tmp_path, "train", waypoints=5, selection="one_per_class")
     shortest = load_split(tmp_path, "train", waypoints=5, selection="shortest_per_class")
+    first = load_split(
+        tmp_path, "train", waypoints=5, selection="shortest_per_class", planner_seeds=1
+    )
 
     assert list(zip(lowest.scene_seeds.tolist(), lowest.planner_seeds.tolist(), strict=True)) == [
         (0, 0),
@@ -629,6 +679,35 @@ def test_shortest_path_per_class_can_be_selected_with_ties_to_the_lowest_seed(
     # The kept path of scene 0 on the left is the default one, not the tied one of seed 2.
     assert shortest.targets[0, -2].tolist() == [1.0, 0.5]
     assert len(shortest.inputs) == len(shortest.targets) == 4
+    # With the first planner seed alone the selection chooses among its paths: the long
+    # way of seed 0 is the only path on the left in scene 0 and stays, although seed 1
+    # would be shorter.
+    assert list(zip(first.scene_seeds.tolist(), first.planner_seeds.tolist(), strict=True)) == [
+        (0, 0),
+        (1, 0),
+    ]
+
+
+def test_every_stored_path_is_loaded_with_its_label_and_length_whatever_it_is_used_for(
+    dataset_dir: Path,
+) -> None:
+    expert = load_expert_paths(dataset_dir, "train")
+
+    # All four paths of the split, not one per class, and no number of waypoints.
+    everything = load_split(dataset_dir, "train", waypoints=5)
+    assert expert.scene_seeds.tolist() == [0, 0, 0, 1]
+    assert expert.planner_seeds.tolist() == [0, 1, 2, 0]
+    assert expert.passages[:, 0].tolist() == [0, 0, 2, 1]
+    assert np.array_equal(expert.inputs, everything.inputs)
+    assert expert.dataset_version == everything.dataset_version
+    # The length of a path in joint space: two segments of 1 rad each.
+    assert expert.lengths.tolist() == [2.0, 2.0, 2.0, 2.0]
+    assert load_expert_paths(dataset_dir, "test").lengths.tolist() == [2.0]
+    # A path that is too long for a target is still a path of the expert.
+    with pytest.raises(DatasetError, match="which a target of 2 cannot keep"):
+        load_split(dataset_dir, "train", waypoints=2)
+    with pytest.raises(DatasetError, match="has no split 'validation'"):
+        load_expert_paths(dataset_dir, "validation")
 
 
 def test_what_is_not_a_finished_dataset_is_not_loaded(dataset_dir: Path, tmp_path: Path) -> None:

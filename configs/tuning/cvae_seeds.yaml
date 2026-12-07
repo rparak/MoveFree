@@ -1,0 +1,32 @@
+# Three training seeds for the starting values of the CVAE and for the best two
+# settings of the grid (configs/tuning/cvae_beta_latent.yaml), on the
+# development dataset, everything else as in the training config of the CVAE.
+# Schema: movefree.config.TuningConfig. Paths are relative to configs/.
+# Run by: python scripts/tune.py --config configs/tuning/cvae_seeds.yaml --name seeds_cvae
+# Asked for by the owner (docs/DECISIONS.md, 2026-12-03): 100 validation scenes
+# are few, so the settings are compared by the mean and the range over seeds.
+
+base: training/cvae.yaml
+analysis: analysis/model.yaml
+fixed:
+  # Selected from the first validation pass on, as when this config was run
+  # (docs/DECISIONS.md, 2026-12-05).
+  - {key: validation.selection_start, value: first_pass}
+  # One path per homotopy class: the default when this config was run, kept
+  # so that the config still means that run (docs/DECISIONS.md, 2026-12-04).
+  - {key: data.selection, value: one_per_class}
+grid: []
+
+# The settings, named one by one. The best two of the grid by the rule that
+# selects a model, the any-of-8 success on the validation scenes and then the
+# per-sample success (runs/2026-12-03_1100_grid_cvae): beta 0.5 and beta 0.1,
+# both with latent size 4, at 57 % and 23.1 % / 20.8 %. Beta 0.1 with latent
+# size 2 has 57 % and 20.2 % and is not told apart from them by one seed.
+settings:
+  # The starting values, the base config when this was run (58 %, 19.4 % in the grid).
+  - [{key: cvae.beta, value: 0.02}, {key: cvae.latent_size, value: 4}]
+  - [{key: cvae.beta, value: 0.5}, {key: cvae.latent_size, value: 4}]
+  - [{key: cvae.beta, value: 0.1}, {key: cvae.latent_size, value: 4}]
+
+# Seed 0 repeats the model of the grid, which a run must reproduce.
+seeds: [0, 1, 2]

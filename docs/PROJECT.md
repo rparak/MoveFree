@@ -23,9 +23,11 @@ The project is successful when the following targets are met on the in-distribut
 | --- | --- | --- |
 | C1 | IL-Hybrid success rate | ≥ 99 % of the RRT-Connect success rate |
 | C2 | IL-Hybrid planning time | median ≥ 5× lower than RRT-Connect |
-| C3 | Pure IL success rate | ≥ 80 % collision-free paths that reach the goal |
+| C3 | Pure IL success rate | ≥ 80 % of queries with a collision-free path that reaches the goal, with N candidates (N fixed in phase 4 before the final evaluation) |
 | C4 | CVAE vs. MSE | CVAE has a higher success rate and covers more homotopy classes |
 | C5 | Reproducibility | every reported number can be regenerated from a stored config, seed and dataset version |
+
+C4 compares the models at n = 1: the per-sample success rate of the CVAE against that of the MSE baseline, with the class coverage of the CVAE samples (`docs/DECISIONS.md`, 2026-12-03 and 2026-12-05).
 
 ## Scope
 
@@ -100,17 +102,19 @@ Obstacles are sorted in a fixed order (by distance from the robot base), so the 
 | Split | training, validation, test and OOD sets, split **by scene** |
 | Versioning | each dataset has a manifest (content hash, generator config, git commit); every run records the dataset version it used |
 
-**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and `configs/scenes/ood.yaml`; the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the box: larger in every extent, turned further from facing the base, and placed away from the middle of the direct path. The ranges, confirmed by the owner (`docs/DECISIONS.md`, 2026-11-30):
+**In-distribution vs. OOD scenes.** Exact ranges are stored in `configs/scenes/train.yaml` and in the configs of the two OOD sets, `configs/scenes/ood.yaml` ("OOD size and yaw") and `configs/scenes/ood_place.yaml` ("OOD place"); the joint ranges for A and B are stored in `configs/robots/ur5e.yaml`. OOD scenes differ from training only in the box, each set in one respect: "OOD size and yaw" has boxes larger in every extent and turned further from facing the base, at the places of training; "OOD place" has the boxes of training, placed nearer to A or to B than in training. The box ranges were confirmed by the owner (`docs/DECISIONS.md`, 2026-11-30); the place on the direct path and the two OOD sets were set by the owner after the place survey of phase 3 (`docs/DECISIONS.md`, 2026-12-04):
 
-| Parameter | Training, validation, test | OOD |
-| --- | --- | --- |
-| Number of obstacles | 1 | 1 |
-| Box width × height | 0.20–0.50 m × 0.20–0.50 m | 0.50–0.70 m × 0.50–0.70 m |
-| Box thickness | 0.02–0.10 m | 0.10–0.20 m |
-| Box yaw (relative to facing the base from the tool position on the path) | ±30° | ±30°–60° |
-| Place on the direct path (0 = A, 1 = B) | 0.5 | 0.20–0.35 or 0.65–0.80 |
-| Box center from the tool position on the path | within half of each half extent | same |
-| Joint ranges for A and B | base any direction, shoulder lift −90° to 0°, elbow 0° to 150°, wrists ±90° | same |
+| Parameter | Training, validation, test | OOD size and yaw | OOD place |
+| --- | --- | --- | --- |
+| Number of obstacles | 1 | 1 | 1 |
+| Box width × height | 0.20–0.50 m × 0.20–0.50 m | 0.50–0.70 m × 0.50–0.70 m | as training |
+| Box thickness | 0.02–0.10 m | 0.10–0.20 m | as training |
+| Box yaw (relative to facing the base from the tool position on the path) | ±30° | ±30°–60° | as training |
+| Place on the direct path (0 = A, 1 = B) | 0.2–0.8 | 0.2–0.8 | 0.1–0.2 or 0.8–0.9 |
+| Box center from the tool position on the path | within half of each half extent | same | same |
+| Joint ranges for A and B | base any direction, shoulder lift −90° to 0°, elbow 0° to 150°, wrists ±90° | same | same |
+
+Until phase 3, step 7, the box was placed at the middle of the direct path (0.5; `configs/scenes/train_middle.yaml`) and the one OOD set at 0.20–0.35 or 0.65–0.80; the datasets and runs made with those scenes stay as the record.
 
 Results of this project hold for scenes of this type, in which the obstacle is placed on the direct path between start and goal. Solvability and the spread over the homotopy classes are measured by scene surveys before a dataset is generated (`docs/PROGRESS.md`, "Scene surveys"); scenes that remain unsolved without a proof stay in the sets and count as failures of every method.
 
@@ -126,7 +130,7 @@ The main model is a CVAE; MSE regression serves as a baseline that exposes the p
 - **Inference:** the encoder is discarded, `z` is sampled from a standard normal distribution, and the decoder returns a path. Different `z` values yield different homotopy classes.
 - **Risk:** posterior collapse (the decoder ignores `z` and all samples are identical). Mitigated by tuning β.
 
-**Training:** PyTorch, Adam, normalized joint angles, fixed number of waypoints K. A model predicts the K − 2 inner waypoints of a path; its first and last waypoint are the start and the goal, copied from the input, so every path reaches the goal by construction. Validation tracks not only the loss but, above all, the fraction of collision-free paths, the path length relative to the expert path, and coverage of homotopy classes. The model is selected by validation success rate, not by loss.
+**Training:** PyTorch, Adam, normalized joint angles, fixed number of waypoints K. A model predicts the K − 2 inner waypoints of a path; its first and last waypoint are the start and the goal, copied from the input, so every path reaches the goal by construction. Validation tracks not only the loss but, above all, the fraction of collision-free paths, the path length relative to the expert path, and coverage of homotopy classes. The model is selected by validation success rate, not by loss: by the any-of-N success rate, the share of validation scenes with at least one successful path among N candidates, with N = 8 to start with (`docs/DECISIONS.md`, 2026-12-02, "The validation success rate").
 
 **Tuning:** network size, learning rate, batch size, number of waypoints K, dimension of `z`, weight β, dataset size.
 
@@ -148,9 +152,9 @@ The benchmark script is written together with the expert in phase 2 and reused f
 
 | Scene set | Size | Use |
 | --- | --- | --- |
-| Development test set | 200 scenes | fast iteration during development |
+| Development test set | 1,000 scenes (`development_v2`; 200 before phase 3, step 7) | fast iteration during development |
 | Final test set | ~1,000 scenes | final results and success criteria |
-| OOD set | ~1,000 scenes | generalization |
+| OOD sets | "OOD size and yaw" and "OOD place", ~1,000 scenes each (their sizes are set with the final sets) | generalization, in the size and yaw of the box and in its place apart |
 
 | Metric | RRT-Connect | IL | IL-Hybrid |
 | --- | --- | --- | --- |
@@ -161,7 +165,7 @@ The benchmark script is written together with the expert in phase 2 and reused f
 | Path length in joint space | ✓ | ✓ | ✓ |
 | Trajectory duration after TOPP-RA | ✓ | ✓ | ✓ |
 | Minimum obstacle clearance | ✓ | ✓ | ✓ |
-| Success rate on OOD scenes | ✓ | ✓ | ✓ |
+| Success rate on each OOD set | ✓ | ✓ | ✓ |
 | Coverage of homotopy classes | | ✓ | ✓ |
 | Frequency of local repairs and full fallbacks | | | ✓ |
 | Fraction of the path repaired | | | ✓ |

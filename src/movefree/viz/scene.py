@@ -277,6 +277,35 @@ def raw_path_overlay(render: RenderConfig, tool_positions: np.ndarray) -> PathOv
     )
 
 
+def class_path_overlay(
+    render: RenderConfig, tool_positions: np.ndarray, passage: Passage
+) -> PathOverlay:
+    """The overlay of a path that is shown for its homotopy class: a line in the class colour.
+
+    For pictures that set paths of several classes next to each other, such
+    as the paths of the expert around a box. The line has the colour of its
+    class whatever the render config says about colouring paths, and neither
+    waypoint markers nor marks of its direction.
+
+    Args:
+        render: Render config.
+        tool_positions: Dense tool positions along the path, shape ``(n, 3)`` [m].
+        passage: Homotopy label of the path.
+
+    Returns:
+        The overlay.
+    """
+    color = getattr(render.palette.passages, passage.value)
+    return PathOverlay(
+        tool_positions=np.asarray(tool_positions, dtype=float),
+        waypoints=np.empty((0, _SPACE)),
+        color=color,
+        radius=render.overlay.path_radius,
+        waypoint_color=color,
+        waypoint_radius=render.overlay.waypoint_radius,
+    )
+
+
 def direct_path_overlay(
     render: RenderConfig, tool_positions: np.ndarray, mark: np.ndarray
 ) -> PathOverlay:

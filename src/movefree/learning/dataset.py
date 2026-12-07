@@ -711,7 +711,12 @@ class DatasetSplit:
 
 
 def load_split(
-    dataset_dir: Path, split: str, *, waypoints: int, selection: Selection = "all"
+    dataset_dir: Path,
+    split: str,
+    *,
+    waypoints: int,
+    selection: Selection = "all",
+    planner_seeds: int | None = None,
 ) -> DatasetSplit:
     """Loads one split of a finished dataset and makes the targets of its paths.
 
@@ -727,6 +732,10 @@ def load_split(
             planner seed. ``"shortest_per_class"`` keeps the path of the class
             that is shortest in joint space (the length of its stored
             waypoints), and on a tie the one with the lowest planner seed.
+        planner_seeds: ``None`` uses the paths of every stored planner seed.
+            A number k uses those of the planner seeds 0 to k - 1 of every
+            scene, whichever of them were solved, and the selection chooses
+            among them. k must not exceed the planner seeds of the dataset.
 
     Returns:
         The paths, ordered by scene seed and planner seed.
@@ -736,40 +745,21 @@ def load_split(
             split, the selection is unknown, ``waypoints`` is not an integer
             of at least 2, the file of the split does not have the content
             that the manifest records, or a selected path has more than
-            ``waypoints`` waypoints.
+            ``waypoints`` waypoints, or ``planner_seeds`` is not a whole
+            number from 1 to the number of planner seeds of the dataset.
     """
-    dataset_dir = Path(dataset_dir)
     if selection not in SELECTIONS:
         raise DatasetError(f"selection must be one of {', '.join(SELECTIONS)}, got {selection!r}")
     if isinstance(waypoints, bool) or not isinstance(waypoints, int) or waypoints < _MIN_WAYPOINTS:
         raise DatasetError(
             f"waypoints must be an integer of at least {_MIN_WAYPOINTS}, got {waypoints!r}"
         )
-    try:
-        manifest = json.loads((dataset_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
-    except FileNotFoundError as err:
-        raise DatasetError(
-            f"{dataset_dir} is not a finished dataset: {MANIFEST_FILE} is missing"
-        ) from err
-    except (OSError, ValueError) as err:
-        raise DatasetError(f"cannot read the manifest of {dataset_dir}: {err}") from err
-    try:
-        entries, version = manifest["splits"], manifest["content_hash"]
-        if split not in entries:
-            raise DatasetError(f"{dataset_dir} has no split {split!r}; it has {', '.join(entries)}")
-        entry = entries[split]
-        split_file, split_hash = dataset_dir / entry["file"], entry["content_hash"]
-    except (KeyError, TypeError) as err:
-        raise DatasetError(f"the manifest of {dataset_dir} is not that of a dataset") from err
-    try:
-        with np.load(split_file) as stored:
-            arrays = {name: stored[name] for name in stored.files}
-    except (OSError, ValueError) as err:
-        raise DatasetError(f"cannot read {split_file}: {err}") from err
-    if content_hash(arrays) != split_hash:
-        raise DatasetError(f"{split_file} does not have the content that the manifest records")
+    arrays, version = _read_split(dataset_dir, split)
     offsets = arrays["waypoint_offsets"]
     keep = np.ones(len(arrays["scene_seeds"]), dtype=bool)
+    if planner_seeds is not None:
+        _check_planner_seeds(dataset_dir, planner_seeds)
+        keep &= arrays["planner_seeds"] < planner_seeds
     if selection != "all":
         lengths = np.zeros(len(keep))
         if selection == "shortest_per_class":
@@ -787,6 +777,8 @@ def load_split(
         for row, (scene_seed, passages) in enumerate(
             zip(arrays["scene_seeds"], arrays["passages"], strict=True)
         ):
+            if not keep[row]:
+                continue
             key = (int(scene_seed), tuple(int(code) for code in passages))
             if key not in chosen or lengths[row] < lengths[chosen[key]]:
                 chosen[key] = row
@@ -814,6 +806,185 @@ def load_split(
         planner_seeds=arrays["planner_seeds"][keep],
         dataset_version=version,
     )
+
+
+def _check_planner_seeds(dataset_dir: Path, planner_seeds: object) -> None:
+    """Refuses a number of first planner seeds that the dataset does not have.
+
+    Raises:
+        DatasetError: If the number is not a whole number of at least 1, the
+            manifest does not record the planner seeds 0 to n - 1 of the
+            dataset, or the number exceeds n.
+    """
+    if (
+        isinstance(planner_seeds, bool)
+        or not isinstance(planner_seeds, int | np.integer)
+        or planner_seeds < 1
+    ):
+        raise DatasetError(
+            f"planner_seeds must be a whole number of at least 1, got {planner_seeds!r}"
+        )
+    try:
+        manifest = json.loads((Path(dataset_dir) / MANIFEST_FILE).read_text(encoding="utf-8"))
+        stored = manifest["config"]["planner_seeds"]
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise DatasetError(
+            f"the manifest of {dataset_dir} does not record the planner seeds of the dataset"
+        ) from err
+    if not isinstance(stored, list) or stored != list(range(len(stored))):
+        raise DatasetError(
+            f"the manifest of {dataset_dir} records the planner seeds {stored!r}, not 0 to n - 1"
+        )
+    if planner_seeds > len(stored):
+        raise DatasetError(
+            f"{dataset_dir} has the planner seeds 0 to {len(stored) - 1}; the first "
+            f"{planner_seeds} are asked for"
+        )
+
+
+def _read_split(dataset_dir: Path, split: str) -> tuple[dict[str, np.ndarray], str]:
+    """Reads the arrays of one split of a finished dataset and checks them against the manifest.
+
+    Returns:
+        The arrays by name, and the content hash of the dataset.
+
+    Raises:
+        DatasetError: If the folder is not a finished dataset, it has no such
+            split, or the file of the split does not have the content that the
+            manifest records.
+    """
+    dataset_dir = Path(dataset_dir)
+    try:
+        manifest = json.loads((dataset_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError as err:
+        raise DatasetError(
+            f"{dataset_dir} is not a finished dataset: {MANIFEST_FILE} is missing"
+        ) from err
+    except (OSError, ValueError) as err:
+        raise DatasetError(f"cannot read the manifest of {dataset_dir}: {err}") from err
+    try:
+        entries, version = manifest["splits"], manifest["content_hash"]
+        if split not in entries:
+            raise DatasetError(f"{dataset_dir} has no split {split!r}; it has {', '.join(entries)}")
+        entry = entries[split]
+        split_file, split_hash = dataset_dir / entry["file"], entry["content_hash"]
+    except (KeyError, TypeError) as err:
+        raise DatasetError(f"the manifest of {dataset_dir} is not that of a dataset") from err
+    try:
+        with np.load(split_file) as stored:
+            arrays = {name: stored[name] for name in stored.files}
+    except (OSError, ValueError) as err:
+        raise DatasetError(f"cannot read {split_file}: {err}") from err
+    if content_hash(arrays) != split_hash:
+        raise DatasetError(f"{split_file} does not have the content that the manifest records")
+    return arrays, version
+
+
+@dataclass(frozen=True, eq=False)
+class ExpertPaths:
+    """Every stored path of one split, without targets: what the expert found in each scene.
+
+    Attributes:
+        inputs: Scene encodings, shape ``(n, 39)``; the rows of one scene are equal.
+        passages: Homotopy labels as indices into ``PASSAGE_NAMES``, shape
+            ``(n, 3)``; ``EMPTY_SLOT`` for an obstacle slot without an obstacle.
+        scene_seeds: Scene seed of every path, shape ``(n,)``.
+        planner_seeds: Planner seed of every path, shape ``(n,)``.
+        lengths: Length of every path in joint space, shape ``(n,)`` [rad].
+        dataset_version: Content hash of the dataset the split belongs to.
+    """
+
+    inputs: np.ndarray
+    passages: np.ndarray
+    scene_seeds: np.ndarray
+    planner_seeds: np.ndarray
+    lengths: np.ndarray
+    dataset_version: str
+
+
+def load_expert_paths(dataset_dir: Path, split: str) -> ExpertPaths:
+    """Loads every stored path of one split of a finished dataset, with its label and length.
+
+    Nothing is selected and no target is made, so the result does not depend
+    on a number of waypoints: it is what the paths of a model are compared
+    with, the homotopy classes that the expert found in each scene and the
+    lengths of its paths.
+
+    Args:
+        dataset_dir: Folder of the dataset.
+        split: Name of the split.
+
+    Returns:
+        The paths, ordered by scene seed and planner seed.
+
+    Raises:
+        DatasetError: If the folder is not a finished dataset, it has no such
+            split, or the file of the split does not have the content that the
+            manifest records.
+    """
+    arrays, version = _read_split(dataset_dir, split)
+    offsets = arrays["waypoint_offsets"]
+    lengths = np.array(
+        [
+            path_length(arrays["waypoints"][offsets[row] : offsets[row + 1]])
+            for row in range(len(offsets) - 1)
+        ]
+    )
+    return ExpertPaths(
+        inputs=arrays["inputs"],
+        passages=arrays["passages"],
+        scene_seeds=arrays["scene_seeds"],
+        planner_seeds=arrays["planner_seeds"],
+        lengths=lengths,
+        dataset_version=version,
+    )
+
+
+def paths_of_scenes(expert: ExpertPaths, scene_seeds: Sequence[int]) -> ExpertPaths:
+    """Keeps the stored paths of some scenes.
+
+    Args:
+        expert: Every stored path of a split.
+        scene_seeds: Seeds of the scenes to keep.
+
+    Returns:
+        The paths of those scenes, in their order.
+    """
+    keep = np.isin(expert.scene_seeds, np.asarray(scene_seeds))
+    return ExpertPaths(
+        inputs=expert.inputs[keep],
+        passages=expert.passages[keep],
+        scene_seeds=expert.scene_seeds[keep],
+        planner_seeds=expert.planner_seeds[keep],
+        lengths=expert.lengths[keep],
+        dataset_version=expert.dataset_version,
+    )
+
+
+def selection_and_held_out(expert: ExpertPaths, scenes: int) -> tuple[ExpertPaths, ExpertPaths]:
+    """Divides the scenes of a validation split into those a model is selected on and the rest.
+
+    Args:
+        expert: Every stored path of the validation split.
+        scenes: Number of scenes for the selection, at least 1 and fewer than
+            the split has.
+
+    Returns:
+        The stored paths of the ``scenes`` scenes with the lowest seeds, on
+        which the validation passes of a training run and its model is
+        selected, and those of the other scenes, which the selection never
+        sees and on which the selected model is reported.
+
+    Raises:
+        DatasetError: If the split has no scene left to hold out.
+    """
+    seeds = np.unique(expert.scene_seeds)
+    if not 1 <= scenes < len(seeds):
+        raise DatasetError(
+            f"{scenes} validation scenes for the selection leave none of the {len(seeds)} "
+            "scenes of the split to report on"
+        )
+    return paths_of_scenes(expert, seeds[:scenes]), paths_of_scenes(expert, seeds[scenes:])
 
 
 def _partial(path: Path) -> Path:

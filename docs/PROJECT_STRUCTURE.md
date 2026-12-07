@@ -63,28 +63,35 @@ movefree/
 │   ├── robots/ur5e.yaml          # MJCF path, joint names, limits, start/goal ranges, collision model, reachability test, end effector
 │   ├── collision/checker.yaml    # joint step of segment checks, safety margin of the evaluation (0.01 m), clearance cutoff
 │   ├── scenes/train.yaml         # in-distribution ranges of the box on the direct path; clearance at start and goal (0.02 m)
-│   ├── scenes/ood.yaml           # out-of-distribution ranges
+│   ├── scenes/ood.yaml           # out-of-distribution ranges, "OOD size and yaw"
+│   ├── scenes/ood_place.yaml     # out-of-distribution ranges, "OOD place"
+│   ├── scenes/train_middle.yaml  # the in-distribution scenes before phase 3, step 7 (box at the middle)
 │   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, 5 s limit
 │   ├── planners/postprocessing.yaml # the post-processing of every method: spline refits, TOPP-RA gridpoints and margin, limit check
 │   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
-│   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs
-│   ├── training/cvae.yaml        # from the CVAE on (phase 3, step 5)
+│   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs, validation (N samples per scene, a pass every n epochs)
+│   ├── training/cvae.yaml        # the same for the CVAE, with its section cvae: latent size, encoder size, weight of the KL term (beta) and its warm-up
+│   ├── analysis/model.yaml       # analysis of a stored model: level of the Wilson intervals, bins of the smallest distance to the box, the numbers of candidates of the any-of-N sweep
+│   ├── tuning/*.yaml             # tuning runs: a base training config, values fixed in it, a grid of values that are varied, training seeds
+│   ├── analysis/class_spread.yaml # the mean of two expert paths of a scene, within a class and across classes: dataset, splits, K, checker
+│   ├── analysis/overfit.yaml     # overfit check: which model learns how many one-class training scenes by heart, for how many epochs
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
-│   └── viz/readme_assets.yaml    # the stored runs that the README figures, the animation and the direct-path figure are made from
+│   ├── viz/readme_assets.yaml    # the stored runs that the README figures, the animation and the direct-path figure are made from
+│   └── viz/mse_problem.yaml      # the picture of the MSE problem: the rule that chooses its scene (the classes the expert must have found), the opacity of the box and of the robot in it
 │
 ├── src/movefree/
 │   ├── config/                   # YAML loading into typed dataclasses, validation
 │   ├── robots/                   # robot loading from configuration
 │   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask) and its decoding
-│   ├── collision/                # shared collision checker on a separate MjData, reachability proof
+│   ├── collision/                # shared collision checker on a separate MjData (verdicts, and distances by kind: obstacles, floor, the robot itself), reachability proof
 │   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, path resampling, local repair
 │   ├── optim/                    # spline with recheck, TOPP-RA with the dense limit check, the post-processing that all methods share
-│   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time, normalization, tensors), device and seeds; the network and the MSE baseline (`sample(x, n, seed)`), the one training loop, the one checkpoint format; the CVAE from step 5
+│   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time with a record of a passed check in `data/target_checks/`, normalization, tensors), device and seeds; the network, the MSE baseline and the CVAE (encoder, decoder, `loss_terms`, `sample(x, n, seed)`), the one training loop with the selection of the best epoch, the latent noise and the warm-up of the KL weight, the one metrics module (validation of generated paths with the judge of the benchmark: per-sample and any-of-N success, class coverage, length against the expert), the one checkpoint format; the analysis of the paths of a model (failure reasons, distance to the box, rates with Wilson intervals, the deviation from the straight motion, the scenes with a link through the box); reading a finished training run back (`load_trained_run`); the mean of two expert paths, judged within a class and across classes (`average_pairs`); the check of a CVAE for posterior collapse (KL by latent dimension, spread and classes of the samples of a scene), its decoder at the mean of the posterior, the any-of-N success by the number of candidates; the settings and the result table of a tuning run
 │   ├── hybrid/                   # IL-Hybrid planner
 │   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
-│   └── viz/                      # scene rendering (goal ghost, paths, direction marks, camera framing), planning for display, playback, plots; movefree.mplstyle is the one plot style
+│   └── viz/                      # scene rendering (goal ghost, paths, paths in class colours, direction marks, camera framing), planning for display, playback, plots (survey plots, deviation of a model against the expert); movefree.mplstyle is the one plot style
 │
 ├── scripts/
 │   ├── fetch_models.py           # downloads the UR5e model into third_party/
@@ -92,7 +99,12 @@ movefree/
 │   ├── analyze_survey.py         # survey by obstacle distance; kept box sizes against their ranges; proof that unsolved scenes have no solution
 │   ├── generate_dataset.py       # parallel and resumable, writes every solved path and a manifest
 │   ├── measure_shortcut.py       # path length against time for several numbers of shortcut iterations, writes a run
-│   ├── train.py                  # trains the model of a training config; the run holds checkpoint.pt, dataset_version.txt and the losses of every epoch
+│   ├── train.py                  # trains the model of a training config and selects it by its paths on the validation scenes; the run holds checkpoint.pt (selected), checkpoint_last.pt (last epoch), dataset_version.txt and, in metrics.json, every epoch and the validation of the selected model
+│   ├── tune.py                   # trains and analyzes one model per setting and seed of a tuning config, each as a stored training run and analysis run, and writes a run with the table of their results (mean and range over the seeds)
+│   ├── analyze_model.py          # analyzes the model of a training run: rates with Wilson intervals on validation and training scenes, success by the number of classes of the expert, failure reasons, the deviation from the straight motion against the expert, time of a validation pass by step; for the selected model or the one after the last epoch; writes a run
+│   ├── render_mse_problem.py     # the picture of the MSE problem from a training run: the path of the baseline through the box next to the expert's paths, in a validation scene chosen by a stored rule, and the plot of the deviation from the straight motion against the expert; writes a run
+│   ├── measure_class_spread.py   # averages every pair of stored expert paths of a scene and judges the mean path, within a homotopy class and across classes, with the distances between the paths; no model; writes a run
+│   ├── check_overfit.py          # trains a model on a few one-class training scenes without selection and validates it on them: a check of the way from the dataset to the judge; writes a run
 │   ├── evaluate.py               # benchmark of one method on one scene set, judged by the evaluation; the verdict on C1–C5 joins with the learned methods
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/
@@ -107,6 +119,7 @@ movefree/
 │
 ├── third_party/mujoco_menagerie/ # downloaded, not committed; keeps its own LICENSE
 ├── data/<YYYY-MM-DD_HHMM>_<name>/ # not in git; config, commit, environment, queries.jsonl, <split>.npz, manifest.json (written last)
+├── data/target_checks/<key>.json  # not in git; one record per passed check of targets, named by a hash of the paths, the configs, the robot model and the code
 └── runs/<YYYY-MM-DD_HHMM>_<name>/ # not in git
     ├── config.yaml               # resolved configuration
     ├── git_commit.txt            # the commit, and whether the work tree differed from it
@@ -114,7 +127,8 @@ movefree/
     ├── queries.jsonl             # surveys and benchmarks: one line per finished query
     ├── figures/ or frames/       # rendered images
     ├── dataset_version.txt       # runs that use a dataset: its content hash and its folder name
-    ├── checkpoint.pt             # training runs: the model with its normalization, the dataset version and the training config
+    ├── checkpoint.pt             # training runs: the selected model with its normalization, validation rates, training config, dataset name and hash, git commit and PyTorch version
+    ├── checkpoint_last.pt        # training runs: the model after the last epoch, in the same format
     └── metrics.json              # written last; a run without it is unfinished
 ```
 
@@ -166,10 +180,13 @@ Load the project-manager skill.
 
 ## Rules
 - Nothing outside the scope in docs/PROJECT.md; ideas go to docs/BACKLOG.md.
-- Before a commit: unit tests pass, Ruff is clean, review by the reviewer agent.
-- From phase 2 on: the reviewer agent runs after each module or major change, with a narrow brief, not once on the whole phase; each reviewed increment is committed on the phase branch.
+- Before a commit: unit tests pass and Ruff is clean.
+- Library code under src/ and its tests are reviewed by the reviewer agent before their commit, after each module or major change, with a narrow brief; each reviewed increment is committed on the phase branch. Configs, scripts, status text and docs get one combined review at the end of a step.
+- The reviewer never edits files in the main tree; mutation runs go into a separate worktree or a temporary copy.
+- docs/PROGRESS.md, docs/DECISIONS.md and docs/support-chat.md are updated once, at the end of a step.
+- Long computations (grids, seed repeats, learning curves, surveys, dataset generation): Claude gives the owner the exact commands, in order, with durations, from a clean tree at a named commit; the owner runs them.
 - From phase 1 on: work on one branch per phase (e.g. phase-1-scene-collision); never commit directly to main and never push.
-- Never merge into main. At the end of a phase: commit on the phase branch and tell the owner; the owner pushes the branch, opens a pull request on GitHub and merges it after CI is green.
+- Never merge into main. The owner pushes the phase branch after every reviewed commit; Claude never pushes. Say at each reviewed commit that it is ready to push, when that is possible; in a report at a stop, list the unpushed commits first. At the end of a phase: commit on the phase branch and tell the owner; the owner opens or completes the pull request on GitHub and merges it after CI is green.
 - Datasets only through scripts/generate_dataset.py, experiments only through scripts/, outputs only to data/, runs/ and docs/assets/ (README assets, generated by scripts/make_readme_assets.py from stored runs).
 - Never overwrite an existing dataset or run.
 
