@@ -93,7 +93,7 @@ python scripts/evaluate.py --config configs/evaluation/development.yaml --name e
 A time that is reported for a criterion (C2) or as a baseline comes from a run on a machine that does nothing else.
 
 1. Nothing else runs: no agent, no test suite, no survey or dataset generation, no rendering. Close what can be closed.
-2. `scripts/evaluate.py` stores the load average at the start and the end of a run (`metrics.json`, `load_average`). With `--max-load <threshold>` a run does not start above the threshold and exits with code 3; for the runs of the choice of phase 4 the threshold is the 1-minute load of the machine at rest plus 0.5, and a run that starts above it is repeated (`docs/DECISIONS.md`, 2026-12-07). Write the load into `docs/PROGRESS.md` with the result.
+2. `scripts/evaluate.py` stores the load average at the start and the end of a run (`metrics.json`, `load_average`). With `--max-load <threshold>` a run does not start above the threshold and exits with code 3, and a run stores the threshold it was given; for the runs of the choice of phase 4 the threshold is the 1-minute load of the machine at rest plus 0.5, and a run that starts above it is repeated (`docs/DECISIONS.md`, 2026-12-07). Write the load into `docs/PROGRESS.md` with the result.
 3. One process, one query at a time, as `scripts/evaluate.py` and `scripts/measure_shortcut.py` do. Times taken by parallel workers (surveys, dataset generation) are never benchmark timings.
 4. One run on one machine is said to be that. A time that decides a criterion is repeated.
 

@@ -33,7 +33,8 @@ the frequency of local repairs and fallbacks and the fraction of the paths
 repaired. With ``--max-load`` a run
 does not start, and writes nothing, while the 1-minute load average of the
 machine is above that value; its exit code is ``EXIT_LOADED``, so that a chain
-of runs can start it again later (``docs/DECISIONS.md``, 2026-12-07).
+of runs can start it again later; a run stores the value it was given
+(``docs/DECISIONS.md``, 2026-12-07).
 
 A planner that raises an exception fails that query (status ``error``, with
 the message in ``queries.jsonl`` and the traceback in the log); the run goes
@@ -327,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
             "planner": planner_data,
             "postprocessing": to_data(postprocessing),
             "time_limit": time_limit,
+            # The largest load at which the run was allowed to start; None without a limit.
+            "max_load": args.max_load,
             "thread_environment": {name: os.environ.get(name) for name in THREAD_VARIABLES},
             # The threads of PyTorch, which a learned method sets when it is built.
             "torch_threads": (

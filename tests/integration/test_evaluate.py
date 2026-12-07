@@ -68,6 +68,8 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
     # The limit of every query is that of the planner config, and the configs that the
     # evaluation names are stored with their content.
     assert config["time_limit"] == config["planner"]["time_limit"] == 5.0
+    # Started without a limit on the load of the machine.
+    assert config["max_load"] is None
     assert config["collision"]["safety_margin"] == 0.01
     assert config["postprocessing"]["time_parametrization"]["discretization"] == "interpolation"
     environment = json.loads((run_dir / "environment.json").read_text(encoding="utf-8"))
@@ -258,6 +260,8 @@ def test_setting_and_model_are_chosen_by_name_and_a_loaded_machine_starts_nothin
     (run_dir,) = runs_dir.iterdir()
     config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
     assert (config["setting"], config["model"], config["method"]) == ("rrt", None, "rrt_connect")
+    # The largest load at which the run was allowed to start is stored with it.
+    assert config["max_load"] == 1000.0
     assert config["evaluation"]["settings"][1]["candidates"] == 4
     assert config["evaluation"]["method"] == "rrt_connect"
     # PyTorch plays no part in RRT-Connect.
