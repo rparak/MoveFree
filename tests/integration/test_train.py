@@ -17,8 +17,15 @@ import torch
 import yaml
 
 from movefree.bench.evaluation import path_is_valid
-from movefree.config import CollisionConfig, ILPlannerConfig, RobotConfig, load_config
-from movefree.hybrid import ILPlannerError, load_il_planner
+from movefree.config import (
+    CollisionConfig,
+    ILHybridPlannerConfig,
+    ILPlannerConfig,
+    RobotConfig,
+    RRTConnectPlannerConfig,
+    load_config,
+)
+from movefree.hybrid import ILPlannerError, load_il_hybrid_planner, load_il_planner
 from movefree.learning import (
     DERIVED_SIZE,
     PASSAGE_NAMES,
@@ -811,11 +818,13 @@ def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
     )
     planner = load_il_planner(ur5e, collision, planner_config, repo_root)
     base_position = base_position_of(ur5e, repo_root)
+    pure = []
     for scene_input in load_expert_paths(dataset_dir, "validation").inputs:
         scene = decode_scene(scene_input, base_position)
         q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
         # No time limit: the test is not about timing.
         result = planner.plan(q_start, q_goal, scene, math.inf, seed=0)
+        pure.append(result)
         assert list(result.step_times) == ["sampling", "check"]
         if result.status is PlanStatus.SUCCESS:
             assert 1 <= result.iterations <= SAMPLES
@@ -824,6 +833,40 @@ def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
         else:
             assert result.status is PlanStatus.NO_FREE_CANDIDATE
             assert result.iterations == SAMPLES and result.path is None
+    # IL-Hybrid with the same model and seed draws the same candidates: it returns the
+    # path of pure IL where that has one, and repairs or falls back elsewhere, so it
+    # finds a path in every scene that the check of a path of the judge accepts.
+    rrt = load_config(
+        repo_root / "configs" / "planners" / "rrt_connect.yaml", RRTConnectPlannerConfig
+    )
+    hybrid = load_il_hybrid_planner(
+        ur5e,
+        collision,
+        ILHybridPlannerConfig(
+            time_limit=5.0,
+            training_run=run_dir,
+            checkpoint="selected",
+            candidates=SAMPLES,
+            torch_threads=torch.get_num_threads(),
+            repair_budget=0.1,
+            rrt_connect=rrt.rrt_connect,
+            shortcut=rrt.shortcut,
+        ),
+        repo_root,
+    )
+    inputs = load_expert_paths(dataset_dir, "validation").inputs
+    for scene_input, alone in zip(inputs, pure, strict=True):
+        scene = decode_scene(scene_input, base_position)
+        q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
+        result = hybrid.plan(q_start, q_goal, scene, math.inf, seed=0)
+        assert result.status is PlanStatus.SUCCESS
+        if alone.status is PlanStatus.SUCCESS:
+            assert result.details["stage"] == "check"
+            assert np.array_equal(result.path, alone.path)
+        else:
+            assert result.details["stage"] in ("repair", "fallback")
+        checker = build_planning_scene(ur5e, collision, scene.obstacles, repo_root).checker
+        assert path_is_valid(result.path, q_start, q_goal, checker, 0.0)
     # A model of another robot config is refused.
     renamed = dataclasses.replace(ur5e, name="ur5e_copy")
     with pytest.raises(ILPlannerError, match="trained with another robot config"):

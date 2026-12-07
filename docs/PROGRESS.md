@@ -2,7 +2,7 @@
 Updated: 2026-12-07
 
 ## Current phase
-Phase 4 – IL-Hybrid: **in progress since 2026-12-07,** on the branch `phase-4-il-hybrid`, made from `main` at `e81db89`, the merge of pull request #4. Steps 1 and 2 of its plan are done: the trajectories below the margin and the load of the machine, and pure IL as a planner (see "Next step"). Next: IL-Hybrid.
+Phase 4 – IL-Hybrid: **in progress since 2026-12-07,** on the branch `phase-4-il-hybrid`, made from `main` at `e81db89`, the merge of pull request #4. Steps 1 to 3 of its plan are done: the trajectories below the margin and the load of the machine, pure IL as a planner, and IL-Hybrid (see "Next step"). Next: both learned methods in `scripts/evaluate.py`.
 
 Phase 3 – IL models: **done on 2026-12-06** and merged into `main` by pull request #4 as `e81db89` on 2026-12-07; CI on `main` passed (run 47765483206). Its output, the trained CVAE and the picture of the MSE problem, exists: the final training of the CVAE and of the MSE baseline on the final dataset (see "The end of phase 3"). The final test split and the final OOD sets stay untouched until phase 5 (`docs/DECISIONS.md`, 2026-12-06).
 
@@ -15,7 +15,7 @@ The history of phase 3: started on 2026-12-02. The work was on the branch `phase
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
 | 3. IL models | done | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through pull request #4, merged by the owner after CI is green. Training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem; the CVAE; the tuning with the defaults after it; step 7, the box along the whole direct motion, with `development_v2`, the OOD development sets and `scripts/evaluate_model.py`; the selection after the KL warm-up on 300 scenes; the learning curve over scenes; the final dataset, the final OOD sets and the final training of both models. All of it reviewed by the reviewer agent |
-| 4. IL-Hybrid | in progress | branch `phase-4-il-hybrid` from `main` at `e81db89`. Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run; pure IL as a planner (`movefree.hybrid.ILPlanner`) |
+| 4. IL-Hybrid | in progress | branch `phase-4-il-hybrid` from `main` at `e81db89`. Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run; pure IL as a planner (`movefree.hybrid.ILPlanner`); IL-Hybrid (`movefree.hybrid.ILHybridPlanner`) |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
 ## Latest results (criteria in docs/PROJECT.md)
@@ -808,6 +808,8 @@ The session of 2026-12-07 opened phase 4 and did its first step.
   - The evaluation now judges a trajectory at samples of its spline that it takes itself, by the rule of the recheck; the check in time stays as information.
   - `scripts/evaluate.py` stores the load average at the start and the end of a run.
 - **Step 2, pure IL as a planner** (reviewed; `docs/DECISIONS.md`, 2026-12-07, "Pure IL as a planner"): `movefree.hybrid.ILPlanner` with `configs/planners/il.yaml`. It samples N candidates of a trained model and checks them shortest first; the model is loaded once when the planner is built. A throwaway run of the final CVAE of seed 0 with N = 8 solved 18 of 20 development test scenes, each accepted by the judge, with 0.4–1.1 ms of sampling and 3–40 ms of check per query (no benchmark timing).
+- **Step 3, IL-Hybrid** (reviewed; `docs/DECISIONS.md`, 2026-12-07, "IL-Hybrid as a planner"): `movefree.hybrid.ILHybridPlanner` with `configs/planners/il_hybrid.yaml`. The shortest candidate is repaired stretch by stretch by RRT-Connect within one repair budget, and the full RRT-Connect planner is the fallback within the time left; each query reports its stage, the repaired stretches and fraction, and the samples of the searches. A throwaway run with N = 8 and a repair budget of 0.1 s solved all 40 development test scenes 61,000–61,039, each accepted by the judge: 34 with a free candidate, 5 repaired, 1 by the fallback (no benchmark timing).
+- **The choice of N and the repair budget** in two stages, with the spread over the seeds, a fallback of the procedure and a load threshold measured by the owner (`docs/DECISIONS.md`, 2026-12-07, "The choice of N and the repair budget in two stages").
 
 ## Open points
 - The status sections "Validation of the MSE baseline" and "First stored run of the CVAE", committed as "WIP: pending review" in `b36df67` and `041ec55`, were reviewed with the cache of the target check on 2026-12-03: every number was compared with the stored runs, one was wrong (the range of the validation passes of the CVAE from epoch 200 on) and is corrected, and the sentences that read a result more firmly than its numbers allow are reworded.
@@ -827,9 +829,9 @@ The plan of phase 4, set by the owner on 2026-12-07 (`docs/DECISIONS.md`, 2026-1
 
 1. **Trajectories below the margin and the load of the machine:** done (2026-12-07).
 2. **Pure IL as a planner:** done (2026-12-07).
-3. **IL-Hybrid:** local RRT-Connect repair of the shortest candidate within one repair budget per query, the repaired stretches pruned, the full RRT-Connect fallback within the 5 s; planning time by step.
+3. **IL-Hybrid:** done (2026-12-07).
 4. **Both in `scripts/evaluate.py`,** with their planner configs and the metrics of repairs and fallbacks.
-5. **The runs of the choice,** run by the owner on the 700 final validation report scenes: RRT-Connect; pure IL for N ∈ {8, 16, 32, 64}; IL-Hybrid on the grid of N and the repair budget ∈ {0.05, 0.1, 0.2, 0.5} s with seed 0; the best settings with seeds 1 and 2.
+5. **The runs of the choice,** run by the owner on the 700 final validation report scenes, in two stages (`docs/DECISIONS.md`, 2026-12-07): stage 1 with seed 0, RRT-Connect, pure IL for N ∈ {8, 16, 32, 64} and IL-Hybrid on the grid of N and the repair budget ∈ {0.05, 0.1, 0.2, 0.5} s; stage 2 with seeds 1 and 2 for the settings that can change the choice. Before stage 1 the owner measures the load of the machine at rest, for the threshold.
 6. **The decision on N and the budget** by the rule of the owner.
 
 Steps 2 to 4 are reviewed in increments, each its own commit.

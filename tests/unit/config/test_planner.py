@@ -10,6 +10,7 @@ import pytest
 
 from movefree.config import (
     ConfigError,
+    ILHybridPlannerConfig,
     ILPlannerConfig,
     RRTConnectConfig,
     RRTConnectPlannerConfig,
@@ -138,3 +139,57 @@ def test_shipped_il_planner_config_uses_the_final_cvae_of_seed_0(repo_root: Path
     assert config.training_run == Path("runs/2026-12-06_1632_final_cvae_s0_base_s0")
     assert config.checkpoint == "selected"
     assert config.candidates >= 1
+
+
+def valid_il_hybrid_planner() -> dict:
+    return valid_il_planner() | {
+        "repair_budget": 0.1,
+        "rrt_connect": {"max_extension": 0.2, "max_iterations": 1000},
+        "shortcut": {"max_iterations": 50},
+    }
+
+
+def test_valid_il_hybrid_planner_config_is_loaded() -> None:
+    config = from_dict(ILHybridPlannerConfig, valid_il_hybrid_planner())
+
+    assert config.repair_budget == 0.1
+    assert config.rrt_connect == RRTConnectConfig(max_extension=0.2, max_iterations=1000)
+    assert config.shortcut == ShortcutConfig(max_iterations=50)
+    assert (config.candidates, config.torch_threads) == (8, 1)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("repair_budget", 0.0, "repair_budget must be positive and at most the time limit"),
+        ("repair_budget", 5.5, "repair_budget must be positive and at most the time limit"),
+        ("repair_budget", math.inf, "expected a finite number"),
+        ("candidates", 0, "candidates must be at least 1"),
+        ("torch_threads", 0, "torch_threads must be at least 1"),
+        ("time_limit", -1.0, "time_limit must be positive and finite"),
+        ("fallback", {}, "unknown key"),
+    ],
+)
+def test_invalid_il_hybrid_planner_value_is_rejected(key: str, value: object, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(ILHybridPlannerConfig, valid_il_hybrid_planner() | {key: value})
+
+
+def test_shipped_il_hybrid_config_falls_back_to_the_baseline_and_shares_the_model_of_il(
+    repo_root: Path,
+) -> None:
+    planners = repo_root / "configs" / "planners"
+    hybrid = load_config(planners / "il_hybrid.yaml", ILHybridPlannerConfig)
+    il = load_config(planners / "il.yaml", ILPlannerConfig)
+    rrt = load_config(planners / "rrt_connect.yaml", RRTConnectPlannerConfig)
+
+    # The fallback is the RRT-Connect baseline, with its search and its shortcut, and the
+    # repair searches as it does (docs/DECISIONS.md, 2026-12-07).
+    assert hybrid.rrt_connect == rrt.rrt_connect
+    assert hybrid.shortcut == rrt.shortcut
+    assert hybrid.time_limit == rrt.time_limit == 5.0
+    # The same model and the same N as pure IL, whose N is that of IL-Hybrid.
+    assert (hybrid.training_run, hybrid.checkpoint) == (il.training_run, il.checkpoint)
+    assert hybrid.candidates == il.candidates
+    assert hybrid.torch_threads == 1
+    assert 0.0 < hybrid.repair_budget < hybrid.time_limit

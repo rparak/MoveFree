@@ -6,6 +6,7 @@ from movefree.config.dataset import DatasetConfig, SplitConfig
 from movefree.config.evaluation import METHODS, EvaluationConfig
 from movefree.config.loader import ConfigError, from_dict, load_config, load_yaml, to_data
 from movefree.config.planner import (
+    ILHybridPlannerConfig,
     ILPlannerConfig,
     RRTConnectConfig,
     RRTConnectPlannerConfig,
@@ -89,6 +90,7 @@ __all__ = [
     "OverlayConfig",
     "PaletteConfig",
     "PassageColors",
+    "ILHybridPlannerConfig",
     "ILPlannerConfig",
     "PlaybackConfig",
     "PlotPaletteConfig",

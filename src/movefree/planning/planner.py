@@ -24,9 +24,12 @@ Units: angles in radians, lengths in meters, time in seconds.
 
 from __future__ import annotations
 
+import dataclasses
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -81,6 +84,9 @@ class PlanResult:
         duration: Duration of the timed trajectory [s]; ``None`` without one.
         postprocessing: Outcome of the post-processing, with the spline and
             the use of the limits; ``None`` in dataset mode and without a path.
+        details: Measurements of the query that belong to one method, by
+            name, as plain values; empty for RRT-Connect and pure IL. IL-Hybrid
+            reports how it came to its path here.
     """
 
     status: PlanStatus
@@ -94,6 +100,7 @@ class PlanResult:
     trajectory: Trajectory | None = None
     duration: float | None = None
     postprocessing: PostProcessResult | None = None
+    details: Mapping[str, Any] = dataclasses.field(default_factory=dict)
 
 
 @dataclass(frozen=True, eq=False)

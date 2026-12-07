@@ -979,3 +979,39 @@ Log of project decisions with their rationale. Newest entries at the bottom.
   - The planner config holds the training run, so a run of a learned method names its model through the config it stores.
   - The shared scene model of a query is built by `movefree.planning.build_planning_scene`, for RRT-Connect and the learned planners alike.
   - `scripts/evaluate.py` gets the learned methods in step 4 of the plan.
+
+## 2026-12-07 – The choice of N and the repair budget in two stages, with the spread over the seeds and a load threshold
+- **Decision:** the rule for N and the repair budget ("The plan of phase 4", item 9) is applied in two stages. This entry is recorded before the runs of stage 1.
+  1. **The value of a setting** for (c) is the median planning time of each of its runs over the timed queries (the 700 report scenes without the 5 warm-up queries), one run per training seed of the CVAE. Its value is the mean of the three medians, and its spread is the largest of them minus the smallest. Two settings are tied when their values differ by no more than the larger of their two spreads. Ties go to the smaller N, then to the smaller budget.
+  2. **Stage 1, seed 0:** RRT-Connect once, the reference of (b); pure IL for N ∈ {8, 16, 32, 64}; IL-Hybrid for the 16 settings of N × repair budget ∈ {0.05, 0.1, 0.2, 0.5} s. (a) and (b) are applied, and A is the setting with the lowest median planning time.
+  3. **Stage 2, seeds 1 and 2:** pure IL for every N that passed (a) on seed 0. IL-Hybrid for A, and for every setting that passed (a) and (b) on seed 0 and could win a tie against A: a smaller N, or the same N with a smaller budget.
+  4. **The choice:** (a) and (b) must hold on each of the three seeds. Among the settings of stage 2 that pass, the lowest value wins, and ties are broken as in item 1.
+  5. **Fallback of the procedure:** if no setting of stage 2 passes (a) and (b) on all three seeds, the next settings by their median on seed 0 are added to stage 2, one at a time, until one passes on all three seeds.
+  6. **The load threshold:** before the runs of stage 1, the owner measures the 1-minute load average of the machine at rest: everything closed, read after 5 minutes. The threshold is that value plus 0.5. A run whose load average at its start (`metrics.json`, `load_average.start`) is above the threshold is repeated.
+- **Rationale:** decided by the owner on the proposal of 2026-12-07. The rule (c) asks for the spread over the seeds, which only settings with three seeds have. Settings with a larger N or budget and a higher median on seed 0 cannot win a tie against A, so stage 2 runs only the settings that can win such a tie; a higher median on seed 0 is taken to rule a setting out, although its mean over three seeds could be lower. A fixed threshold of 1.0 is likely below the load of macOS at rest.
+- **Alternatives considered:** all 16 settings on all three seeds; a load threshold of 1.0.
+- **Consequences:** the number of runs of stage 2 depends on stage 1. The commands of each stage, with their durations, are given to the owner once `scripts/evaluate.py` runs the learned methods (step 4 of the plan).
+
+## 2026-12-07 – IL-Hybrid as a planner: the repair, the fallback and what they report
+- **Decision:** IL-Hybrid is `movefree.hybrid.ILHybridPlanner` with the shared interface, configured by `configs/planners/il_hybrid.yaml` (`ILHybridPlannerConfig`: the fields of pure IL, the repair budget, and the search and the shortcut of RRT-Connect). It shares the sampling and the check of pure IL.
+  1. **The repair** (`repair_path`) works on the shortest candidate.
+     - Its anchors are its free waypoints; a waypoint with a value that is not finite is not free.
+     - Between two neighbouring anchors the candidate is kept if they follow each other and their segment is free. Otherwise that stretch is colliding, and RRT-Connect searches a way from the first anchor to the second. The way is pruned with what is left of the repair budget, and replaces the stretch.
+     - The stretches are repaired in the order of the path, the k-th with the stream `repair:k` of the seed of the query.
+     - The repair fails when the start or the goal of the candidate is not free, when a search finds no way, or when the repair budget is used up before a stretch.
+     - It gets the repair budget or what is left of the time budget, whichever is less. The budget is compared before each search; the scan of the waypoints and segments of the candidate is not bounded by it, and a search can overrun it slightly, as every search can.
+  2. **The fallback** is the full RRT-Connect planner, search and shortcut and prune, from the start to the goal, with the stream `fallback` of the seed, within what is left of the time budget. When nothing is left after the check or after the repair, the query ends there with `timeout`. A fallback that finds no path ends the query with the status of its search. With an unlimited time budget the repair is still limited by its budget, so the result is not a pure function of the seed.
+  3. **The search of the repair and of the fallback, and the shortcut of the fallback,** are those of `configs/planners/rrt_connect.yaml`; a test holds them equal.
+  4. **Timing:** the planning time is the sum of the steps `sampling`, `check`, `repair` and `fallback`; a step that did not run is 0.
+  5. **What a query reports,** in the new field `PlanResult.details`, which is empty for RRT-Connect and pure IL:
+     - `stage`: the last stage that ran, `check`, `repair` or `fallback`; a stage that the time left did not allow to start is not counted;
+     - `repaired_stretches`;
+     - `repaired_fraction`: the share of the joint-space length of the path that RRT-Connect planned, 0 for a candidate and for a path without length, 1 for the fallback, and `None` without a path;
+     - `repair_iterations` and `fallback_iterations`: the samples of the searches.
+  6. **The repair budget in `configs/planners/il_hybrid.yaml` is 0.1 s and N is 8,** starting values until the choice.
+- **Rationale:** `docs/PROJECT.md`, "IL-Hybrid", and the choices of the owner in "The plan of phase 4". The fraction of the path repaired and the frequency of repairs and fallbacks are metrics of `docs/PROJECT.md`, "Evaluation".
+  - A throwaway run of the final CVAE of seed 0 with N = 8 and a repair budget of 0.1 s on development test scenes 61,000–61,039, on the development machine with other programs open (no benchmark timing):
+    - all 40 queries succeeded, and the judge accepted every path and trajectory;
+    - 34 with a free candidate, 5 with a repair (one or two stretches, 14 to 72 % of the length of the path, the repair in 15 to 103 ms), and 1 with the fallback (repair 100 ms, fallback 276 ms).
+- **Alternatives considered:** repairing the next candidate when the repair of the shortest fails; a fraction of the path repaired measured on the candidate instead of on the returned path.
+- **Consequences:** `scripts/evaluate.py` takes both learned methods in step 4 of the plan and turns `details` into the metrics of repairs and fallbacks.

@@ -69,7 +69,7 @@ movefree/
 │   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, 5 s limit
 │   ├── planners/postprocessing.yaml # the post-processing of every method: spline refits, TOPP-RA gridpoints and margin, limit check
 │   ├── planners/il.yaml          # pure IL: the training run and its model, N candidates, one torch thread, 5 s limit
-│   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
+│   ├── planners/il_hybrid.yaml   # IL-Hybrid: the model and N as pure IL, the repair budget, the search and shortcut of the RRT-Connect baseline for repair and fallback, 5 s limit
 │   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs, validation (N samples per scene, a pass every n epochs)
 │   ├── training/cvae.yaml        # the same for the CVAE, with its section cvae: latent size, encoder size, weight of the KL term (beta) and its warm-up
 │   ├── analysis/model.yaml       # analysis of a stored model: level of the Wilson intervals, bins of the smallest distance to the box, the numbers of candidates of the any-of-N sweep
@@ -87,10 +87,10 @@ movefree/
 │   ├── robots/                   # robot loading from configuration
 │   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask) and its decoding
 │   ├── collision/                # shared collision checker on a separate MjData (verdicts, and distances by kind: obstacles, floor, the robot itself), reachability proof
-│   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, path resampling, local repair
+│   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, the scene model of a query, path resampling
 │   ├── optim/                    # spline with recheck, TOPP-RA with the dense limit check, the post-processing that all methods share
 │   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time with a record of a passed check in `data/target_checks/`, normalization, tensors), device and seeds; the network, the MSE baseline and the CVAE (encoder, decoder, `loss_terms`, `sample(x, n, seed)`), the one training loop with the selection of the best epoch, the latent noise and the warm-up of the KL weight, the one metrics module (validation of generated paths with the judge of the benchmark: per-sample and any-of-N success, class coverage, length against the expert), the one checkpoint format; the analysis of the paths of a model (failure reasons, distance to the box, rates with Wilson intervals, the deviation from the straight motion, the scenes with a link through the box); reading a finished training run back (`load_trained_run`); the mean of two expert paths, judged within a class and across classes (`average_pairs`); the check of a CVAE for posterior collapse (KL by latent dimension, spread and classes of the samples of a scene), its decoder at the mean of the posterior, the any-of-N success by the number of candidates; the settings and the result table of a tuning run
-│   ├── hybrid/                   # the learned planners with the shared interface: pure IL (candidates of a trained model, checked shortest first; the model loaded once when the planner is built) and IL-Hybrid
+│   ├── hybrid/                   # the learned planners with the shared interface: pure IL (candidates of a trained model, checked shortest first; the model loaded once when the planner is built) and IL-Hybrid (local RRT-Connect repair of the shortest candidate, full RRT-Connect fallback, what a query reports in `details`)
 │   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
 │   └── viz/                      # scene rendering (goal ghost, paths, paths in class colours, direction marks, camera framing), planning for display, playback, plots (survey plots, deviation of a model against the expert); movefree.mplstyle is the one plot style
 │

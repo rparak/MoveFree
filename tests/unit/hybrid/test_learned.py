@@ -168,7 +168,7 @@ def test_shortest_collision_free_candidate_is_the_path(
     # The colliding candidate is the shortest and is checked first, then the one over
     # the plate; the longest is never checked.
     assert result.iterations == 2
-    assert result.raw_path is None
+    assert result.raw_path is None and result.details == {}
     assert list(result.step_times) == [SAMPLING_STEP, CHECK_STEP]
     assert result.planning_time == pytest.approx(sum(result.step_times.values()))
     assert result.scene_model_time > 0.0
