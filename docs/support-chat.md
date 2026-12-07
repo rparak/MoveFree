@@ -247,3 +247,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-07 – The choice of N and the repair budget in two stages, with the spread over the seeds and a load threshold
 - 2026-12-07 – IL-Hybrid as a planner: the repair, the fallback and what they report
 - 2026-12-07 – Both learned methods in the benchmark; a grid of settings and models in one evaluation config
+- 2026-12-07 – A pause of 75 s before each run of a chain of the choice

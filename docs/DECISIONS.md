@@ -1036,3 +1036,9 @@ Log of project decisions with their rationale. Newest entries at the bottom.
   - A throwaway timing of the first 40 report scenes, from a modified tree into the scratchpad, on the development machine with other programs open (no benchmark timing): about 25 s for RRT-Connect, 9–10 s for pure IL and 12–13 s for IL-Hybrid, each run with about 3 s of start.
 - **Alternatives considered:** one evaluation config per setting; overrides of the planner config on the command line; a free mapping of the details of a query in the record.
 - **Consequences:** the evaluation configs of phase 3 are unchanged; a config without settings and models runs as before. The stage-1 runs of the choice are run by the owner.
+
+## 2026-12-07 – A pause of 75 s before each run of a chain of the choice
+- **Decision:** a chain of runs of the choice of N and the repair budget waits 75 s before each run after the first. The chain of stage 1 did so; the pause was in its commands but not recorded.
+- **Rationale:** the 1-minute load average of the machine is a moving average with a time constant of one minute. Right after a single-threaded run it is about 1 above the load at rest, and 75 s later about 0.3 above. Without a pause, almost every run would start above the threshold (the load at rest plus 0.5, "The choice of N and the repair budget in two stages", item 6) and be repeated. In stage 1 the runs started 77 s after the end of the run before them, at 1-minute loads of 0.72 to 1.33.
+- **Alternatives considered:** no pause, with every refused run repeated after 2 minutes; a higher threshold.
+- **Consequences:** a chain of 21 runs takes about 25 minutes longer. The threshold stays as the owner set it.
