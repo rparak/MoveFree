@@ -138,7 +138,8 @@ def test_shipped_il_planner_config_uses_the_final_cvae_of_seed_0(repo_root: Path
     assert config.torch_threads == 1
     assert config.training_run == Path("runs/2026-12-06_1632_final_cvae_s0_base_s0")
     assert config.checkpoint == "selected"
-    assert config.candidates >= 1
+    # N as chosen in phase 4 (docs/DECISIONS.md, 2026-12-07).
+    assert config.candidates == 16
 
 
 def valid_il_hybrid_planner() -> dict:
@@ -192,4 +193,5 @@ def test_shipped_il_hybrid_config_falls_back_to_the_baseline_and_shares_the_mode
     assert (hybrid.training_run, hybrid.checkpoint) == (il.training_run, il.checkpoint)
     assert hybrid.candidates == il.candidates
     assert hybrid.torch_threads == 1
-    assert 0.0 < hybrid.repair_budget < hybrid.time_limit
+    # The repair budget as chosen in phase 4 (docs/DECISIONS.md, 2026-12-07).
+    assert hybrid.repair_budget == 0.05

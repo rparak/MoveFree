@@ -10,9 +10,10 @@ time_limit: 5.0
 training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0
 checkpoint: selected
 
-# Candidates N per query. A starting value, the N of the validation of phase 3;
-# N is chosen in phase 4 on the validation scenes by the rule of the owner.
-candidates: 8
+# Candidates N per query, the N of IL-Hybrid, chosen in phase 4 on the validation
+# report scenes by the rule of the owner and fixed for the final evaluation
+# (docs/DECISIONS.md, 2026-12-07, "The choice of N and the repair budget").
+candidates: 16
 
 # PyTorch runs in one thread in every timed run, like the collision checks.
 torch_threads: 1

@@ -13,11 +13,11 @@ training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0
 checkpoint: selected
 
 # Candidates N per query, and the time that the local repair of one query may use for
-# all its colliding stretches together. Starting values: N of the validation of
-# phase 3 and a budget inside the grid of the choice. Both are chosen in phase 4 on the
-# validation scenes by the rule of the owner (docs/DECISIONS.md, 2026-12-07).
-candidates: 8
-repair_budget: 0.1
+# all its colliding stretches together, chosen in phase 4 on the validation report
+# scenes by the rule of the owner and fixed for the final evaluation
+# (docs/DECISIONS.md, 2026-12-07, "The choice of N and the repair budget").
+candidates: 16
+repair_budget: 0.05
 
 # PyTorch runs in one thread in every timed run, like the collision checks.
 torch_threads: 1

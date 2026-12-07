@@ -1038,7 +1038,36 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Consequences:** the evaluation configs of phase 3 are unchanged; a config without settings and models runs as before. The stage-1 runs of the choice are run by the owner.
 
 ## 2026-12-07 – A pause of 75 s before each run of a chain of the choice
-- **Decision:** a chain of runs of the choice of N and the repair budget waits 75 s before each run after the first. The chain of stage 1 did so; the pause was in its commands but not recorded.
-- **Rationale:** the 1-minute load average of the machine is a moving average with a time constant of one minute. Right after a single-threaded run it is about 1 above the load at rest, and 75 s later about 0.3 above. Without a pause, almost every run would start above the threshold (the load at rest plus 0.5, "The choice of N and the repair budget in two stages", item 6) and be repeated. In stage 1 the runs started 77 s after the end of the run before them, at 1-minute loads of 0.72 to 1.33.
+- **Decision:** a chain of runs of the choice of N and the repair budget waits 75 s before each run after the first, and 120 s before it tries again a run that did not start because the machine was loaded (exit code 3), at most five tries in all. The chain of stage 1 did so; both waits were in its commands but not recorded.
+- **Rationale:** the 1-minute load average of the machine is a moving average with a time constant of one minute. Right after a single-threaded run it was 0.4 to 1.3 above the load at rest in stage 2 (0.6 at the median), and 75 s later about 0.3 above. Without a pause, many runs would start above the threshold (the load at rest plus 0.5, "The choice of N and the repair budget in two stages", item 6) and be repeated. A run that was not repeated started about 76 s after the end of the run before it.
 - **Alternatives considered:** no pause, with every refused run repeated after 2 minutes; a higher threshold.
 - **Consequences:** a chain of 21 runs takes about 25 minutes longer. The threshold stays as the owner set it.
+
+## 2026-12-07 – The choice of N and the repair budget: N = 16, a repair budget of 0.05 s
+- **Decision:** N = 16 candidates for pure IL and IL-Hybrid, and a repair budget of 0.05 s for IL-Hybrid. Both are fixed for the final evaluation and set in `configs/planners/il.yaml` and `configs/planners/il_hybrid.yaml`.
+- **Rationale:** the rule of the owner ("The plan of phase 4", item 9), applied in two stages ("The choice of N and the repair budget in two stages") on the 700 report scenes of `configs/evaluation/choice_validation.yaml`. Every run was made from a clean tree, at `56246ca` (stage 1) or `f5da366` (stage 2); no run had an error or a query over the time limit, and every timed trajectory was valid.
+  - **Stage 1, seed 0** (`runs/2026-12-07_1757_choice_rrt_connect` to `runs/2026-12-07_1927_choice_il_hybrid_n64_b0p5_s0`):
+    - RRT-Connect solved 700 of 700, so (b) asks IL-Hybrid for at least 99 %.
+    - Pure IL, success rate with the lower end of its 95 % Wilson interval: N = 8: 83.3 % (80.3 %); N = 16: 90.0 % (87.6 %); N = 32: 92.0 % (89.8 %); N = 64: 93.9 % (91.8 %). All pass (a).
+    - All 16 settings of IL-Hybrid solved 700 of 700 and pass (b). Their median planning times were 17.28 to 18.85 ms.
+    - A = N 16, budget 0.1 s (median 17.28 ms). Stage 2 took A, N 16 with budget 0.05 s, and the four settings of N 8.
+  - **Stage 2, seeds 1 and 2** (`runs/2026-12-07_1942_choice_il_n8_s1` to `runs/2026-12-07_2105_choice_il_hybrid_n8_b0p5_s2`):
+    - Pure IL with N = 8 reached a lower end of 72.7 % (seed 1) and 74.9 % (seed 2). It fails (a), and with it the four settings of N 8.
+    - N = 16 passes on all three seeds: 87.6 %, 81.4 % and 86.9 %. So do N = 32 and 64.
+    - Both settings of N 16 solved 700 of 700 on every seed, which passes (b).
+    - The two settings of N 16 over seeds 0, 1 and 2:
+
+      | Setting | Medians, seeds 0 / 1 / 2 | Mean | Spread | Fallback share |
+      | --- | --- | --- | --- | --- |
+      | N 16, budget 0.1 s | 17.28 / 18.45 / 18.37 ms | 18.03 ms | 1.16 ms | 0.6 % |
+      | N 16, budget 0.05 s | 17.38 / 18.54 / 18.40 ms | 18.11 ms | 1.17 ms | 3.1–4.0 % |
+    - The means differ by 0.07 ms, less than the larger spread, so the two are tied, and the tie goes to the smaller budget.
+  - **Load:**
+    - Stage 1 stored neither its threshold nor a list of repeats. Every run of it started at or below the value of `--max-load` that it was given, which was at least 1.329, the highest 1-minute load at which a run started; that the value was the load at rest plus 0.5 cannot be checked from the runs. From the gaps between the runs, `choice_il_n8_s0` was repeated once and `choice_il_hybrid_n64_b0p5_s0` twice, at least: a repeat of the first run would not show.
+    - Stage 2 (`runs/2026-12-07_1937_choice_stage2_chain/chain.log`) measured a threshold of its own before its runs, which item 6 does not provide for: a load at rest of 0.69, so a threshold of 1.19, the stricter of the two. Four runs were repeated once each, none failed, and the runs started at 0.82 to 1.14.
+    - Three runs of stage 1 started above 1.19, among them the run of seed 0 of the chosen setting (`runs/2026-12-07_1838_choice_il_hybrid_n16_b0p05_s0`, at 1.329). The choice does not depend on it: the two settings of N 16 differ by 0.07 ms in their means, against spreads of 1.16 and 1.17 ms.
+- **Alternatives considered:** none under the rule. Noted, not a choice: within one N the repair budget hardly moves the median, which a query solved by a candidate sets. With N = 16 a budget of 0.05 s sends 3.1 to 4.0 % of the queries to the fallback, against 0.6 % with 0.1 s; the p95 planning time was 59–68 ms against 63–75 ms.
+- **Consequences:**
+  - N is the N of C3. Pure IL with N = 16 reached 90.0, 84.3 and 89.4 % on the validation report scenes of seeds 0, 1 and 2. These are development results, not C3, which is measured on the final test set in phase 5.
+  - The unfinished run `runs/2026-12-07_1542_choice_rrt_connect` (50 queries, no metrics) is an interrupted first start of stage 1 and is not used.
+  - `scripts/evaluate.py` stores `--max-load` with each run from now on.
