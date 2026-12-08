@@ -1113,3 +1113,18 @@ Log of project decisions with their rationale. Newest entries at the bottom.
     - the coverage of the N = 16 candidates is measured by `scripts/evaluate_model.py`, which gets an option for N.
   - Open, for the owner before the summary script: how C4 pairs the seeds of the CVAE and of the MSE; whether C3 is judged on the rate or on the lower end of its interval; how the rule of all three model seeds applies to C5.
   - The final test split and the final OOD sets are used for the first time in phase 5 (2026-12-06).
+
+## 2026-12-08 – The verdicts on C3, C4 and C5
+- **Decision:** the owner settled the three points that "The end of phase 4, and how phase 5 judges C1 to C5" (2026-12-08) left open, before the summary script is written:
+  1. **C4** passes if the worst of the three CVAE seeds beats the best of the three MSE seeds, both in the per-sample success rate and in the class coverage. The seeds are not paired: they are independent trainings.
+  2. **C3** is judged on the success rate itself: pure IL with N = 16 reaches at least 80 % with each of the three model seeds. The Wilson intervals are reported with it. The lower end of the interval was a margin for the choice of N, not the criterion.
+  3. **C5** passes if both of these hold:
+     - (a) every number of the final report traces to a stored run with its commit, config, seed and dataset hash, which the summary script checks;
+     - (b) a reproduction check matches: one evaluation run of each method on 50 scenes, made twice from the same commit, gives the same paths and the same verdicts, times excluded.
+
+     The rule of all three model seeds does not apply to C5.
+- **Rationale:** decided by the owner. The seeds of the CVAE and of the MSE are independent trainings, so pairing them would mean nothing; the worst against the best is the strictest reading. C3 asks for a success rate of at least 80 % (`docs/PROJECT.md`). C5 asks that every reported number can be made again.
+- **Alternatives considered:** for C4, seed against seed, or each CVAE seed against the mean of the MSE; for C3, the lower end of the interval; for C5, the rule of all three seeds.
+- **Consequences:**
+  - The summary script computes the verdicts on C1 to C5 by this entry and by "The end of phase 4, and how phase 5 judges C1 to C5".
+  - C5 (b) needs the paths of the queries. Evaluation runs store them from phase 5 on: the backlog entry "Evaluation runs store the waypoints of every returned path" (decided 2026-12-02 and 2026-12-03) was due before the first evaluation run of an IL model and was not done in phase 4. The runs of the choice and of the OOD dry run have no paths.
