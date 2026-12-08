@@ -1082,3 +1082,34 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** decided by the owner on the proposal of 2026-12-07. The final OOD sets are measured once, in phase 5, so the full pipeline of the learned methods is tried on the OOD development sets first. The run also shows how often the smaller budget sends a query to the fallback where the model fails more often.
 - **Alternatives considered:** no dry run; all three seeds.
 - **Consequences:** information only. The results cannot change the choice of N and the repair budget ("The plan of phase 4", item 8); they are reported in `docs/PROGRESS.md` at the end of phase 4.
+
+## 2026-12-08 – The end of phase 4, and how phase 5 judges C1 to C5
+- **Decision:**
+  1. **Phase 4 is done** when the combined review of its last docs is fixed and committed. The owner opens the pull request of `phase-4-il-hybrid` into `main` as ready and merges it with a merge commit after CI is green. In `docs/PROGRESS.md`, C1 to C3 show the development results of the choice as "open; development result", like C4.
+  2. **Phase 5** follows the outline that the session proposed on 2026-12-07, in nine parts:
+     1. preparation;
+     2. the final test;
+     3. the repeat of the timing for C2;
+     4. the final OOD sets;
+     5. C4 on the test split;
+     6. the ablations of N, of the size of the dataset and of the MSE baseline as a pure-IL planner;
+     7. the inference time on CPU and GPU;
+     8. plots and video;
+     9. the report.
+  3. **How C1 to C5 are judged in phase 5** (answers of the owner, recorded before any run of phase 5):
+     1. Every criterion is reported for each of the three model seeds and as their mean. A criterion passes only if it passes for all three model seeds.
+     2. RRT-Connect runs on the final test set with the planner seeds 0, 1 and 2, and on each final OOD set with planner seed 0. C1 and C2 compare each model seed with the mean over the three RRT-Connect seeds: the success rate for C1, the median planning time for C2.
+     3. The runs that time C2 are made twice. C2 passes only if it passes in both.
+     4. The ablation of the size of the dataset trains the CVAE on 5,000 and on 10,000 scenes of the final dataset, three seeds each.
+     5. The coverage of homotopy classes of pure IL and IL-Hybrid is the coverage of their N = 16 candidates on the test split.
+     6. The inference of a model is timed on the GPU with MPS, and on the CPU; the CPU times are the ones compared with RRT-Connect.
+- **Rationale:** decided by the owner on the proposal of 2026-12-07. A pass on all three seeds is as strict as the rule of the choice. RRT-Connect draws random numbers too, so its success and its time are averaged over planner seeds on the set where the criteria are measured.
+- **Alternatives considered:** the mean over the seeds as the verdict; one planner seed for RRT-Connect; the learning-curve models of phase 3, trained on `development_v2`, for the ablation of the size of the dataset.
+- **Consequences:**
+  - Before the runs of phase 5:
+    - the evaluation configs of the final sets get the settings and the models;
+    - a script times the inference;
+    - a summary script computes the verdicts by these rules;
+    - the coverage of the N = 16 candidates is measured by `scripts/evaluate_model.py`, which gets an option for N.
+  - Open, for the owner before the summary script: how C4 pairs the seeds of the CVAE and of the MSE; whether C3 is judged on the rate or on the lower end of its interval; how the rule of all three model seeds applies to C5.
+  - The final test split and the final OOD sets are used for the first time in phase 5 (2026-12-06).

@@ -72,6 +72,7 @@ movefree/
 │   ├── planners/il_hybrid.yaml   # IL-Hybrid: the model and N as pure IL, the repair budget, the search and shortcut of the RRT-Connect baseline for repair and fallback, 5 s limit
 │   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs, validation (N samples per scene, a pass every n epochs)
 │   ├── training/cvae.yaml        # the same for the CVAE, with its section cvae: latent size, encoder size, weight of the KL term (beta) and its warm-up
+│   ├── training/cvae_wide.yaml   # the CVAE with a wider decoder (phase 3, step 6)
 │   ├── analysis/model.yaml       # analysis of a stored model: level of the Wilson intervals, bins of the smallest distance to the box, the numbers of candidates of the any-of-N sweep
 │   ├── tuning/*.yaml             # tuning runs: a base training config, values fixed in it, a grid of values that are varied, training seeds
 │   ├── analysis/class_spread.yaml # the mean of two expert paths of a scene, within a class and across classes: dataset, splits, K, checker
@@ -79,6 +80,7 @@ movefree/
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
 │   ├── evaluation/choice_validation.yaml # the choice of N and the repair budget: the 700 validation report scenes, the grid of planner settings, the three final CVAE models
+│   ├── evaluation/*.yaml         # the other scene sets: development_v2, the two OOD development sets (with their dry runs of phase 4), the final test set and the two final OOD sets
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
 │   ├── viz/readme_assets.yaml    # the stored runs that the README figures, the animation and the direct-path figure are made from
 │   └── viz/mse_problem.yaml      # the picture of the MSE problem: the rule that chooses its scene (the classes the expert must have found), the opacity of the box and of the robot in it
