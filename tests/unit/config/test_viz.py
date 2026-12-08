@@ -1,4 +1,4 @@
-"""Tests of the render config schema and of the shipped render config."""
+"""Tests of the visualization config schemas and of the shipped visualization configs."""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ from pathlib import Path
 import pytest
 
 from movefree.config import (
+    CURVE_COLUMNS,
     ConfigError,
     MseProblemFigureConfig,
     PlaybackConfig,
     ReadmeAssetsConfig,
     RenderConfig,
+    ResultsFiguresConfig,
     from_dict,
     hex_to_rgb,
     load_config,
@@ -300,3 +302,61 @@ def test_shipped_figure_of_the_mse_problem_chooses_its_scene_by_left_and_right(
 def test_invalid_figure_of_the_mse_problem_is_rejected(changes: dict, message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         from_dict(MseProblemFigureConfig, mse_problem(**changes))
+
+
+def test_shipped_results_figures_use_the_validated_colours(repo_root: Path) -> None:
+    config = load_config(repo_root / "configs" / "viz" / "results.yaml", ResultsFiguresConfig)
+
+    # The colours that passed the checks of the dataviz skill (configs/viz/results.yaml).
+    assert (config.methods.rrt_connect, config.methods.il, config.methods.il_hybrid) == (
+        "#257de0",
+        "#f47230",
+        "#00b894",
+    )
+    assert (config.stages.check, config.stages.repair, config.stages.fallback) == (
+        "#36c4a0",
+        "#008f73",
+        "#005446",
+    )
+    assert [result.table for result in config.sets][0] == "final_test"
+    assert [step.key for step in config.steps][-1] == "postprocessing"
+    assert {curve.column for curve in config.curves} == set(CURVE_COLUMNS)
+
+
+RESULTS = {
+    "methods": {"rrt_connect": "#257de0", "il": "#f47230", "il_hybrid": "#00b894"},
+    "stages": {"check": "#36c4a0", "repair": "#008f73", "fallback": "#005446"},
+    "sets": [{"table": "final_test", "title": "final test"}],
+    "time_table": "final_test",
+    "steps": [{"key": "search", "label": "search"}],
+    "stage_table": "final_test",
+}
+CURVE = {
+    "name": "candidates",
+    "title": "N",
+    "tables": ["final_test"],
+    "column": "candidates",
+    "label": "N",
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"methods": RESULTS["methods"] | {"il": "orange"}}, "il"),
+        ({"sets": []}, "at least one set"),
+        ({"stages": RESULTS["stages"] | {"repair": "#00785"}}, "repair"),
+        ({"time_table": ""}, "time_table must name"),
+        ({"sets": RESULTS["sets"] * 2}, "sets must name"),
+        ({"curves": [CURVE | {"tables": ["final_test", "final_test"]}]}, "none twice"),
+        ({"steps": [{"key": "a", "label": "a"}, {"key": "a", "label": "b"}]}, "none twice"),
+        ({"curves": [CURVE | {"column": "planner_seed"}]}, "expected one of"),
+        ({"curves": [CURVE | {"tables": []}]}, "at least one table"),
+        ({"curves": [CURVE | {"scale": 0.0}]}, "scale must be positive"),
+        ({"curves": [CURVE | {"name": "Candidates N"}]}, "must be a name"),
+        ({"curves": [CURVE, CURVE]}, "one name"),
+    ],
+)
+def test_invalid_results_figures_are_rejected(changes: dict, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(ResultsFiguresConfig, RESULTS | changes)

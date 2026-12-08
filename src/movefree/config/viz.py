@@ -6,6 +6,8 @@ the path overlay and the playback. It also holds the colours of plots.
 ``readme_assets.yaml`` (``ReadmeAssetsConfig``) names the stored runs that the
 figures of the README are made from. ``mse_problem.yaml``
 (``MseProblemFigureConfig``) says how the picture of the MSE problem is made.
+``results.yaml`` (``ResultsFiguresConfig``) says which figures of the results of
+phase 5 are drawn from the final report, and in which colours.
 
 Units: angles in radians, lengths in meters, time in seconds. Colours are hex
 strings ``#rrggbb``; opacities and light intensities lie within [0, 1].
@@ -636,3 +638,158 @@ class ReadmeAssetsConfig:
     survey_plots: SurveyPlotsConfig
     motion: MotionGifConfig | None
     direct_path: DirectPathFigureConfig | None
+
+
+# Name of the files of a figure: lowercase letters, digits and underscores.
+_NAME = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
+
+# The columns of a row of an evaluation table of the final report that a curve of
+# the results can run along.
+CURVE_COLUMNS = ("candidates", "training_scene_fraction")
+
+
+def _require_tables(name: str, tables: tuple[str, ...]) -> None:
+    """Checks that a field names at least one table of the report, none empty or twice."""
+    if not tables or not all(tables) or len(set(tables)) != len(tables):
+        raise ValueError(f"{name} must name at least one table, none empty and none twice")
+
+
+@dataclass(frozen=True)
+class MethodColors:
+    """Colour of each method in the figures of the results.
+
+    The order RRT-Connect, pure IL, IL-Hybrid is fixed; the colours were
+    validated for every pair of them on white.
+
+    Attributes:
+        rrt_connect: Colour of RRT-Connect.
+        il: Colour of pure IL.
+        il_hybrid: Colour of IL-Hybrid.
+    """
+
+    rrt_connect: str
+    il: str
+    il_hybrid: str
+
+    def __post_init__(self) -> None:
+        _require_colors(self, ("rrt_connect", "il", "il_hybrid"))
+
+
+@dataclass(frozen=True)
+class StageColors:
+    """Colour of each stage at which IL-Hybrid ends a query, a ramp from light to dark.
+
+    Attributes:
+        check: The query ends when a candidate passes the check.
+        repair: The query ends after a local repair.
+        fallback: The query ends with RRT-Connect as the fallback.
+    """
+
+    check: str
+    repair: str
+    fallback: str
+
+    def __post_init__(self) -> None:
+        _require_colors(self, ("check", "repair", "fallback"))
+
+
+@dataclass(frozen=True)
+class ResultSet:
+    """A scene set of the final report shown in the figure of the success rates.
+
+    Attributes:
+        table: Name of the evaluation table of the report.
+        title: Title of its panel.
+    """
+
+    table: str
+    title: str
+
+
+@dataclass(frozen=True)
+class StepName:
+    """A step of a planner in the figure of the time by step.
+
+    Attributes:
+        key: Name of the step in the stored step times of a run, or
+            ``postprocessing`` for the post-processing of every method.
+        label: Its name in the figure.
+    """
+
+    key: str
+    label: str
+
+
+@dataclass(frozen=True)
+class CurveFigure:
+    """A figure of the success rate of the learned methods along one column of the runs.
+
+    Attributes:
+        name: Name of the files of the figure.
+        title: Title of the figure.
+        tables: The evaluation tables of the report whose runs of pure IL and
+            of IL-Hybrid are the points.
+        column: The column of a row that the curve runs along.
+        label: Label of the axis along the curve.
+        scale: Factor by which the column is shown, such as 100 for a share
+            in percent.
+        log_scale: Whether the axis along the curve is logarithmic.
+        with_time: Whether a second panel shows the median planning time.
+    """
+
+    name: str
+    title: str
+    tables: tuple[str, ...]
+    column: str
+    label: str
+    scale: float = 1.0
+    log_scale: bool = False
+    with_time: bool = False
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.name):
+            raise ValueError(f"name must be a name, got {self.name!r}")
+        _require_tables("tables", self.tables)
+        if self.column not in CURVE_COLUMNS:
+            raise ValueError(f"column: expected one of {list(CURVE_COLUMNS)}, got {self.column!r}")
+        if not (math.isfinite(self.scale) and self.scale > 0.0):
+            raise ValueError(f"scale must be positive, got {self.scale}")
+
+
+@dataclass(frozen=True)
+class ResultsFiguresConfig:
+    """The figures of the results of phase 5, drawn from the final report.
+
+    Attributes:
+        methods: Colour of each method.
+        stages: Colour of each stage of IL-Hybrid.
+        sets: The scene sets of the figure of the success rates, in order.
+        time_table: The table whose runs the planning times and the time by
+            step are taken from.
+        steps: The steps of the figure of the time by step, from top to bottom.
+        stage_table: The table whose runs of IL-Hybrid the figure of the
+            stages is taken from.
+        curves: The figures along a column of the runs, such as the number of
+            candidates and the size of the training set.
+    """
+
+    methods: MethodColors
+    stages: StageColors
+    sets: tuple[ResultSet, ...]
+    time_table: str
+    steps: tuple[StepName, ...]
+    stage_table: str
+    curves: tuple[CurveFigure, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.sets:
+            raise ValueError("the figure of the success rates needs at least one set")
+        _require_tables("sets", tuple(result.table for result in self.sets))
+        _require_tables("time_table", (self.time_table,))
+        _require_tables("stage_table", (self.stage_table,))
+        keys = [step.key for step in self.steps]
+        if not keys or len(set(keys)) != len(keys):
+            raise ValueError("steps must name at least one step, and none twice")
+        names = [curve.name for curve in self.curves]
+        if len(set(names)) != len(names):
+            raise ValueError(f"two curves have one name: {names}")
