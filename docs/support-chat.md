@@ -267,3 +267,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-08 – The verdicts on C3, C4 and C5
 - 2026-12-08 – Evaluation runs store the paths and the timed trajectories of their queries
 - 2026-12-08 – The settings of the final sets, a planner seed per setting, and the schedule of the dataset-size ablation
+- 2026-12-08 – The coverage of the N = 16 candidates and the timing of the inference

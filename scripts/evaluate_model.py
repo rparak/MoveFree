@@ -6,7 +6,8 @@ one split of a finished dataset, which need not be the dataset the model was
 trained on: the development sets of the OOD scenes are datasets of their own
 (``configs/datasets/ood_*_development.yaml``). Every scene of the split is
 rebuilt from its encoding and the model is asked for N samples, as in a
-validation pass of its training (N and the seed of its training config); every
+validation pass of its training (N and the seed of its training config; N may be
+set by ``--samples``, as for the coverage of the N = 16 candidates of phase 5); every
 sample is judged by the judge of the benchmark (``movefree.learning.Validator``)
 with the collision config of the training run, whose safety margin must be the
 evaluation margin that the dataset records. The stored paths of the
@@ -142,6 +143,11 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         help="which stored model: the selected one (default) or the one after the last epoch",
     )
     parser.add_argument(
+        "--samples",
+        type=int,
+        help="N, the samples asked of the model per scene (default: that of its validation)",
+    )
+    parser.add_argument(
         "--config", type=Path, default=ANALYSIS_CONFIG, help="analysis config (default: shipped)"
     )
     parser.add_argument(
@@ -185,6 +191,10 @@ def main(argv: list[str] | None = None) -> int:
         scene_seeds = split_scene_seeds(manifest, args.split)
         scenes = scenes_of_the_split(scene_seeds, expert.scene_seeds)
         samples, seed = training.validation.samples, training.seed
+        if args.samples is not None:
+            if args.samples < 1:
+                raise AnalysisError(f"--samples must be at least 1, got {args.samples}")
+            samples = args.samples
         validator = Validator(expert, robot, collision, REPO_ROOT, samples, seed)
         config = {
             "script": Path(__file__).name,

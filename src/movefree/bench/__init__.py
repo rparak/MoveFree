@@ -2,6 +2,7 @@
 
 from movefree.bench.homotopy import Passage, classify_passage, homotopy_class, tool_path
 from movefree.bench.runs import (
+    THREAD_VARIABLES,
     GitState,
     RunError,
     create_run,
@@ -9,6 +10,7 @@ from movefree.bench.runs import (
     git_state,
     load_average,
     stored_git_state,
+    thread_environment,
     write_json,
 )
 from movefree.bench.stored import (
@@ -34,6 +36,7 @@ from movefree.bench.workers import WorkerError, run_queries, work_through
 __all__ = [
     "NO_SCENE",
     "PATHS_FILE",
+    "THREAD_VARIABLES",
     "GitState",
     "Passage",
     "PathStore",
@@ -57,6 +60,7 @@ __all__ = [
     "run_queries",
     "stored_git_state",
     "summarize",
+    "thread_environment",
     "survey_worker",
     "tool_path",
     "work_through",

@@ -1,6 +1,11 @@
 """YAML configuration loaded into typed dataclasses with strict validation."""
 
-from movefree.config.analysis import ClassSpreadConfig, ModelAnalysisConfig, OverfitCheckConfig
+from movefree.config.analysis import (
+    ClassSpreadConfig,
+    InferenceTimingConfig,
+    ModelAnalysisConfig,
+    OverfitCheckConfig,
+)
 from movefree.config.collision import CollisionConfig
 from movefree.config.dataset import DatasetConfig, SplitConfig
 from movefree.config.evaluation import (
@@ -99,6 +104,7 @@ __all__ = [
     "PassageColors",
     "ILHybridPlannerConfig",
     "ILPlannerConfig",
+    "InferenceTimingConfig",
     "PlannerSetting",
     "PlaybackConfig",
     "PlotPaletteConfig",

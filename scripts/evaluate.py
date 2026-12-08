@@ -66,7 +66,6 @@ import argparse
 import dataclasses
 import datetime
 import logging
-import os
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -80,7 +79,14 @@ from movefree.bench.evaluation import (
     run_benchmark,
     summarize_evaluation,
 )
-from movefree.bench.runs import METRICS_FILE, RunError, create_run, load_average, write_json
+from movefree.bench.runs import (
+    METRICS_FILE,
+    RunError,
+    create_run,
+    load_average,
+    thread_environment,
+    write_json,
+)
 from movefree.bench.stored import PATHS_FILE, PathStore
 from movefree.bench.survey import QueryLog
 from movefree.config import (
@@ -107,15 +113,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 QUERIES_FILE = "queries.jsonl"
-# Environment variables that set how many threads numerical libraries use; their values
-# are stored with a run. Planning and collision checks run in one thread whatever they say.
-THREAD_VARIABLES = (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "VECLIB_MAXIMUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-)
 
 EXIT_LOADED = 3
 """Exit code of a run that did not start because the machine was loaded."""
@@ -337,7 +334,8 @@ def main(argv: list[str] | None = None) -> int:
             "time_limit": time_limit,
             # The largest load at which the run was allowed to start; None without a limit.
             "max_load": args.max_load,
-            "thread_environment": {name: os.environ.get(name) for name in THREAD_VARIABLES},
+            # Planning and collision checks run in one thread whatever these variables say.
+            "thread_environment": thread_environment(),
             # The threads of PyTorch, which a learned method sets when it is built.
             "torch_threads": (
                 torch.get_num_threads() if measured.method in LEARNED_METHODS else None

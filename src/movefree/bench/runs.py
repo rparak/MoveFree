@@ -30,6 +30,15 @@ METRICS_FILE = "metrics.json"
 
 # Libraries whose versions can change a result.
 _LIBRARIES = ("movefree", "mujoco", "numpy", "scipy", "toppra", "torch", "PyYAML")
+THREAD_VARIABLES = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
+"""Environment variables that set how many threads numerical libraries use; a timed run
+stores their values."""
 _RUN_NAME = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
 # A run folder is named by the minute it was started in and the name of the run.
 _STAMP_FORMAT = "%Y-%m-%d_%H%M"
@@ -223,6 +232,11 @@ def environment() -> dict[str, Any]:
         "python": platform.python_version(),
         "libraries": {name: _version(name) for name in _LIBRARIES},
     }
+
+
+def thread_environment() -> dict[str, str | None]:
+    """The values of ``THREAD_VARIABLES`` in the environment, ``None`` where one is not set."""
+    return {name: os.environ.get(name) for name in THREAD_VARIABLES}
 
 
 def load_average() -> dict[str, float]:

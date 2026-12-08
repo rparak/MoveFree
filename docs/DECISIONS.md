@@ -1164,3 +1164,20 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** the answers of the owner on phase 5 (2026-12-08). The schedule follows the rule of the learning curve over scenes (2026-12-05): equal optimizer steps separate the amount of data from the length of the training.
 - **Alternatives considered:** one evaluation config per planner seed or per ablation; 75 epochs at every size.
 - **Consequences:** the runs of phase 5 name a setting, and for a learned method a model. The C2 repeat runs the same settings again under other run names.
+
+## 2026-12-08 – The coverage of the N = 16 candidates and the timing of the inference
+- **Decision:**
+  1. **`scripts/evaluate_model.py --samples N`** asks the model for N samples per scene in place of the N of its validation. The coverage of the homotopy classes of the N = 16 candidates of pure IL and IL-Hybrid on the test split (owner, 2026-12-08) is its class coverage with `--samples 16`. Its 16 samples per scene come from the validation stream of the training seed, not from the candidate stream of the planners, and only the scenes with an expert path are judged: the same distribution as the candidates of the planners, not the same candidates, so it is not compared query by query with the benchmark runs. C4 keeps the N of the validation, 8, as in phase 3: its per-sample success rate estimates the CVAE at n = 1, and its class coverage is that of C4 in phase 3.
+  2. **`scripts/measure_inference.py`** times the inference of a model on the devices of `configs/analysis/inference.yaml` (`InferenceTimingConfig`):
+     - It times the CPU first, with one thread, then the GPU of the Mac (MPS), on the scenes of an evaluation config.
+     - Each call asks the model for the N candidates of a learned setting of that config, with its seed, as in the benchmark, without the encoding of the scene. It is the time of the model alone, a lower bound of the sampling step of a planner, which also encodes the scene and orders the candidates.
+     - The warm-up queries of the evaluation config are left out on every device.
+     - The load average and the thread environment are stored, and `--max-load` works as in `scripts/evaluate.py`.
+     - The run reports the time of a call per device, and the largest difference of the candidates of the GPU from those of the CPU.
+     - A device that the machine lacks is reported as unavailable.
+- **Rationale:** the answers of the owner on phase 5 (2026-12-08): the coverage of the N = 16 candidates, and MPS for the GPU timing with the CPU as the comparable numbers: the CPU is the hardware of the timed runs of the planners and of RRT-Connect.
+  - A throwaway run on the first 40 validation report scenes with the final CVAE of seed 0 and N = 16 (development machine, a 1-minute load of 1.5):
+    - a call took 0.20 ms at the median on the CPU and 0.93 ms on MPS;
+    - the candidates differed by at most 1.0e-6 rad.
+- **Alternatives considered:** a device option for `scripts/evaluate.py`; the coverage through `scripts/evaluate.py`, which has no expert paths.
+- **Consequences:** phase 5 runs `scripts/evaluate_model.py` twice per CVAE model on the test split: with N = 8 for C4 and with N = 16 for the coverage. The MSE models run once, for C4.
