@@ -1142,3 +1142,25 @@ Log of project decisions with their rationale. Newest entries at the bottom.
   - The form decided on 2026-12-03 built the spline again from the waypoints with the post-processing config of the run. Storing its knots instead needs no scene and no checker, and cannot differ from the spline that was timed.
 - **Alternatives considered:** the paths and trajectories in `queries.jsonl`, as text; the spline built again from the waypoints, as decided on 2026-12-03.
 - **Consequences:** the backlog entry is done and removed. A file of about 7 MB is added to a run of 1,000 queries (274 kB for 40 queries of IL-Hybrid, throwaway). Runs made before this change have no `paths.npz`.
+
+## 2026-12-08 – The settings of the final sets, a planner seed per setting, and the schedule of the dataset-size ablation
+- **Decision:**
+  1. **A planner setting may name a planner seed** (`planner_seed`), which replaces the seed of the evaluation config for its runs. One config then holds RRT-Connect with the planner seeds 0, 1 and 2.
+  2. **The final evaluation configs name the settings and models of phase 5.**
+     - `configs/evaluation/final_test.yaml`:
+       - `rrt_connect_p0`, `p1` and `p2`;
+       - `il_n16` and `il_hybrid_n16_b0p05`, the chosen settings;
+       - `il_n1`, under which pure IL measures the MSE baseline as a planner;
+       - the ablation of N: `il_n8`, `il_n32`, `il_n64`, `il_hybrid_n8_b0p05`, `il_hybrid_n32_b0p05` and `il_hybrid_n64_b0p05`;
+       - the models `s0` to `s2` (the final CVAE) and `mse_s0` to `mse_s2` (the final MSE baseline).
+     - `ood_size_yaw_final.yaml` and `ood_place_final.yaml` hold `rrt_connect_p0`, `il_n16` and `il_hybrid_n16_b0p05` with the models `s0` to `s2`.
+     - Their scenes, seeds, judge settings and post-processing config are as written on 2026-12-06; only their settings and models are added.
+  3. **The ablation of the size of the dataset** trains the CVAE of the final training on 5,000 and on 10,000 of the 20,000 training scenes of the final dataset, three seeds each (`configs/tuning/final_scenes/`). As in the learning curve of phase 3, every size trains for the optimizer steps of the final training:
+     - 10,000 scenes: 150 epochs, a KL warm-up of 26 epochs, a validation pass every 6;
+     - 5,000 scenes: 300 epochs, 52 and 12;
+     - every run has 25 validation passes.
+
+     Everything else is the final training of the same seed. The models are added to `final_test.yaml` once they are trained, since their run folders are named when they are made.
+- **Rationale:** the answers of the owner on phase 5 (2026-12-08). The schedule follows the rule of the learning curve over scenes (2026-12-05): equal optimizer steps separate the amount of data from the length of the training.
+- **Alternatives considered:** one evaluation config per planner seed or per ablation; 75 epochs at every size.
+- **Consequences:** the runs of phase 5 name a setting, and for a learned method a model. The C2 repeat runs the same settings again under other run names.

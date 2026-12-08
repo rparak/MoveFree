@@ -41,6 +41,9 @@ class PlannerSetting:
             config; ``None`` keeps it.
         repair_budget: Repair budget of IL-Hybrid in place of that of its
             planner config [s]; ``None`` keeps it.
+        planner_seed: Seed of every query in place of that of the evaluation
+            config; ``None`` keeps it. It lets one config hold several
+            planner seeds of a method.
     """
 
     name: str
@@ -48,6 +51,7 @@ class PlannerSetting:
     planner: Path
     candidates: int | None = None
     repair_budget: float | None = None
+    planner_seed: int | None = None
 
     def __post_init__(self) -> None:
         if not _NAME.fullmatch(self.name):
@@ -65,6 +69,8 @@ class PlannerSetting:
                 raise ValueError(f"setting {self.name}: only IL-Hybrid has a repair budget")
             if not (math.isfinite(self.repair_budget) and self.repair_budget > 0.0):
                 raise ValueError(f"setting {self.name}: repair_budget must be positive")
+        if self.planner_seed is not None and self.planner_seed < 0:
+            raise ValueError(f"setting {self.name}: planner_seed must not be negative")
 
 
 @dataclass(frozen=True)
@@ -124,7 +130,8 @@ class EvaluationConfig:
             checked the limits, so that the evaluation looks at other samples.
             Collisions are judged at samples of the spline of the trajectory.
         settings: Planner settings that a run can measure in place of
-            ``method`` and ``planner``; none by default.
+            ``method`` and ``planner``, and of ``planner_seed`` where a
+            setting names one; none by default.
         models: Trained models that a run of a learned method can use in
             place of the training run of its planner config; none by default.
     """

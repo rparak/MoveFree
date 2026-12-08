@@ -241,12 +241,20 @@ def test_setting_and_model_are_chosen_by_name_and_a_loaded_machine_starts_nothin
     settings = [
         {"name": "rrt", "method": "rrt_connect", "planner": "planners/rrt_connect.yaml"},
         {"name": "il_n4", "method": "il", "planner": "planners/il.yaml", "candidates": 4},
+        {
+            "name": "rrt_p2",
+            "method": "rrt_connect",
+            "planner": "planners/rrt_connect.yaml",
+            "planner_seed": 2,
+        },
     ]
     models = [{"name": "s0", "training_run": "runs/no_such_run"}]
+    # A planner seed other than 0, so that a setting without one keeps it visibly.
     config_file = write_config(
         tmp_path / "evaluation.yaml",
         scene_count=1,
         warmup_queries=0,
+        planner_seed=5,
         settings=settings,
         models=models,
     )
@@ -282,6 +290,10 @@ def test_setting_and_model_are_chosen_by_name_and_a_loaded_machine_starts_nothin
     (run_dir,) = runs_dir.iterdir()
     config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
     assert (config["setting"], config["model"], config["method"]) == ("rrt", None, "rrt_connect")
+    # A setting without a planner seed keeps that of the config.
+    assert config["evaluation"]["planner_seed"] == 5
+    (kept,) = (run_dir / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(kept)["planner_seed"] == 5
     # The largest load at which the run was allowed to start is stored with it.
     assert config["max_load"] == 1000.0
     assert config["evaluation"]["settings"][1]["candidates"] == 4
@@ -290,3 +302,12 @@ def test_setting_and_model_are_chosen_by_name_and_a_loaded_machine_starts_nothin
     assert config["torch_threads"] is None
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["repairs"] is None
+
+    # A setting with a planner seed of its own replaces the seed of the config.
+    seeded = evaluate("--name", "seeded", "--setting", "rrt_p2")
+    assert seeded.returncode == 0, seeded.stderr
+    (seeded_dir,) = (path for path in runs_dir.iterdir() if path.name.endswith("_seeded"))
+    stored = yaml.safe_load((seeded_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert stored["evaluation"]["planner_seed"] == 2
+    (record,) = (seeded_dir / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(record)["planner_seed"] == 2

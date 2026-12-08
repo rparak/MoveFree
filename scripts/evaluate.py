@@ -25,12 +25,12 @@ The methods are RRT-Connect, pure IL and IL-Hybrid. A learned method loads its
 model once, when its planner is built, before the first query; loading is not
 part of any time. An evaluation config may name planner settings and trained
 models: ``--setting`` measures one setting in place of the method and planner
-of the config, ``--model`` uses one model in place of the training run of the
-planner config (and is needed for a learned method when the config names
-models), and the run stores both names, the config with the method and planner
-it measured, and the resolved planner config. For IL-Hybrid the metrics add
-the frequency of local repairs and fallbacks and the fraction of the paths
-repaired. With ``--max-load`` a run
+of the config (and, where it names one, the planner seed), ``--model`` uses one
+model in place of the training run of the planner config (and is needed for a
+learned method when the config names models), and the run stores both names,
+the config with the method and planner it measured, and the resolved planner
+config. For IL-Hybrid the metrics add the frequency of local repairs and
+fallbacks and the fraction of the paths repaired. With ``--max-load`` a run
 does not start, and writes nothing, while the 1-minute load average of the
 machine is above that value; its exit code is ``EXIT_LOADED``, so that a chain
 of runs can start it again later; a run stores the value it was given
@@ -307,8 +307,12 @@ def main(argv: list[str] | None = None) -> int:
         # A setting replaces the method and the planner of the config for this run.
         measured = evaluation
         if choice.setting is not None:
+            seed = choice.setting.planner_seed
             measured = dataclasses.replace(
-                evaluation, method=choice.setting.method, planner=choice.setting.planner
+                evaluation,
+                method=choice.setting.method,
+                planner=choice.setting.planner,
+                planner_seed=evaluation.planner_seed if seed is None else seed,
             )
         robot_config = load_config(CONFIGS_DIR / evaluation.robot, RobotConfig)
         scenes = load_config(CONFIGS_DIR / evaluation.scenes, SceneConfig)
