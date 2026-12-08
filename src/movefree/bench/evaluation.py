@@ -52,6 +52,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from movefree.bench.stored import PathStore
 from movefree.bench.survey import NO_SCENE, QueryLog
 from movefree.collision import CollisionChecker
 from movefree.config import CollisionConfig, EvaluationConfig, RobotConfig
@@ -589,6 +590,7 @@ def run_benchmark(
     root: Path,
     time_limit: float,
     logger: logging.Logger | None = None,
+    paths: PathStore | None = None,
 ) -> None:
     """Gives a planner one query per scene and writes every judged outcome to a log.
 
@@ -613,6 +615,9 @@ def run_benchmark(
         time_limit: Time limit of every query [s], handed to the planner as
             its time budget and applied by the judge.
         logger: Logger for the progress and for exceptions of the planner.
+        paths: Store that keeps the path and the timed trajectory of every
+            query, or ``None``; a query without a result is kept as one
+            without a path.
     """
     report_every = max(1, evaluation.scene_count // _PROGRESS_REPORTS)
     planned = 0
@@ -624,6 +629,8 @@ def run_benchmark(
         }
         if scene is None:
             log.append(unplanned_record(**identity, warmup=False, status=NO_SCENE))
+            if paths is not None:
+                paths.add(scene_seed, None)
             continue
         warmup = planned < evaluation.warmup_queries
         planned += 1
@@ -642,6 +649,8 @@ def run_benchmark(
                     **identity, warmup=warmup, status=ERROR, error=message, wall_time=wall_time
                 )
             )
+            if paths is not None:
+                paths.add(scene_seed, None)
             continue
         wall_time = time.perf_counter() - started
         # The model and the checker of the evaluation, built here and not taken from the planner.
@@ -659,6 +668,8 @@ def run_benchmark(
             trajectory_check_time_step=evaluation.trajectory_check_time_step,
         )
         log.append(record_of(result, judgement, **identity, warmup=warmup, wall_time=wall_time))
+        if paths is not None:
+            paths.add(scene_seed, result)
         if logger is not None and index % report_every == 0:
             logger.info("%d of %d queries", index, evaluation.scene_count)
 

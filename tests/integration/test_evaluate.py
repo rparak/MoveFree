@@ -7,9 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
+from movefree.bench import read_paths
 from movefree.config import RobotConfig
 
 # Six scenes of the development test set; the times of the first two are left out.
@@ -60,6 +62,7 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
         "environment.json",
         "git_commit.txt",
         "metrics.json",
+        "paths.npz",
         "queries.jsonl",
     ]
     config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
@@ -115,6 +118,23 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
             assert query["acceleration_usage"] <= 1.0 + 1e-9
         else:
             assert query["duration"] is None and query["trajectory_valid"] is None
+
+    # The run stores the path and the timed trajectory of every query.
+    stored = read_paths(run_dir / "paths.npz")
+    assert sorted(stored) == [query["scene_seed"] for query in queries]
+    for query in queries:
+        kept = stored[query["scene_seed"]]
+        if query["waypoints"] is None:
+            assert kept.path is None
+        else:
+            assert len(kept.path) == query["waypoints"]
+        if query["duration"] is None:
+            assert kept.trajectory is None
+        else:
+            # The stored motion runs along the stored path, from its start to its goal.
+            assert kept.trajectory.duration == query["duration"]
+            ends = kept.trajectory.position(np.array([0.0, kept.trajectory.duration]))
+            assert np.max(np.abs(ends - kept.path[[0, -1]])) <= 1e-9
 
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["queries"]["count"] == 6

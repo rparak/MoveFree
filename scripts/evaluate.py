@@ -42,10 +42,12 @@ on. A scene whose construction check fails ends the run: that is an error of
 the scene generator, not of a method.
 
 The run folder under ``runs/`` holds the resolved configuration, the git
-commit, the environment, one line per finished query in ``queries.jsonl``
-and, last, ``metrics.json``. An existing run is never overwritten. A run that
-was interrupted has no ``metrics.json`` and is started again under a new
-name: its times would not be those of one uninterrupted run.
+commit, the environment, one line per finished query in ``queries.jsonl``,
+the path and the timed trajectory of every query in ``paths.npz``
+(``movefree.bench.stored``) and, last, ``metrics.json``. An existing run is
+never overwritten. A run that was interrupted has no ``metrics.json`` and is
+started again under a new name: its times would not be those of one
+uninterrupted run.
 
 Comparing methods means comparing their runs on the same scenes. The verdict
 on the success criteria C1 to C5 needs the final runs of all three methods.
@@ -79,6 +81,7 @@ from movefree.bench.evaluation import (
     summarize_evaluation,
 )
 from movefree.bench.runs import METRICS_FILE, RunError, create_run, load_average, write_json
+from movefree.bench.stored import PATHS_FILE, PathStore
 from movefree.bench.survey import QueryLog
 from movefree.config import (
     LEARNED_METHODS,
@@ -342,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("error: %s", err)
         return 1
 
+    paths = PathStore(len(robot_config.joints))
     with QueryLog(run_dir / QUERIES_FILE, EvaluationRecord) as log:
         run_benchmark(
             planner,
@@ -353,8 +357,10 @@ def main(argv: list[str] | None = None) -> int:
             root=REPO_ROOT,
             time_limit=time_limit,
             logger=logger,
+            paths=paths,
         )
         metrics = summarize_evaluation(log.read())
+    paths.write(run_dir / PATHS_FILE)
     load_at_end = load_average()
     metrics["load_average"] = {"start": load_at_start, "end": load_at_end}
     write_json(run_dir / METRICS_FILE, metrics)

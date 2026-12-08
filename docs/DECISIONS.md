@@ -1128,3 +1128,17 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Consequences:**
   - The summary script computes the verdicts on C1 to C5 by this entry and by "The end of phase 4, and how phase 5 judges C1 to C5".
   - C5 (b) needs the paths of the queries. Evaluation runs store them from phase 5 on: the backlog entry "Evaluation runs store the waypoints of every returned path" (decided 2026-12-02 and 2026-12-03) was due before the first evaluation run of an IL model and was not done in phase 4. The runs of the choice and of the OOD dry run have no paths.
+
+## 2026-12-08 – Evaluation runs store the paths and the timed trajectories of their queries
+- **Decision:** a run of `scripts/evaluate.py` stores, for every query, the waypoints of the returned path and its timed trajectory in `paths.npz`, next to `queries.jsonl`, written at the end of the run before `metrics.json` (`movefree.bench.stored`).
+  - The compact form of a trajectory is:
+    - the knots of its spline with their path parameters;
+    - the gridpoints of the path parameter;
+    - the velocity along the path at each gridpoint;
+    - the factor by which it was slowed down.
+  - `read_paths` builds the trajectory again from these, bit for bit, without the scene or a collision checker. A test on the test arm shows it, also for a slowed-down trajectory, and shows that the judge and the use of the limits find the same about the stored path and trajectory as about the result of the planner.
+  - A query without a path or a trajectory is stored as one with empty arrays. A path that is not an array of waypoints of the robot, which the judge refuses, is stored as no path, so that a malformed result fails its query and not the run.
+- **Rationale:** the backlog entry "Evaluation runs store the waypoints of every returned path", decided by the owner on 2026-12-02 and 2026-12-03, was due before the first evaluation run of an IL model. It was not done in phase 4, so the runs of the choice and of the OOD dry run have no paths. C5 (b) compares the paths of two runs, and the video of phase 5 renders stored motions.
+  - The form decided on 2026-12-03 built the spline again from the waypoints with the post-processing config of the run. Storing its knots instead needs no scene and no checker, and cannot differ from the spline that was timed.
+- **Alternatives considered:** the paths and trajectories in `queries.jsonl`, as text; the spline built again from the waypoints, as decided on 2026-12-03.
+- **Consequences:** the backlog entry is done and removed. A file of about 7 MB is added to a run of 1,000 queries (274 kB for 40 queries of IL-Hybrid, throwaway). Runs made before this change have no `paths.npz`.

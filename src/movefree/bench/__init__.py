@@ -11,6 +11,13 @@ from movefree.bench.runs import (
     stored_git_state,
     write_json,
 )
+from movefree.bench.stored import (
+    PATHS_FILE,
+    PathStore,
+    StoredPathsError,
+    StoredQuery,
+    read_paths,
+)
 from movefree.bench.survey import (
     NO_SCENE,
     QueryLog,
@@ -26,13 +33,17 @@ from movefree.bench.workers import WorkerError, run_queries, work_through
 
 __all__ = [
     "NO_SCENE",
+    "PATHS_FILE",
     "GitState",
     "Passage",
+    "PathStore",
     "QueryLog",
     "QueryLogError",
     "QueryRecord",
     "RunError",
     "SceneSurveyor",
+    "StoredPathsError",
+    "StoredQuery",
     "WorkerError",
     "classify_passage",
     "create_run",
@@ -41,6 +52,7 @@ __all__ = [
     "homotopy_class",
     "load_average",
     "pending_queries",
+    "read_paths",
     "read_queries",
     "run_queries",
     "stored_git_state",

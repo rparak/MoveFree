@@ -23,6 +23,7 @@ from movefree.bench.evaluation import (
     summarize_evaluation,
     unplanned_record,
 )
+from movefree.bench.stored import PathStore, read_paths
 from movefree.bench.survey import NO_SCENE, QueryLog
 from movefree.collision import CollisionChecker
 from movefree.config import (
@@ -402,6 +403,7 @@ def benchmark(
     fixtures_root: Path,
     tmp_path: Path,
     collision: CollisionConfig = COLLISION,
+    paths: PathStore | None = None,
 ) -> list[EvaluationRecord]:
     """Runs the query loop on some scenes and reads the records back from the log."""
     with QueryLog(tmp_path / "queries.jsonl", EvaluationRecord) as log:
@@ -414,8 +416,37 @@ def benchmark(
             collision=collision,
             root=fixtures_root,
             time_limit=TIME_LIMIT,
+            paths=paths,
         )
         return log.read()
+
+
+def test_query_loop_stores_the_path_of_every_query_once(
+    arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
+) -> None:
+    planner = StubPlanner(
+        [
+            claimed(OVER_THE_PLATE),
+            RuntimeError("out of ideas"),
+            claimed(None),
+            claimed(np.zeros((3, 2))),
+        ]
+    )
+    store = PathStore(dof=3)
+
+    records = benchmark(
+        planner, [SCENE, SCENE, None, SCENE, SCENE], arm3, fixtures_root, tmp_path, paths=store
+    )
+    store.write(tmp_path / "paths.npz")
+    stored = read_paths(tmp_path / "paths.npz")
+
+    # The claimed path, the exception, the seed without a scene, the result without a
+    # path, and a path of another robot, which fails its query and not the run.
+    assert [record.scene_seed for record in records] == sorted(stored) == [0, 1, 2, 3, 4]
+    assert np.array_equal(stored[0].path, OVER_THE_PLATE)
+    assert all(stored[seed].path is None for seed in (1, 2, 3, 4))
+    assert all(stored[seed].trajectory is None for seed in stored)
+    assert not records[4].path_valid
 
 
 def test_query_loop_judges_what_a_planner_claims(

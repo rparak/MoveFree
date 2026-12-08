@@ -265,3 +265,4 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-07 – The OOD dry run before the end of phase 4
 - 2026-12-08 – The end of phase 4, and how phase 5 judges C1 to C5
 - 2026-12-08 – The verdicts on C3, C4 and C5
+- 2026-12-08 – Evaluation runs store the paths and the timed trajectories of their queries
