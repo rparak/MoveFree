@@ -111,6 +111,8 @@ def test_unsolved_query_has_no_path(arm3: RobotConfig, fixtures_root: Path) -> N
     assert result.iterations == 40
     assert result.path is None and result.raw_path is None
     assert result.min_clearance is None
+    # The search ended at its iteration limit, not by the clock.
+    assert not result.clock_cut
 
 
 def test_time_budget_ends_the_search(planner: RRTConnectPlanner) -> None:
@@ -119,7 +121,8 @@ def test_time_budget_ends_the_search(planner: RRTConnectPlanner) -> None:
     result = planner.plan(START, GOAL, blocked, 0.0, seed=0)
 
     assert result.status is PlanStatus.TIMEOUT
-    assert result.path is None
+    assert result.path is None and result.clock_cut
+    assert not planner.plan(START, GOAL, SCENE, math.inf, seed=0).clock_cut
     with pytest.raises(ValueError, match="time_budget must not be negative"):
         planner.plan(START, GOAL, SCENE, -1.0, seed=0)
 
@@ -193,8 +196,9 @@ def test_shortcut_gets_what_the_search_left_of_the_time_budget(
 
     result = planner.plan(START, GOAL, SCENE, 10.0, seed=0)
 
-    # The search took 3 of the 10 seconds.
+    # The search took 3 of the 10 seconds, and search and shortcut 5: nothing was cut.
     assert steps.shortcut_budget == pytest.approx(7.0)
+    assert not result.clock_cut
     # Search and shortcut, without the 100 s in which the model of the scene was built.
     assert result.planning_time == pytest.approx(5.0)
     assert result.iterations == 7
@@ -206,9 +210,20 @@ def test_shortcut_gets_no_time_when_the_search_used_the_budget(
 ) -> None:
     steps = FakeSteps(monkeypatch, planner)
 
-    planner.plan(START, GOAL, SCENE, 2.5, seed=0)
+    result = planner.plan(START, GOAL, SCENE, 2.5, seed=0)
 
     assert steps.shortcut_budget == 0.0
+    # The search found its path, the shortcut had no time: the clock cut the query short.
+    assert result.clock_cut
+
+
+def test_query_that_reaches_its_time_budget_exactly_is_marked_as_cut(
+    planner: RRTConnectPlanner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeSteps(monkeypatch, planner)
+
+    # Search 3 s and shortcut 2 s: the budget of 5 s is used up.
+    assert planner.plan(START, GOAL, SCENE, 5.0, seed=0).clock_cut
 
 
 def test_scene_whose_obstacles_change_in_place_is_prepared_again(

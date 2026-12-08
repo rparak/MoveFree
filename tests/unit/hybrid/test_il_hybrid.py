@@ -39,17 +39,20 @@ from movefree.hybrid import (
     SAMPLING_STEP,
     STAGE,
     ILHybridPlanner,
+    Repair,
     il_hybrid,
     repair_path,
 )
 from movefree.learning import stream_seed
 from movefree.planning import (
     PlanningScene,
+    PlanResult,
     PlanStatus,
     build_planning_scene,
     path_length,
     prune,
 )
+from movefree.planning.rrt import RRTConnectResult
 from movefree.scenes import Obstacle, Scene
 
 COLLISION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
@@ -162,6 +165,7 @@ def test_free_candidate_is_the_path_without_repair_or_fallback(
     assert result.iterations == 2
     assert list(result.step_times) == [SAMPLING_STEP, CHECK_STEP, REPAIR_STEP, FALLBACK_STEP]
     assert result.step_times[REPAIR_STEP] == result.step_times[FALLBACK_STEP] == 0.0
+    assert not result.clock_cut
     assert result.details == {
         STAGE: CHECK_STEP,
         REPAIRED_STRETCHES: 0,
@@ -180,6 +184,8 @@ def test_colliding_segment_between_free_waypoints_is_repaired(
 
     assert result.status is PlanStatus.SUCCESS
     assert result.details[STAGE] == REPAIR_STEP
+    # The repair ended well inside its budget of 1 s: nothing was cut.
+    assert not result.clock_cut
     assert result.details[REPAIRED_STRETCHES] == 1
     assert result.details[REPAIR_ITERATIONS] >= 1
     assert result.details[FALLBACK_ITERATIONS] == 0
@@ -287,6 +293,8 @@ def test_failed_repair_falls_back_to_rrt_connect_from_start_to_goal(
 
     assert result.status is PlanStatus.SUCCESS
     assert result.details[STAGE] == FALLBACK_STEP
+    # The repair was cut by its budget, so its path could differ in a repeat.
+    assert result.clock_cut
     assert result.details[REPAIRED_FRACTION] == 1.0
     assert result.details[REPAIR_ITERATIONS] == 0
     assert result.details[FALLBACK_ITERATIONS] >= 1
@@ -304,6 +312,8 @@ def test_fallback_that_finds_no_path_ends_the_query_with_its_status(
 
     assert result.status is PlanStatus.ITERATION_LIMIT
     assert result.path is None and result.trajectory is None
+    # Both searches ended at their iteration limit, not by the clock.
+    assert not result.clock_cut
     assert result.details[STAGE] == FALLBACK_STEP
     assert result.details[REPAIRED_FRACTION] is None
     assert result.details[REPAIR_ITERATIONS] == result.details[FALLBACK_ITERATIONS] == 1
@@ -324,7 +334,7 @@ def test_query_without_time_left_after_a_stage_ends_there(
     # 10, 8 s after the start of a query of 6.5 s: the fallback does not run.
     result = planner.plan(START, GOAL, SCENE, 6.5, seed=0)
 
-    assert result.status is PlanStatus.TIMEOUT
+    assert result.status is PlanStatus.TIMEOUT and result.clock_cut
     assert result.details[STAGE] == REPAIR_STEP
     assert result.details[REPAIR_ITERATIONS] == result.details[FALLBACK_ITERATIONS] == 0
     assert result.step_times == {
@@ -340,7 +350,7 @@ def test_query_without_time_left_after_a_stage_ends_there(
     clock.now = -1.0
     early = planner.plan(START, GOAL, SCENE, 3.5, seed=0)
 
-    assert early.status is PlanStatus.TIMEOUT
+    assert early.status is PlanStatus.TIMEOUT and early.clock_cut
     assert early.details[STAGE] == CHECK_STEP
     assert early.step_times[REPAIR_STEP] == early.step_times[FALLBACK_STEP] == 0.0
     assert early.planning_time == sum(early.step_times.values()) == 3.0
@@ -403,7 +413,7 @@ def test_used_time_budget_ends_the_query_in_the_check(
 
     result = planner.plan(START, GOAL, SCENE, 0.0, seed=0)
 
-    assert result.status is PlanStatus.TIMEOUT
+    assert result.status is PlanStatus.TIMEOUT and result.clock_cut
     assert result.details[STAGE] == CHECK_STEP and result.iterations == 0
 
 
@@ -426,3 +436,56 @@ def test_repaired_path_gets_a_trajectory_that_the_judge_accepts(
         trajectory_check_time_step=0.00037,
     )
     assert verdict.success and verdict.trajectory_valid
+
+
+def test_clock_cut_marks_each_stage_whose_budget_ran_out(
+    arm3: RobotConfig, fixtures_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    monkeypatch.setattr("movefree.hybrid.learned.time", clock)
+    monkeypatch.setattr("movefree.hybrid.il_hybrid.time", clock)
+
+    def repair_taking(seconds: float, *, repaired: bool) -> None:
+        def stand_in(*_: object, **__: object) -> Repair:
+            clock.now += seconds
+            if repaired:
+                return Repair(REPAIRED, path_of(OVER), 1, 1.0, 5)
+            return Repair(PlanStatus.TIMEOUT.value, None, 0, 0.0, 5)
+
+        monkeypatch.setattr(il_hybrid, "repair_path", stand_in)
+
+    def fallback(status: PlanStatus) -> None:
+        found = status is PlanStatus.SUCCESS
+        result = RRTConnectResult(status, path_of(OVER) if found else None, 3, 4, 5, 0.0)
+        monkeypatch.setattr(il_hybrid, "rrt_connect", lambda *_, **__: result)
+        monkeypatch.setattr(il_hybrid, "shortcut_and_prune", lambda _, path, *__, **___: path)
+
+    def plan(inner: np.ndarray, budget: float) -> PlanResult:
+        clock.now = -1.0
+        planner = planner_with(arm3, fixtures_root, [inner], repair_budget=2.0)
+        return planner.plan(START, GOAL, SCENE, budget, seed=0)
+
+    # The clock reads 0 and 1 around the scene model, 2 at the start, 3 after the
+    # sampling, 4 before the candidate and 5 after the check; the time left is read at 6.
+    # A free candidate within its budget, and one whose check reaches the budget of 3 s,
+    # where the time limit of the judge makes the verdict depend on the clock.
+    assert not plan(OVER, 4.0).clock_cut
+    at_limit = plan(OVER, 3.0)
+    assert at_limit.status is PlanStatus.SUCCESS and at_limit.clock_cut
+    # A repair read at 7, inside its budget of 2 s, and one that took 1 s more, so that it
+    # reached its budget exactly.
+    repair_taking(0.0, repaired=True)
+    assert not plan(THROUGH, 100.0).clock_cut
+    repair_taking(1.0, repaired=True)
+    reached = plan(THROUGH, 100.0)
+    assert reached.status is PlanStatus.SUCCESS and reached.clock_cut
+    # A failed repair inside its budget, then a fallback whose search ran out of time,
+    # one that found its path, and one that ended at the budget of the query.
+    repair_taking(0.0, repaired=False)
+    fallback(PlanStatus.TIMEOUT)
+    timed_out = plan(THROUGH, 100.0)
+    assert timed_out.status is PlanStatus.TIMEOUT and timed_out.clock_cut
+    fallback(PlanStatus.SUCCESS)
+    assert not plan(THROUGH, 100.0).clock_cut
+    # The fallback ends at the reading of 9, 7 s after the start of a query of 7 s.
+    assert plan(THROUGH, 7.0).clock_cut

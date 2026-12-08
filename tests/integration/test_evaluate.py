@@ -90,6 +90,8 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
         assert query["method"] == "rrt_connect" and query["planner_seed"] == 0
         assert query["status"] == "success" and query["success"] is True
         assert query["path_valid"] is True and query["over_time_limit"] is False
+        # Every scene is solved well within the limit: the clock cut nothing.
+        assert query["clock_cut"] is False
         assert query["error"] is None
         # The planning time is the search and shortcut and prune; the post-processing and
         # the scene model have their own times and are not part of it.

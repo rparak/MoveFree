@@ -237,6 +237,7 @@ class CandidatePlanner:
         step_times: dict[str, float],
         scene_model_time: float,
         details: dict[str, object] | None = None,
+        clock_cut: bool = False,
     ) -> PlanResult:
         """The result of a query; a path gets its clearance and its post-processing.
 
@@ -254,6 +255,7 @@ class CandidatePlanner:
                 step_times=step_times,
                 scene_model_time=scene_model_time,
                 details=details,
+                clock_cut=clock_cut,
             )
         clearance = min(
             prepared.checker.obstacle_clearance(q)
@@ -275,6 +277,7 @@ class CandidatePlanner:
             duration=None if processed is None else processed.duration,
             postprocessing=processed,
             details=details,
+            clock_cut=clock_cut,
         )
 
     def _configuration(self, q: np.ndarray, name: str) -> np.ndarray:
@@ -404,6 +407,8 @@ class ILPlanner(CandidatePlanner):
             iterations=checked,
             step_times={SAMPLING_STEP: sampled - started, CHECK_STEP: finished - sampled},
             scene_model_time=model_time,
+            # A check that ends at or after the budget meets the time limit of the judge.
+            clock_cut=timed_out or finished - started >= time_budget,
         )
 
 

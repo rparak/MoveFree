@@ -235,6 +235,9 @@ class EvaluationRecord:
             repair.
         fallback_iterations: For IL-Hybrid, the samples of the search of the
             fallback.
+        clock_cut: Whether the clock may have cut a search, a shortcut, a
+            check or a repair of the query short (``PlanResult.clock_cut``);
+            ``None`` without a result of the planner.
     """
 
     scene_seed: int
@@ -274,6 +277,7 @@ class EvaluationRecord:
     repaired_fraction: float | None = None
     repair_iterations: int | None = None
     fallback_iterations: int | None = None
+    clock_cut: bool | None = None
 
 
 def path_is_valid(
@@ -515,6 +519,7 @@ def record_of(
         repaired_fraction=result.details.get(_REPAIRED_FRACTION),
         repair_iterations=result.details.get(_REPAIR_ITERATIONS),
         fallback_iterations=result.details.get(_FALLBACK_ITERATIONS),
+        clock_cut=result.clock_cut,
     )
 
 
@@ -686,8 +691,9 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
         * ``queries``: their number, how many gave no scene, the counts of
           what the planner reported (``by_status``), how many raised an
           exception (``errors``), how many returned a valid path too late
-          (``over_time_limit``), the number of successes and the
-          ``success_rate`` over all scenes with a scene;
+          (``over_time_limit``), how many the clock may have cut short
+          (``clock_cut``), the number of successes and the ``success_rate``
+          over all scenes with a scene;
         * ``claimed_but_rejected``: queries for which the planner reported a
           success whose path the evaluation did not accept;
         * ``timed_queries``: the queries behind the timing statistics, which
@@ -750,6 +756,7 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
             "over_time_limit": sum(
                 record.path_valid and record.over_time_limit for record in with_scene
             ),
+            "clock_cut": sum(bool(record.clock_cut) for record in with_scene),
             "successes": len(solved),
             "success_rate": len(solved) / len(with_scene) if with_scene else None,
         },
