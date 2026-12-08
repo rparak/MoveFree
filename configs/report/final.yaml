@@ -38,3 +38,28 @@ roles:
   split: test
   reproduction: evaluation/final_reproduction.yaml
   reproduction_scenes: 50
+
+# The first chain of phase 5 (runs/2026-12-08_1215_final_test_chain, commit ca38941):
+# the final test set with every method, and the repeat of the timed runs of C2.
+final_test:
+  rrt_connect:
+    - 2026-12-08_1220_final_test_rrt_connect_p0
+    - 2026-12-08_1230_final_test_rrt_connect_p1
+    - 2026-12-08_1240_final_test_rrt_connect_p2
+  il:
+    - 2026-12-08_1250_final_test_il_n16_s0
+    - 2026-12-08_1255_final_test_il_n16_s1
+    - 2026-12-08_1302_final_test_il_n16_s2
+  il_hybrid:
+    - 2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0
+    - 2026-12-08_1312_final_test_il_hybrid_n16_b0p05_s1
+    - 2026-12-08_1317_final_test_il_hybrid_n16_b0p05_s2
+timing_repeat:
+  rrt_connect:
+    - 2026-12-08_1322_final_test_repeat_rrt_connect_p0
+    - 2026-12-08_1333_final_test_repeat_rrt_connect_p1
+    - 2026-12-08_1343_final_test_repeat_rrt_connect_p2
+  il_hybrid:
+    - 2026-12-08_1353_final_test_repeat_il_hybrid_n16_b0p05_s0
+    - 2026-12-08_1358_final_test_repeat_il_hybrid_n16_b0p05_s1
+    - 2026-12-08_1404_final_test_repeat_il_hybrid_n16_b0p05_s2

@@ -74,8 +74,16 @@ def test_shipped_report_has_the_thresholds_of_the_project(repo_root: Path) -> No
     }
     (model,) = reproduction["models"]
     assert model == {"name": roles.models[0], "training_run": trained[roles.models[0]]}
-    # No run is named before the runs of phase 5 exist.
-    assert config.final_test == MethodRuns() and config.reproduction == ()
+    # The runs named so far follow the roles: one per setting of RRT-Connect and one
+    # per model of the learned methods, in their order, in the first runs and the repeat.
+    for runs in (config.final_test, config.timing_repeat):
+        for name, setting in zip(runs.rrt_connect, roles.rrt_connect, strict=True):
+            assert name.endswith(f"_{setting}")
+        for name, model in zip(runs.il_hybrid, roles.models, strict=True):
+            assert name.endswith(f"_{roles.il_hybrid}_{model}")
+    for name, model in zip(config.final_test.il, roles.models, strict=True):
+        assert name.endswith(f"_{roles.il}_{model}")
+    assert config.timing_repeat.il == ()
 
 
 def test_report_names_runs_by_their_role() -> None:
