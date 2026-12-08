@@ -30,13 +30,15 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
-## Status (updated 2026-12-06)
+## Status (updated 2026-12-08)
 
 ### Current phase
 
-Phase 3 – IL models: **done on 2026-12-06,** on the branch `phase-3-il-models`. It reaches `main` through pull request #4, which the owner marks ready and merges after CI is green. Its output, the trained CVAE and the picture of the MSE problem, exists: the final training of the CVAE and of the MSE baseline on the final dataset (see "The end of phase 3"). The final test split and the final OOD sets stay untouched until phase 5 (`docs/DECISIONS.md`, 2026-12-06). Next: phase 4 – IL-Hybrid, not started; it opens with the change for the trajectories below the margin and the load of the machine (see "Next step").
+Phase 4 – IL-Hybrid: **done on 2026-12-08,** on the branch `phase-4-il-hybrid`, made from `main` at `e81db89`. It reaches `main` through a pull request that the owner opens as ready and merges with a merge commit after CI is green. Its output, a planner with the same interface as RRT-Connect, exists: pure IL and IL-Hybrid, measured by `scripts/evaluate.py`, with N = 16 and a repair budget of 0.05 s chosen on the validation scenes (see "The choice of N and the repair budget" and "The OOD dry run"). Next: phase 5 – Evaluation, not started (see "Next step").
 
-The history of the phase: started on 2026-12-02. The work is on the branch `phase-3-il-models`, made from `main` at `4f06258`. `main` already holds the first part of the phase: the owner merged pull request #3 on 2 December with the branch at `3f2f02d` (steps 1 and 2 and one WIP status commit), as the merge commit `8280a8f`. The rest of the phase reaches `main` through pull request #4, a draft that is merged only at the end of the phase (see "Pull requests of phase 3"). The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. The owner accepted step 3 on 2026-12-03, after the MSE numbers on the validation set and the checks of the pipeline, which found no fault of it (see "Validation of the MSE baseline"), and gave the go-ahead for step 4, a measurement of the spread of the expert paths within a class, and step 5, the CVAE, up to its first stored run. Step 4, the picture of the MSE problem, is done: `scripts/render_mse_problem.py` with its stored run (see "The picture of the MSE problem"). The spread of the expert within a class is measured (see "The spread of the expert within a class"). Step 5, the CVAE, is implemented and has its first stored run (see "First stored run of the CVAE"); the owner accepted steps 4 and 5 on 2026-12-03 and confirmed its starting values as the starting point of the tuning. Step 6, the tuning, is done (2026-12-04, see "Tuning (phase 3, step 6)"): the owner set the defaults of both models after it, every stored path of a scene with beta 0.1 (`docs/DECISIONS.md`, 2026-12-04). Step 7, set by the owner on 2026-12-04, places the box along the whole direct motion instead of at its middle: after a survey of the place the owner set the place to 0.2–0.8 and replaced the OOD set by two, "OOD size and yaw" and "OOD place" (`docs/DECISIONS.md`, 2026-12-04). Step 7 is done (2026-12-05, see "The box along the whole direct motion (phase 3, step 7)"): the new development dataset `development_v2`, the measurement of paths per scene (k = 20), both encodings with the no-box control on it and on the two OOD development sets, and RRT-Connect on its development test and on both OOD sets. Item 8, the end of phase 3, is done (2026-12-06): the selection after the KL warm-up on 300 scenes, the learning curve over scenes with the MSE baseline, the decision for 20,000 training scenes, the final sets and the final training (see "The end of phase 3"). Phase 2 is done and merged into `main` by pull request #2 as `4f06258`.
+Phase 3 – IL models: **done on 2026-12-06** and merged into `main` by pull request #4 as `e81db89` on 2026-12-07; CI on `main` passed (run 47765483206). Its output, the trained CVAE and the picture of the MSE problem, exists: the final training of the CVAE and of the MSE baseline on the final dataset (see "The end of phase 3"). The final test split and the final OOD sets stay untouched until phase 5 (`docs/DECISIONS.md`, 2026-12-06).
+
+The history of phase 3: started on 2026-12-02. The work was on the branch `phase-3-il-models`, made from `main` at `4f06258`. `main` already holds the first part of the phase: the owner merged pull request #3 on 2 December with the branch at `3f2f02d` (steps 1 and 2 and one WIP status commit), as the merge commit `8280a8f`. The rest of the phase reaches `main` through pull request #4, a draft that is merged only at the end of the phase (see "Pull requests of phase 3"). The owner answered the open questions of the phase on 2026-12-02 and set its plan of seven steps, one reviewed commit per step (see "Next step" and `docs/DECISIONS.md`, 2026-12-02). Steps 1 to 3 of the plan are done: the training config and the data tensors, the MSE baseline with `scripts/train.py`, and the validation metrics with the selection of the model by its paths. The owner accepted step 3 on 2026-12-03, after the MSE numbers on the validation set and the checks of the pipeline, which found no fault of it (see "Validation of the MSE baseline"), and gave the go-ahead for step 4, a measurement of the spread of the expert paths within a class, and step 5, the CVAE, up to its first stored run. Step 4, the picture of the MSE problem, is done: `scripts/render_mse_problem.py` with its stored run (see "The picture of the MSE problem"). The spread of the expert within a class is measured (see "The spread of the expert within a class"). Step 5, the CVAE, is implemented and has its first stored run (see "First stored run of the CVAE"); the owner accepted steps 4 and 5 on 2026-12-03 and confirmed its starting values as the starting point of the tuning. Step 6, the tuning, is done (2026-12-04, see "Tuning (phase 3, step 6)"): the owner set the defaults of both models after it, every stored path of a scene with beta 0.1 (`docs/DECISIONS.md`, 2026-12-04). Step 7, set by the owner on 2026-12-04, places the box along the whole direct motion instead of at its middle: after a survey of the place the owner set the place to 0.2–0.8 and replaced the OOD set by two, "OOD size and yaw" and "OOD place" (`docs/DECISIONS.md`, 2026-12-04). Step 7 is done (2026-12-05, see "The box along the whole direct motion (phase 3, step 7)"): the new development dataset `development_v2`, the measurement of paths per scene (k = 20), both encodings with the no-box control on it and on the two OOD development sets, and RRT-Connect on its development test and on both OOD sets. Item 8, the end of phase 3, is done (2026-12-06): the selection after the KL warm-up on 300 scenes, the learning curve over scenes with the MSE baseline, the decision for 20,000 training scenes, the final sets and the final training (see "The end of phase 3"). Phase 2 is done and merged into `main` by pull request #2 as `4f06258`.
 
 ### Phases
 
@@ -46,48 +48,52 @@ The history of the phase: started on 2026-12-02. The work is on the branch `phas
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
 | 3. IL models | done | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through pull request #4, merged by the owner after CI is green. Training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem; the CVAE; the tuning with the defaults after it; step 7, the box along the whole direct motion, with `development_v2`, the OOD development sets and `scripts/evaluate_model.py`; the selection after the KL warm-up on 300 scenes; the learning curve over scenes; the final dataset, the final OOD sets and the final training of both models. All of it reviewed by the reviewer agent |
-| 4. IL-Hybrid | pending | |
+| 4. IL-Hybrid | done | branch `phase-4-il-hybrid` from `main` at `e81db89`, to `main` by a pull request after CI is green. Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run; pure IL as a planner (`movefree.hybrid.ILPlanner`); IL-Hybrid (`movefree.hybrid.ILHybridPlanner`); both learned methods in `scripts/evaluate.py` with `configs/evaluation/choice_validation.yaml`; the choice of N = 16 and a repair budget of 0.05 s; the OOD dry run |
 | 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
 
 ### Latest results (criteria in docs/PROJECT.md)
 
 | ID | Measured | Run |
 |---|---|---|
-| C1 | open | |
-| C2 | open | |
-| C3 | open | |
+| C1 | open; development result, not a pass: on the 700 validation report scenes, IL-Hybrid (N 16, 0.05 s) solved 700 of 700 with each of the three models, RRT-Connect (planner seed 0) 700 of 700 | `runs/2026-12-07_1838_choice_il_hybrid_n16_b0p05_s0`, `runs/2026-12-07_2001_choice_il_hybrid_n16_b0p05_s1`, `runs/2026-12-07_2049_choice_il_hybrid_n16_b0p05_s2`, `runs/2026-12-07_1757_choice_rrt_connect` |
+| C2 | open; development result, not a pass: median planning time of IL-Hybrid 17.4 / 18.5 / 18.4 ms (models of seeds 0 / 1 / 2) against 318 ms of RRT-Connect, 17 to 18 times lower; runs of the choice with the load stored, not the timed runs of C2 | the same runs |
+| C3 | open; development result, not a pass: pure IL with N = 16 solved 90.0 / 84.3 / 89.4 % (lower ends of the 95 % intervals 87.6 / 81.4 / 86.9 %) | `runs/2026-12-07_1811_choice_il_n16_s0`, `runs/2026-12-07_1945_choice_il_n16_s1`, `runs/2026-12-07_2031_choice_il_n16_s2` |
 | C4 | open; development result, not a pass: on the 699 report scenes of the validation split of the final dataset, per sample CVAE 45.3 % (spread 4.1) against MSE 16.3 % (1.1), class coverage 56.2 % (6.1) against 10.3 % (0.8); mean of three seeds each, the MSE at 300 epochs | `runs/2026-12-06_2104_summary_end_of_phase_3` (settings `final_cvae` and `final_mse`; training and analysis runs `runs/2026-12-06_1439_final_cvae_s0` to `runs/2026-12-06_2017_analysis_final_mse_s2_base_s2`) |
 | C5 | open | |
 
-The criteria are measured on the final test set in phase 5; until then a number here is a development result (`docs/DECISIONS.md`, 2026-12-06).
+The criteria are measured on the final test set in phase 5; until then a number here is a development result (`docs/DECISIONS.md`, 2026-12-06). How phase 5 judges them: `docs/DECISIONS.md`, 2026-12-08.
 
 ### Next step
 
-The plan of phase 3, set by the owner on 2026-12-02 and changed on 2026-12-04. Decisions: `docs/DECISIONS.md`; procedures: `.claude/skills/experiments/SKILL.md`.
+Phase 4 is done. The owner opens the pull request of `phase-4-il-hybrid` into `main` as ready and merges it with a merge commit after CI is green. Phase 5 starts on a new branch from `main` after that.
 
-1. to 5. **Done:** training config and data tensors; the MSE baseline and `scripts/train.py`; the validation metrics; the picture of the MSE problem; the CVAE.
-6. **Tuning** (done, 2026-12-04): see "Tuning (phase 3, step 6)" and the defaults of 2026-12-04.
-7. **The box along the whole direct motion** (done, 2026-12-05): see "The box along the whole direct motion (phase 3, step 7)". It covered:
-   1. the place survey and the two OOD surveys;
-   2. the place 0.2–0.8 and the two OOD sets;
-   3. `development_v2` with the OOD development sets, and the option of the first k planner seeds;
-   4. both encodings and the no-box control at k = 20, also on the OOD sets;
-   5. RRT-Connect on the development test and on both OOD sets.
-8. **The end of phase 3** (done, 2026-12-06): see "The end of phase 3". The selection after the KL warm-up, the learning curve over scenes with the MSE baseline, 20,000 training scenes, the final sets and the final training.
+Phase 5 – Evaluation, as proposed by the session on 2026-12-07 and accepted by the owner, with the rules of judging of `docs/DECISIONS.md`, 2026-12-08:
 
-Phase 3 is done. The owner marks pull request #4 ready and merges it after CI is green; phase 4 starts on a new branch from `main` after that.
+1. **Preparation:**
+   - evaluation configs of the final test set and the two final OOD sets, with the settings and the models;
+   - a script that times the inference on CPU and on GPU (MPS);
+   - a summary script with Wilson intervals and the verdicts on C1 to C5;
+   - the coverage of the homotopy classes of the N = 16 candidates on the test split (owner, 2026-12-08), by `scripts/evaluate_model.py` with an option for N, since `scripts/evaluate.py` measures no coverage;
+   - the plot script.
+2. **The final test set** (1,000 scenes): RRT-Connect with planner seeds 0, 1 and 2; pure IL and IL-Hybrid (N 16, 0.05 s) with the three models.
+3. **The repeat** of the timed runs of C2.
+4. **The final OOD sets:** RRT-Connect with planner seed 0; pure IL and IL-Hybrid with the three models.
+5. **C4** on the test split of the final dataset: CVAE and MSE, three seeds each; and the coverage of the N = 16 candidates of each CVAE model.
+6. **Ablations on the final test set:**
+   - N = 8, 32 and 64 for pure IL and IL-Hybrid;
+   - the CVAE trained on 5,000 and 10,000 scenes of the final dataset, three seeds each;
+   - the MSE baseline as a pure-IL planner.
+7. **The inference time** on CPU and GPU.
+8. **Plots and video.**
+9. **The report:** the verdicts on C1 to C5 with their runs, the README, the combined review.
 
-**Set for phase 4 so far** (`docs/DECISIONS.md`, 2026-12-05, "Trajectories below the margin and the load of the machine"). Both items are one change, reviewed together, made before any final evaluation and before any time is used for C2. It is the first work of phase 4:
+Open questions for the owner, before the summary script is written: how C4 pairs the seeds of the two models (seed with seed, or each CVAE seed against the mean of the MSE); whether C3 is judged on the rate or on the lower end of its 95 % interval; and how the rule "all three model seeds" applies to C5, which has no model seed.
 
-- **Find why the recheck of the spline passes the 4 trajectories** of the development test and of "OOD place" that come closer to the box than 0.01 m: compare the step size of the recheck with the time step of the evaluation's check. Then propose a fix.
-- **`scripts/evaluate.py` stores the load average of the machine** at the start and at the end of a run.
+Parts 2 to 7 are long computations: the session gives the owner the chains with their durations, from a clean tree at a named commit.
 
 Notes of the session, not part of the owner's plan:
 
-- The old development datasets and their runs stay as they are, as the record of phase 3. The final sets from scene seed 100,000 on are generated; the final test split and the final OOD sets stay untouched until phase 5, and their RRT-Connect evaluation configs (`configs/evaluation/final_test.yaml`, `ood_size_yaw_final.yaml`, `ood_place_final.yaml`) are not run before then. The RRT-Connect times of step 7 are development times with the load not recorded; the times for C2 come from runs that store the load.
-- The OOD numbers of a model come from `scripts/evaluate_model.py` on the OOD development datasets, with the caps recorded by `scripts/summarize_runs.py --evaluations` against the RRT run on the same scenes. This lasts until the learned methods join `scripts/evaluate.py` in phase 4.
-- With "all paths" as the default a dataset with 20 planner seeds per scene gives about four times the training paths of one with 5: the epoch, the one-time target check (about 16 ms per path) and the validation loss grow with it.
-- `docs/PROJECT_STRUCTURE.md` still lists one training config (`training/cvae.yaml`); it is updated with the next change of the layout.
+- The final test split and the final OOD sets stay untouched until phase 5; their evaluation configs are not run before then.
 - Owner: push each reviewed commit when the session says it is ready.
 
 ### Known issues
@@ -96,14 +102,9 @@ Notes of the session, not part of the owner's plan:
   - The expert of the OOD development dataset leaves 6 more scenes of "OOD size and yaw" without a path; RRT-Connect solves them at 0.01 m. They cap a model judged through that dataset at 98.7 %.
   - The OOD set before step 7 had 8 unsolved scenes (99.2 %, `docs/DECISIONS.md`, 2026-12-01).
   - The final "OOD size and yaw" set (seeds 130,000–130,999) has 9 unsolved scenes, also with 200,000 samples, none proven unsolvable: a cap of 99.1 % in its survey. Its dataset with expert paths leaves 17 scenes without a path, a cap of 98.3 % for a model judged through it. The final "OOD place" set has none.
-- **Trajectories below the margin:** 4 of the 3,000 timed trajectories of the RRT-Connect runs of step 7 come closer to the box than the 0.01 m margin, although their paths keep it, and their queries count as successes. Smallest clearance of the trajectory against that of the path:
-  - development test seed 61225: 0.009994 m against 0.010028 m;
-  - development test seed 61291: 0.009947 m against 0.010119 m;
-  - "OOD place" seed 285: 0.009988 m against 0.010006 m;
-  - "OOD place" seed 871: 0.009939 m against 0.010009 m.
-
-  The spline is rechecked in steps of at most 0.5° per joint; the evaluation checks the trajectory every 0.37 ms. The run of 2026-12-01 had 200 of 200 valid trajectories. To be fixed in phase 4 before any final evaluation (see "Next step").
-- **The load of the machine is not recorded** by `scripts/evaluate.py`, although the timing protocol of `docs/PROJECT.md` asks for it. The RRT-Connect times of step 7 are development times with the load not recorded; phase 4 adds the load average at the start and the end of a run.
+- **The safety margin holds at samples:** paths and trajectories keep the 0.01 m at samples at most 0.5° apart per joint, and can come closer between two samples; measured dips are at most about 0.1 mm (`docs/DECISIONS.md`, 2026-12-07). Since 2026-12-07 the evaluation judges a trajectory at samples of its spline and reports its samples in time for information. In the RRT-Connect runs of step 7, 4 of the 3,000 timed trajectories were judged invalid by the check in time (development test seeds 61225 and 61291, "OOD place" seeds 285 and 871); those runs keep their verdicts.
+- **The judge samples a timed trajectory without a bound on the number of samples:** a trajectory whose spline lies far outside the joint limits would be sampled densely over its whole length, at its knots and in time. The shared post-processing never makes one: its spline passes through the waypoints of the path, which the planner has checked to be free before it post-processes the path, and through knots that its recheck found free. Only a planner that times a motion outside the shared post-processing could hand one in (found by the review of 2026-12-07).
+- **The RRT-Connect times of step 7 have no load recorded;** they are development times. `scripts/evaluate.py` stores the load average at the start and the end of a run since 2026-12-07.
 - **The selection on 100 validation scenes is noisy:** any of 8 moves by up to about 20 points between two passes, and models are sometimes chosen inside the KL warm-up (the no-box controls of step 7 at epochs 6 to 9). Of the base models on "OOD size and yaw", one is 10 to 13 points below the other two. The final training selects on 300 scenes and not before the end of the warm-up (`docs/DECISIONS.md`, 2026-12-05); its CVAE models were selected at epochs 36, 48 and 63 of 75, and its MSE models at epochs 12, 108 and 144 of 300. The any-of-8 rate of the MSE on the 300 selection scenes moves without a trend: over the 25 passes it spans 6.7–18.0 %, 8.3–19.7 % and 7.0–16.0 % for the three seeds, and changes by up to 8.0 points from one pass to the next.
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
 - "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths, 5.9 % of the large development dataset and 5.1 % of `development_v2`. The models of step 7 cover it in about 11 % of the report scenes where the expert found it, against 46 to 56 % for the other classes (base and `tool_frame`); the final CVAE in 13.9 %, against 54 to 57 %.
@@ -252,3 +253,14 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-06 – The final sets, the final training in two parts, and the final test split untouched until phase 5
 - 2026-12-06 – The final OOD sets stay untouched until phase 5, like the final test split
 - 2026-12-06 – The end of phase 3: C4 as a development result on 699 report scenes; the baseline keeps 300 epochs
+- 2026-12-07 – CI runs by event: a phase branch on Linux alone, a draft pull request not at all
+- 2026-12-07 – The plan of phase 4: the learned planners, the scenes and the rule for N and the repair budget
+- 2026-12-07 – A trajectory is judged at the samples of its spline; the load of the machine is stored with an evaluation run
+- 2026-12-07 – Pure IL as a planner: its interface, its check and its timing
+- 2026-12-07 – The choice of N and the repair budget in two stages, with the spread over the seeds and a load threshold
+- 2026-12-07 – IL-Hybrid as a planner: the repair, the fallback and what they report
+- 2026-12-07 – Both learned methods in the benchmark; a grid of settings and models in one evaluation config
+- 2026-12-07 – A pause of 75 s before each run of a chain of the choice
+- 2026-12-07 – The choice of N and the repair budget: N = 16, a repair budget of 0.05 s
+- 2026-12-07 – The OOD dry run before the end of phase 4
+- 2026-12-08 – The end of phase 4, and how phase 5 judges C1 to C5

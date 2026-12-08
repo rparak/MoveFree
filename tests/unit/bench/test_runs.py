@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from movefree.bench.runs import (
     create_run,
     environment,
     git_state,
+    load_average,
     runs_named,
     stored_git_state,
     write_json,
@@ -275,3 +277,12 @@ def test_runs_are_found_by_their_exact_name_whatever_their_time_stamp(tmp_path: 
     ]
     assert runs_named(tmp_path, "other") == []
     assert runs_named(tmp_path / "missing", "grid") == []
+
+
+def test_load_average_names_the_three_spans_of_the_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert all(value >= 0.0 for value in load_average().values())
+    monkeypatch.setattr(os, "getloadavg", lambda: (1.0, 2.0, 3.0))
+
+    assert load_average() == {"1_min": 1.0, "5_min": 2.0, "15_min": 3.0}

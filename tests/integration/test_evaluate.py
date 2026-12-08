@@ -68,6 +68,8 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
     # The limit of every query is that of the planner config, and the configs that the
     # evaluation names are stored with their content.
     assert config["time_limit"] == config["planner"]["time_limit"] == 5.0
+    # Started without a limit on the load of the machine.
+    assert config["max_load"] is None
     assert config["collision"]["safety_margin"] == 0.01
     assert config["postprocessing"]["time_parametrization"]["discretization"] == "interpolation"
     environment = json.loads((run_dir / "environment.json").read_text(encoding="utf-8"))
@@ -98,12 +100,15 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
         assert query["path_min_clearance"] >= 0.01
         assert query["waypoints"] >= 3 and query["path_length"] > 0.0
         if query["postprocessing_status"] == "success":
-            # The evaluation checks the motion itself, at its own samples in time: for
-            # collisions with the same margin, and against the limits of the UR5e.
+            # The evaluation checks the motion itself: for collisions with the same
+            # margin at samples of its spline, and against the limits of the UR5e at its
+            # own samples in time, where it also measures the clearance for information.
             assert query["trajectory_valid"] is True
             assert query["trajectory_collision_free"] is True
             assert query["trajectory_within_limits"] is True
             assert query["trajectory_min_clearance"] >= 0.01
+            assert isinstance(query["trajectory_free_in_time"], bool)
+            assert query["trajectory_min_clearance_in_time"] > 0.0
             assert query["duration"] > 0.3
             assert query["spline_time"] > 0.0 and query["time_parametrization_time"] > 0.0
             assert query["velocity_usage"] <= 1.0 + 1e-9
@@ -127,6 +132,11 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
     assert trajectories["within_limits"] == trajectories["collision_free"] == trajectories["count"]
     assert metrics["trajectory_duration_s"]["median"] > 0.3
     assert metrics["queries"]["errors"] == 0 and metrics["queries"]["over_time_limit"] == 0
+    # The load of the machine at the start and at the end of the run.
+    for moment in ("start", "end"):
+        load = metrics["load_average"][moment]
+        assert set(load) == {"1_min", "5_min", "15_min"}
+        assert all(value >= 0.0 for value in load.values())
 
 
 def test_queries_that_find_no_path_are_failures(
@@ -178,14 +188,14 @@ def test_existing_run_is_not_overwritten_and_bad_input_writes_nothing(
     )
     unknown = run_script(
         repo_root,
-        *("--config", str(write_config(tmp_path / "other.yaml", method="il_hybrid"))),
+        *("--config", str(write_config(tmp_path / "other.yaml", method="prm"))),
         *("--name", "x", "--runs-dir", str(runs_dir)),
     )
 
     assert (malformed.returncode, missing.returncode, unknown.returncode) == (1, 1, 1)
     assert "run name must consist" in malformed.stderr
     assert "cannot read file" in missing.stderr
-    assert "expected one of 'rrt_connect'" in unknown.stderr
+    assert "expected one of 'rrt_connect', 'il', 'il_hybrid'" in unknown.stderr
     assert not runs_dir.exists()
 
     first = run_script(repo_root, *arguments, "--name", "evaluation")
@@ -201,3 +211,60 @@ def test_existing_run_is_not_overwritten_and_bad_input_writes_nothing(
         # A minute later the run gets a folder of its own.
         assert len(list(runs_dir.iterdir())) == 2
         assert {path.name: path.read_bytes() for path in run_dir.iterdir()} == before
+
+
+def test_setting_and_model_are_chosen_by_name_and_a_loaded_machine_starts_nothing(
+    ur5e: RobotConfig, repo_root: Path, tmp_path: Path
+) -> None:
+    settings = [
+        {"name": "rrt", "method": "rrt_connect", "planner": "planners/rrt_connect.yaml"},
+        {"name": "il_n4", "method": "il", "planner": "planners/il.yaml", "candidates": 4},
+    ]
+    models = [{"name": "s0", "training_run": "runs/no_such_run"}]
+    config_file = write_config(
+        tmp_path / "evaluation.yaml",
+        scene_count=1,
+        warmup_queries=0,
+        settings=settings,
+        models=models,
+    )
+    runs_dir = tmp_path / "runs"
+
+    def evaluate(*arguments: str) -> subprocess.CompletedProcess:
+        return run_script(
+            repo_root, "--config", str(config_file), "--runs-dir", str(runs_dir), *arguments
+        )
+
+    # A load above the largest one allowed starts nothing and has an exit code of its own.
+    loaded = evaluate("--name", "loaded", "--max-load", "-1")
+    unknown_setting = evaluate("--name", "x", "--setting", "prm")
+    unknown_model = evaluate("--name", "x", "--setting", "il_n4", "--model", "s9")
+    model_of_rrt = evaluate("--name", "x", "--setting", "rrt", "--model", "s0")
+    missing_run = evaluate("--name", "x", "--setting", "il_n4", "--model", "s0")
+    no_model = evaluate("--name", "x", "--setting", "il_n4")
+
+    assert loaded.returncode == 3
+    assert "not started: the 1-minute load average" in loaded.stderr
+    assert unknown_setting.returncode == unknown_model.returncode == 1
+    assert "no planner setting 'prm'" in unknown_setting.stderr
+    assert "no model 's9'" in unknown_model.stderr
+    assert model_of_rrt.returncode == 1 and "a learned method only" in model_of_rrt.stderr
+    assert missing_run.returncode == 1 and "not a finished run" in missing_run.stderr
+    assert no_model.returncode == 1 and "il needs one, given by --model" in no_model.stderr
+    assert not runs_dir.exists()
+
+    # A setting replaces the method and the planner of the config, and the run says so.
+    done = evaluate("--name", "rrt", "--setting", "rrt", "--max-load", "1000")
+
+    assert done.returncode == 0, done.stderr
+    (run_dir,) = runs_dir.iterdir()
+    config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert (config["setting"], config["model"], config["method"]) == ("rrt", None, "rrt_connect")
+    # The largest load at which the run was allowed to start is stored with it.
+    assert config["max_load"] == 1000.0
+    assert config["evaluation"]["settings"][1]["candidates"] == 4
+    assert config["evaluation"]["method"] == "rrt_connect"
+    # PyTorch plays no part in RRT-Connect.
+    assert config["torch_threads"] is None
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["repairs"] is None

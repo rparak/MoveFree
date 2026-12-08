@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -14,17 +16,29 @@ import pytest
 import torch
 import yaml
 
-from movefree.config import RobotConfig
+from movefree.bench.evaluation import path_is_valid
+from movefree.config import (
+    CollisionConfig,
+    ILHybridPlannerConfig,
+    ILPlannerConfig,
+    RobotConfig,
+    RRTConnectPlannerConfig,
+    load_config,
+)
+from movefree.hybrid import ILPlannerError, load_il_hybrid_planner, load_il_planner
 from movefree.learning import (
     DERIVED_SIZE,
     PASSAGE_NAMES,
     CheckpointError,
     TrainedRunError,
+    base_position_of,
     load_checkpoint,
     load_expert_paths,
     load_split,
     load_trained_run,
 )
+from movefree.planning import PlanStatus, build_planning_scene
+from movefree.scenes import decode_scene
 
 # Eight training scenes and three validation scenes with two planner seeds each. The
 # expert plans at 0.02 m, as for the development dataset, so that every target passes
@@ -750,7 +764,7 @@ def test_means_of_pairs_of_expert_paths_are_judged_within_and_across_classes(
 
 
 def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
-    repo_root: Path, tmp_path: Path, data_dir: Path
+    repo_root: Path, tmp_path: Path, data_dir: Path, ur5e: RobotConfig
 ) -> None:
     dataset_dir = dataset_of(data_dir)
     cvae = {
@@ -791,6 +805,144 @@ def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
     assert paths.shape == (SAMPLES, 16, 6)
     assert np.array_equal(paths[:, 0], np.repeat(x[None, :6], SAMPLES, axis=0))
     assert not np.allclose(paths[0], paths[1], atol=1e-6)
+
+    # The stored model plans as pure IL in the scenes of the validation split, whose
+    # encodings the planner makes again from the scenes.
+    collision = load_config(repo_root / "configs" / "collision" / "checker.yaml", CollisionConfig)
+    planner_config = ILPlannerConfig(
+        time_limit=5.0,
+        training_run=run_dir,
+        checkpoint="selected",
+        candidates=SAMPLES,
+        torch_threads=torch.get_num_threads(),
+    )
+    planner = load_il_planner(ur5e, collision, planner_config, repo_root)
+    base_position = base_position_of(ur5e, repo_root)
+    pure = []
+    for scene_input in load_expert_paths(dataset_dir, "validation").inputs:
+        scene = decode_scene(scene_input, base_position)
+        q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
+        # No time limit: the test is not about timing.
+        result = planner.plan(q_start, q_goal, scene, math.inf, seed=0)
+        pure.append(result)
+        assert list(result.step_times) == ["sampling", "check"]
+        if result.status is PlanStatus.SUCCESS:
+            assert 1 <= result.iterations <= SAMPLES
+            checker = build_planning_scene(ur5e, collision, scene.obstacles, repo_root).checker
+            assert path_is_valid(result.path, q_start, q_goal, checker, 0.0)
+        else:
+            assert result.status is PlanStatus.NO_FREE_CANDIDATE
+            assert result.iterations == SAMPLES and result.path is None
+    # IL-Hybrid with the same model and seed draws the same candidates: it returns the
+    # path of pure IL where that has one, and repairs or falls back elsewhere, so it
+    # finds a path in every scene that the check of a path of the judge accepts.
+    rrt = load_config(
+        repo_root / "configs" / "planners" / "rrt_connect.yaml", RRTConnectPlannerConfig
+    )
+    hybrid = load_il_hybrid_planner(
+        ur5e,
+        collision,
+        ILHybridPlannerConfig(
+            time_limit=5.0,
+            training_run=run_dir,
+            checkpoint="selected",
+            candidates=SAMPLES,
+            torch_threads=torch.get_num_threads(),
+            repair_budget=0.1,
+            rrt_connect=rrt.rrt_connect,
+            shortcut=rrt.shortcut,
+        ),
+        repo_root,
+    )
+    inputs = load_expert_paths(dataset_dir, "validation").inputs
+    for scene_input, alone in zip(inputs, pure, strict=True):
+        scene = decode_scene(scene_input, base_position)
+        q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
+        result = hybrid.plan(q_start, q_goal, scene, math.inf, seed=0)
+        assert result.status is PlanStatus.SUCCESS
+        if alone.status is PlanStatus.SUCCESS:
+            assert result.details["stage"] == "check"
+            assert np.array_equal(result.path, alone.path)
+        else:
+            assert result.details["stage"] in ("repair", "fallback")
+        checker = build_planning_scene(ur5e, collision, scene.obstacles, repo_root).checker
+        assert path_is_valid(result.path, q_start, q_goal, checker, 0.0)
+    # Both learned methods through the benchmark script, with the model of the run and
+    # their N in place of those of the planner configs, on the validation scenes.
+    benchmark = {
+        "method": "rrt_connect",
+        "robot": "robots/ur5e.yaml",
+        "scenes": DATASET["scenes"],
+        "collision": "collision/checker.yaml",
+        "planner": "planners/rrt_connect.yaml",
+        "postprocessing": "planners/postprocessing.yaml",
+        "first_scene_seed": 20,
+        "scene_count": 3,
+        "planner_seed": 0,
+        "warmup_queries": 1,
+        "goal_tolerance": 1e-9,
+        "trajectory_check_time_step": 0.00037,
+        "models": [{"name": "tiny", "training_run": str(run_dir)}],
+        "settings": [
+            {"name": "il", "method": "il", "planner": "planners/il.yaml", "candidates": SAMPLES},
+            {
+                "name": "hybrid",
+                "method": "il_hybrid",
+                "planner": "planners/il_hybrid.yaml",
+                "candidates": SAMPLES,
+                "repair_budget": 0.2,
+            },
+        ],
+    }
+    benchmark_file = tmp_path / "evaluation.yaml"
+    benchmark_file.write_text(yaml.safe_dump(benchmark), encoding="utf-8")
+    evaluations = tmp_path / "evaluations"
+    for setting in ("il", "hybrid"):
+        evaluated = subprocess.run(
+            [
+                sys.executable,
+                str(repo_root / "scripts" / "evaluate.py"),
+                *("--config", str(benchmark_file), "--setting", setting, "--model", "tiny"),
+                *("--name", setting, "--runs-dir", str(evaluations)),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert evaluated.returncode == 0, evaluated.stderr
+    runs = {path.name.split("_", 2)[2]: path for path in evaluations.iterdir()}
+    stored = {
+        name: yaml.safe_load((path / "config.yaml").read_text(encoding="utf-8"))
+        for name, path in runs.items()
+    }
+    measured = {
+        name: json.loads((path / "metrics.json").read_text(encoding="utf-8"))
+        for name, path in runs.items()
+    }
+    for name, method in (("il", "il"), ("hybrid", "il_hybrid")):
+        assert (stored[name]["method"], stored[name]["model"]) == (method, "tiny")
+        # The stored evaluation config and every query name the method that was measured.
+        assert stored[name]["evaluation"]["method"] == method
+        assert stored[name]["evaluation"]["planner"] == f"planners/{method}.yaml"
+        lines = (runs[name] / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+        assert {json.loads(line)["method"] for line in lines} == {method}
+        assert stored[name]["planner"]["training_run"] == str(run_dir)
+        assert stored[name]["planner"]["candidates"] == SAMPLES
+        assert stored[name]["torch_threads"] == 1
+    assert stored["hybrid"]["planner"]["repair_budget"] == 0.2
+    assert list(measured["il"]["step_time_s"]) in ([], ["sampling", "check"])
+    assert measured["il"]["repairs"] is None
+    # IL-Hybrid solves every scene, and says how: by a candidate, a repair or a fallback.
+    assert measured["hybrid"]["queries"]["success_rate"] == 1.0
+    repairs = measured["hybrid"]["repairs"]
+    assert repairs["queries"] == 3 and sum(repairs["by_stage"].values()) == 3
+    assert repairs["by_stage"]["check"] == measured["il"]["queries"]["successes"]
+    assert list(measured["hybrid"]["step_time_s"]) == ["sampling", "check", "repair", "fallback"]
+
+    # A model of another robot config is refused.
+    renamed = dataclasses.replace(ur5e, name="ur5e_copy")
+    with pytest.raises(ILPlannerError, match="trained with another robot config"):
+        load_il_planner(renamed, collision, planner_config, repo_root)
 
     analyzed = run_script(
         repo_root, "analyze_model.py", *("--run", str(run_dir), "--name", "analysis"), *directories

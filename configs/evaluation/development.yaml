@@ -33,8 +33,10 @@ warmup_queries: 5
 # configuration by no more than this in any joint.
 goal_tolerance: 1.0e-9
 
-# The evaluation checks every timed trajectory itself, at samples in time this
-# far apart: for collisions, and against the velocity and acceleration limits.
-# Not the step at which the post-processing checked it (1 ms) nor a multiple of
-# it, so that the two checks look at different samples.
+# The evaluation checks every timed trajectory itself: for collisions at samples
+# of its spline that it takes by the rule of the recheck (docs/DECISIONS.md,
+# 2026-12-07), and against the velocity and acceleration limits at samples in
+# time this far apart, where it also measures the clearance for information.
+# Not the step at which the post-processing checked the limits (1 ms) nor a
+# multiple of it, so that the two checks look at different samples.
 trajectory_check_time_step: 0.00037

@@ -12,10 +12,21 @@ evaluation, and it measures what it reports itself:
   the goal and whose straight segments the checker of the evaluation accepts,
   and if its planning time is within the time limit;
 * its **trajectory is valid** if the timed motion starts at the start and ends
-  at the goal, every configuration of it is accepted by the same checker, and
-  it keeps the position, velocity and acceleration limits of the robot. The
-  motion is sampled in time, at a step of the evaluation that is not the step
-  at which the post-processing checked it.
+  at the goal, the same checker accepts its geometric path, and it keeps the
+  position, velocity and acceleration limits of the robot. The geometric path
+  of a timed motion is its spline, which the motion follows by construction.
+  The judge samples the spline itself, by the rule of the recheck of the
+  post-processing (``spline_configurations``: no joint moves more than the
+  joint step of the checker between two samples), so the safety margin is
+  held at samples of a spline as it is at samples of a path. The limits are
+  checked at samples in time, at a step of the evaluation that is not the step
+  at which the post-processing checked them.
+
+The margin is a property of samples: between two samples that keep it, a path
+or a spline can come a little closer (``docs/DECISIONS.md``, 2026-12-07). For
+information the judge also checks the motion at its samples in time, which lie
+elsewhere and closer together, and reports whether they keep the margin and
+the smallest clearance among them; neither is part of a verdict.
 
 Timing follows the protocol of docs/PROJECT.md: the queries run one after the
 other in one process, times are wall-clock times per query, and the first
@@ -44,7 +55,7 @@ import numpy as np
 from movefree.bench.survey import NO_SCENE, QueryLog
 from movefree.collision import CollisionChecker
 from movefree.config import CollisionConfig, EvaluationConfig, RobotConfig
-from movefree.optim import Trajectory, limit_usage
+from movefree.optim import Trajectory, limit_usage, spline_configurations
 from movefree.planning import PlanResult, PlanStatus, path_length
 from movefree.robots import RobotModel
 from movefree.scenes import Scene, build_scene_model
@@ -63,6 +74,15 @@ _REFINEMENT = 2
 _KEPT_STEP_SHARE = 0.5
 # The progress of a run is logged about this many times.
 _PROGRESS_REPORTS = 10
+# What IL-Hybrid reports of a query (movefree.hybrid; a test holds the names equal):
+# the last stage that ran, by the names of its steps, and how much was repaired.
+_STAGE = "stage"
+_STAGES = ("check", "repair", "fallback")
+_REPAIR, _FALLBACK = "repair", "fallback"
+_REPAIRED_FRACTION = "repaired_fraction"
+_REPAIRED_STRETCHES = "repaired_stretches"
+_REPAIR_ITERATIONS = "repair_iterations"
+_FALLBACK_ITERATIONS = "fallback_iterations"
 
 
 class Planner(Protocol):
@@ -94,13 +114,21 @@ class Judgement:
             valid.
         trajectory_reaches_goal: Whether the timed motion starts at the start
             and ends at the goal; ``None`` without a trajectory.
-        trajectory_collision_free: Whether every sampled configuration of the
-            motion is accepted by the checker; ``None`` without a trajectory.
+        trajectory_collision_free: Whether the checker accepts every sample of
+            the spline of the motion, taken by the rule of the recheck;
+            ``None`` without a trajectory.
         trajectory_within_limits: Whether the motion keeps the position,
             velocity and acceleration limits of the robot; ``None`` without a
             trajectory.
         trajectory_min_clearance: Smallest distance between the robot and the
-            obstacles along the motion [m]; ``None`` without a trajectory.
+            obstacles at those samples of the spline [m]; ``None`` without a
+            trajectory.
+        trajectory_free_in_time: For information, not part of a verdict:
+            whether the checker accepts every configuration of the motion at
+            its samples in time; ``None`` without a trajectory.
+        trajectory_min_clearance_in_time: For information: the smallest
+            obstacle clearance at those samples in time [m]; ``None`` without
+            a trajectory.
         velocity_usage: Largest joint velocity of the motion as a share of
             its limit, at the samples of the evaluation; ``None`` without a
             trajectory.
@@ -114,6 +142,8 @@ class Judgement:
     trajectory_collision_free: bool | None
     trajectory_within_limits: bool | None
     trajectory_min_clearance: float | None
+    trajectory_free_in_time: bool | None
+    trajectory_min_clearance_in_time: float | None
     velocity_usage: float | None
     acceleration_usage: float | None
 
@@ -175,12 +205,17 @@ class EvaluationRecord:
             ``PostProcessStatus``; ``None`` if it did not run.
         trajectory_reaches_goal: Verdict of the evaluation on the ends of the
             timed trajectory; ``None`` without one.
-        trajectory_collision_free: Its verdict on collisions along the motion.
+        trajectory_collision_free: Its verdict on collisions along the motion,
+            at the samples of its spline.
         trajectory_within_limits: Its verdict on the limits of the robot.
         trajectory_valid: All three verdicts together; ``None`` without a
             trajectory.
-        trajectory_min_clearance: Smallest obstacle clearance along the timed
-            motion, measured by the evaluation [m].
+        trajectory_min_clearance: Smallest obstacle clearance at the samples
+            of the spline of the timed motion, measured by the evaluation [m].
+        trajectory_free_in_time: Whether the motion keeps the margin at its
+            samples in time; for information, not part of a verdict.
+        trajectory_min_clearance_in_time: Smallest obstacle clearance at the
+            samples in time [m]; for information.
         duration: Duration of the timed trajectory [s]; ``None`` without one.
         spline_refits: Number of times the spline was fitted again.
         time_scale: Factor by which the trajectory was slowed down to keep
@@ -188,6 +223,17 @@ class EvaluationRecord:
         velocity_usage: Largest joint velocity of the trajectory as a share
             of its limit, measured by the evaluation.
         acceleration_usage: Largest joint acceleration as a share of its limit.
+        stage: For IL-Hybrid, the last stage that ran: ``check``,
+            ``repair`` or ``fallback`` (``PlanResult.details``); ``None`` for
+            the other methods and without a result of the planner.
+        repaired_stretches: For IL-Hybrid, the colliding stretches that the
+            repair replaced.
+        repaired_fraction: For IL-Hybrid, the share of the joint-space length
+            of the path that RRT-Connect planned; ``None`` without a path.
+        repair_iterations: For IL-Hybrid, the samples of the searches of the
+            repair.
+        fallback_iterations: For IL-Hybrid, the samples of the search of the
+            fallback.
     """
 
     scene_seed: int
@@ -215,11 +261,18 @@ class EvaluationRecord:
     trajectory_within_limits: bool | None
     trajectory_valid: bool | None
     trajectory_min_clearance: float | None
+    trajectory_free_in_time: bool | None
+    trajectory_min_clearance_in_time: float | None
     duration: float | None
     spline_refits: int | None
     time_scale: float | None
     velocity_usage: float | None
     acceleration_usage: float | None
+    stage: str | None = None
+    repaired_stretches: int | None = None
+    repaired_fraction: float | None = None
+    repair_iterations: int | None = None
+    fallback_iterations: int | None = None
 
 
 def path_is_valid(
@@ -280,9 +333,11 @@ def path_is_valid(
 def motion_configurations(
     trajectory: Trajectory, time_step: float, max_joint_step: float
 ) -> np.ndarray:
-    """Samples a timed motion for a collision check, independently of its spline.
+    """Samples a timed motion in time, independently of the knots of its spline.
 
-    The motion is sampled in time. The step is halved until no joint moves
+    The samples lie elsewhere than those of the spline and closer together;
+    the judge checks the motion at them for information only. The motion is
+    sampled in time. The step is halved until no joint moves
     more than ``max_joint_step`` between two samples; then samples at which
     the robot has hardly moved, as near its rest at both ends, are left out.
 
@@ -338,8 +393,9 @@ def judge(
             not a success.
         goal_tolerance: Largest difference of any joint between an end of the
             path or of the motion and the configuration it should be at [rad].
-        trajectory_check_time_step: Time between two samples of the check of
-            the timed trajectory [s].
+        trajectory_check_time_step: Time between two samples in time of the
+            timed trajectory [s], at which its limits are checked and, for
+            information, its clearance.
 
     Returns:
         The verdicts and what the evaluation measured.
@@ -352,14 +408,27 @@ def judge(
     trajectory = result.trajectory
     if trajectory is None:
         return Judgement(
-            path_valid, over_time_limit, path_clearance, None, None, None, None, None, None
+            path_valid=path_valid,
+            over_time_limit=over_time_limit,
+            path_min_clearance=path_clearance,
+            trajectory_reaches_goal=None,
+            trajectory_collision_free=None,
+            trajectory_within_limits=None,
+            trajectory_min_clearance=None,
+            trajectory_free_in_time=None,
+            trajectory_min_clearance_in_time=None,
+            velocity_usage=None,
+            acceleration_usage=None,
         )
     ends = (trajectory.position(0.0), trajectory.position(trajectory.duration))
     reaches_goal = bool(
         np.max(np.abs(ends[0] - q_start)) <= goal_tolerance
         and np.max(np.abs(ends[1] - q_goal)) <= goal_tolerance
     )
-    configurations = motion_configurations(
+    # The samples of the spline are taken here from the spline of the motion, by the rule
+    # of the recheck, not read from what the post-processing of the planner reports.
+    on_spline = spline_configurations(trajectory.spline, checker.config.max_joint_step)
+    in_time = motion_configurations(
         trajectory, trajectory_check_time_step, checker.config.max_joint_step
     )
     usage = limit_usage(trajectory, robot, trajectory_check_time_step)
@@ -368,9 +437,11 @@ def judge(
         over_time_limit=over_time_limit,
         path_min_clearance=path_clearance,
         trajectory_reaches_goal=reaches_goal,
-        trajectory_collision_free=all(checker.is_free(q) for q in configurations),
+        trajectory_collision_free=all(checker.is_free(q) for q in on_spline),
         trajectory_within_limits=usage.within_limits,
-        trajectory_min_clearance=_min_clearance(checker, configurations),
+        trajectory_min_clearance=_min_clearance(checker, on_spline),
+        trajectory_free_in_time=all(checker.is_free(q) for q in in_time),
+        trajectory_min_clearance_in_time=_min_clearance(checker, in_time),
         velocity_usage=usage.velocity,
         acceleration_usage=usage.acceleration,
     )
@@ -431,11 +502,18 @@ def record_of(
         trajectory_within_limits=judgement.trajectory_within_limits,
         trajectory_valid=judgement.trajectory_valid,
         trajectory_min_clearance=judgement.trajectory_min_clearance,
+        trajectory_free_in_time=judgement.trajectory_free_in_time,
+        trajectory_min_clearance_in_time=judgement.trajectory_min_clearance_in_time,
         duration=None if trajectory is None else trajectory.duration,
         spline_refits=None if processed is None else processed.spline_refits,
         time_scale=None if trajectory is None else trajectory.time_scale,
         velocity_usage=judgement.velocity_usage,
         acceleration_usage=judgement.acceleration_usage,
+        stage=result.details.get(_STAGE),
+        repaired_stretches=result.details.get(_REPAIRED_STRETCHES),
+        repaired_fraction=result.details.get(_REPAIRED_FRACTION),
+        repair_iterations=result.details.get(_REPAIR_ITERATIONS),
+        fallback_iterations=result.details.get(_FALLBACK_ITERATIONS),
     )
 
 
@@ -490,6 +568,8 @@ def unplanned_record(
         trajectory_within_limits=None,
         trajectory_valid=None,
         trajectory_min_clearance=None,
+        trajectory_free_in_time=None,
+        trajectory_min_clearance_in_time=None,
         duration=None,
         spline_refits=None,
         time_scale=None,
@@ -612,15 +692,33 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
           three over those whose post-processing ran;
         * ``path_length_rad``, ``waypoints`` and ``path_min_clearance_m``
           (with its minimum) over the successful queries;
-        * ``trajectory_duration_s`` and ``trajectory_min_clearance_m`` over
-          the successful queries with a timed trajectory;
+        * ``trajectory_duration_s``, ``trajectory_min_clearance_m`` and, for
+          information, ``trajectory_min_clearance_in_time_m`` (both with
+          their minimum) over the successful queries with a timed trajectory;
         * ``trajectories``: how many successful queries have a timed
           trajectory; how many of those the evaluation accepts (``valid``)
           and how many pass each of its three checks (``reach_goal``,
-          ``collision_free``, ``within_limits``); the counts of the
+          ``collision_free``, ``within_limits``); for information, how many
+          do not keep the margin at their samples in time
+          (``not_free_in_time``) and how many of those pass the check of
+          their spline (``not_free_in_time_only``); the counts of the
           post-processing outcomes; how many trajectories were slowed down
           to keep the limits; and the largest use of the velocity and
-          acceleration limits.
+          acceleration limits;
+        * ``repairs``, for a method that reports the stage of its queries
+          (IL-Hybrid), else ``None``: over the queries for which the
+          planner returned a result (warm-up queries included, queries
+          without a scene and queries whose planner raised left out), how
+          many ended in each stage (``by_stage``), how many ran
+          the local repair (``repair_runs``, with their ``repair_share``) and
+          how many of those it solved (``repaired``), how many ran the full
+          fallback (``fallback_runs``, ``fallback_share``) and how many of those
+          it solved (``fallback_successes``); over the successful queries the
+          share of the length of the path that RRT-Connect planned
+          (``repaired_fraction``: 0 for a candidate, 1 for the fallback), and
+          over those solved by the repair that share and the number of
+          repaired stretches (``repaired_fraction_of_repairs``,
+          ``repaired_stretches``).
 
         Statistics are ``None`` where there is nothing to take them of.
     """
@@ -673,12 +771,21 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
         "trajectory_min_clearance_m": _statistics(
             [record.trajectory_min_clearance for record in with_trajectory], with_minimum=True
         ),
+        "trajectory_min_clearance_in_time_m": _statistics(
+            [record.trajectory_min_clearance_in_time for record in with_trajectory],
+            with_minimum=True,
+        ),
         "trajectories": {
             "count": len(with_trajectory),
             "valid": sum(bool(record.trajectory_valid) for record in with_trajectory),
             "reach_goal": sum(bool(r.trajectory_reaches_goal) for r in with_trajectory),
             "collision_free": sum(bool(r.trajectory_collision_free) for r in with_trajectory),
             "within_limits": sum(bool(r.trajectory_within_limits) for r in with_trajectory),
+            "not_free_in_time": sum(r.trajectory_free_in_time is False for r in with_trajectory),
+            "not_free_in_time_only": sum(
+                r.trajectory_free_in_time is False and bool(r.trajectory_collision_free)
+                for r in with_trajectory
+            ),
             "by_postprocessing_status": _sorted_counts(
                 collections.Counter(
                     record.postprocessing_status
@@ -699,6 +806,34 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
                 default=None,
             ),
         },
+        "repairs": _repairs([record for record in with_scene if record.stage is not None]),
+    }
+
+
+def _repairs(records: list[EvaluationRecord]) -> dict[str, Any] | None:
+    """The frequency of local repairs and fallbacks and the fraction of the paths repaired."""
+    if not records:
+        return None
+    stages = collections.Counter(record.stage for record in records)
+    repair_runs = [record for record in records if record.stage in (_REPAIR, _FALLBACK)]
+    fallback_runs = [record for record in records if record.stage == _FALLBACK]
+    repaired = [record for record in records if record.stage == _REPAIR and record.success]
+    return {
+        "queries": len(records),
+        "by_stage": {stage: stages[stage] for stage in _STAGES},
+        "repair_runs": len(repair_runs),
+        "repair_share": len(repair_runs) / len(records),
+        "repaired": len(repaired),
+        "fallback_runs": len(fallback_runs),
+        "fallback_share": len(fallback_runs) / len(records),
+        "fallback_successes": sum(record.success for record in fallback_runs),
+        "repaired_fraction": _statistics(
+            [record.repaired_fraction for record in records if record.success]
+        ),
+        "repaired_fraction_of_repairs": _statistics(
+            [record.repaired_fraction for record in repaired]
+        ),
+        "repaired_stretches": _statistics([record.repaired_stretches for record in repaired]),
     }
 
 

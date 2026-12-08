@@ -868,3 +868,248 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** decided by the owner on the report of the final training. The test split and the final OOD sets are the only scenes that neither the selection nor any decision of the development has seen. A scene without an expert path cannot be reported through a dataset, which judges a model against the expert paths of a scene; in phase 5 `scripts/evaluate.py` counts every scene.
 - **Alternatives considered:** C4 marked as passed on the validation scenes; scene 120406 counted as a failure of both models.
 - **Consequences:** the phase 3 row of `docs/PROGRESS.md` is done, "Latest results" shows C4 as open with the development result. Phase 4 opens with the change for the trajectories below the margin and the load of the machine (2026-12-05).
+
+## 2026-12-07 – CI runs by event: a phase branch on Linux alone, a draft pull request not at all
+- **Decision:** `.github/workflows/ci.yml` runs its jobs by event:
+  - a push to a branch other than `main`: Ruff and the unit tests on ubuntu-latest;
+  - a pull request that is a draft: no job;
+  - a pull request that is ready, from the moment it is marked ready and on every later push to it: Ruff and the unit tests on ubuntu-latest and on `macos-15`, and the integration tests for a pull request into `main`;
+  - a push to `main`, and a run started by hand (`workflow_dispatch`): all three jobs.
+
+  This replaces the draft pull request of "Phase 3 reaches main in two parts; a draft pull request runs the integration tests on every push" (2026-12-03) as the way the integration tests run during a phase: a draft pull request no longer runs them.
+- **Rationale:** decided by the owner on 2026-12-07. GitHub Actions stopped on 2026-12-07 because the included usage of the account ran out; the owner set a monthly budget of 15 USD. With the draft pull request open, every push of phase 3 started two runs, that of the push (unit tests on Linux and macOS) and that of the pull request (the same and the integration tests): about 76–90 Linux-equivalent minutes per push, billed per job in whole minutes with macOS at ten times Linux, of which about 60 for the two macOS jobs, for about 19 pushes. A push of a phase branch now costs about 3–6 minutes, what the Linux unit job billed in runs #20 to #57. The integration tests took 5.8 minutes on Linux at `2fd431f` (77 passed, 16 skipped) and 9.5 to 17 minutes at `e6da958`, `591f43d` and `e81db89` (89 passed, 17 skipped, the same tests in all three). Of the 13 tests added since `2fd431f`, 11 are in `tests/integration/test_train.py` (about 2 minutes locally) and 2 are the cases of the new OOD config `ood_place`, one per test function, in `tests/integration/test_rrt_connect.py` (about 1 minute locally); the rest of the spread is the speed of the runner, with the same image in the last three runs (the run at `2fd431f` had an earlier image version).
+- **Alternatives considered:** the macOS job only on pull requests and on pushes to `main`, which saves only the macOS job of the push run while a pull request is open; the integration tests sped up with `pytest-xdist` or with a trained model shared by the training tests.
+- **Consequences:** failures on macOS or in the integration tests show only when the pull request of a phase is marked ready, or in a run started by hand. The session runs `pytest tests/integration` locally before every commit that touches a planner, the collision checker or a script. While a pull request is ready, a push starts a run of the push and a run of the pull request, so the Linux unit tests run twice. A pushed tag runs like a push to a phase branch; the project pushes no tags. The integration tests are not changed. `CLAUDE.md` and `docs/PROJECT_STRUCTURE.md` describe the new triggers.
+
+## 2026-12-07 – The plan of phase 4: the learned planners, the scenes and the rule for N and the repair budget
+- **Decision:** the owner answered the open questions of the plan of phase 4:
+  1. **Trajectories below the margin:** fix A (the recheck of the spline at a finer joint step) if, on 200 scenes of the development test set and the 4 known queries, a recheck step gives no trajectory that fails the evaluation's check of the trajectory and no "no spline" result more than today; it is taken at the smallest such step. Otherwise B: the evaluation judges a trajectory at the samples of its spline. The measurement gave B (next entry).
+  2. **Models:** the three final CVAE models, `runs/2026-12-06_1632_final_cvae_s0_base_s0`, `runs/2026-12-06_1711_final_cvae_s1_base_s1` and `runs/2026-12-06_1751_final_cvae_s2_base_s2`. N and the repair budget are tuned with seed 0 and confirmed with seeds 1 and 2; phase 5 reports all three.
+  3. **IL-Hybrid repairs the shortest candidate** when no candidate is collision-free.
+  4. **A repaired stretch is pruned, not shortened** by the random shortcut. The fallback is the full RRT-Connect planner, with shortcut and prune, within the time that is left of the 5 s.
+  5. **One repair budget per query,** spent by the colliding stretches in the order of the path.
+  6. **Timed runs of IL and IL-Hybrid run the model on the CPU with one thread.** The inference on a GPU is timed apart in phase 5.
+  7. **N and the repair budget are chosen on the 700 report scenes of the validation split of the final dataset,** scene seeds 120,300–120,999 of `configs/scenes/train.yaml`, as a plain scene set of `scripts/evaluate.py`. Scene 120406, which has no expert path, is a scene of that set and is counted. The 300 selection scenes, which chose the models, the final test set and the final OOD sets are not used.
+  8. **The OOD development sets** may be used for measurements of interest in phase 4, never for the choice of N or of the budget.
+  9. **The rule for N and the repair budget,** recorded before the grid runs:
+     - (a) only an N for which pure IL on the 700 scenes has a lower bound of the 95 % interval of its success rate of at least 80 % (C3); the interval is the Wilson interval, as for every rate of a model in this project (`configs/analysis/model.yaml`);
+     - (b) among those, the settings whose IL-Hybrid success rate is at least 99 % of that of RRT-Connect on the same scenes (C1);
+     - (c) among those, the lowest median planning time; settings tied within the spread over the seeds go to the smaller N, then to the smaller budget.
+
+     The grid is N ∈ {8, 16, 32, 64} × repair budget ∈ {0.05, 0.1, 0.2, 0.5} s. Pure IL runs for every N of the grid, as part of the choice. RRT-Connect runs on the same scenes on a quiet machine with the load stored, as the reference of (b).
+- **The model of a learned planner is loaded once, when the planner is built.** Loading is not part of the planning time, like the collision model of a scene, and the warm-up queries of a run are left out of the timing statistics. The planners state this in their documentation.
+- **Rationale:** decided by the owner on the proposed plan of phase 4. The scenes of the choice are scenes that neither the selection of a model nor any test has used. The rule puts C3 first, since N is the N of pure IL as well (2026-12-05), then C1, then the planning time of C2.
+- **Alternatives considered:** the development test set as the scenes of the choice; repairing the candidate with the fewest colliding segments; a shortcut of the repaired stretches; a budget per stretch.
+- **Consequences:**
+  - **Order of the phase:**
+    1. the change for the trajectories below the margin and the load of the machine;
+    2. pure IL as a planner;
+    3. IL-Hybrid;
+    4. both in `scripts/evaluate.py`;
+    5. the runs of the choice, which the owner runs;
+    6. the decision on N and the budget.
+  - **Not fixed yet, to be proposed with the runs of the choice:** how the spread over the seeds is measured for (c).
+
+## 2026-12-07 – A trajectory is judged at the samples of its spline; the load of the machine is stored with an evaluation run
+- **Decision:**
+  1. **The evaluation judges the collisions of a timed trajectory at samples of its spline** (fix B of the plan of phase 4):
+     - The judge takes the samples itself, from the spline of the trajectory and by the rule of the recheck of the post-processing (`spline_configurations`: no joint moves more than the joint step of the checker, 0.5°, between two samples). It does not read samples or verdicts that the post-processing of a planner reports.
+     - The trajectory follows its spline by construction. The judge still checks its ends, the velocity and acceleration limits at its samples in time, gridpoints and knots, and the position limits exactly, from the extremes of the spline.
+     - For information, and in no verdict, the judge also checks the trajectory at its samples in time, as it did before. Each query records whether those samples keep the margin and their smallest clearance (`trajectory_free_in_time`, `trajectory_min_clearance_in_time`). The metrics count the trajectories that do not keep it (`not_free_in_time`) and those of them that pass the check of their spline (`not_free_in_time_only`).
+     - The post-processing is not changed.
+  2. **`scripts/evaluate.py` stores the load average of the machine** (over 1, 5 and 15 minutes) at the start and at the end of a run, in `metrics.json` under `load_average`, and logs both. The start is read before the run builds anything. The end is read after the queries, so it includes the run itself: a single-threaded run adds about 1 to the 1-minute value.
+- **Rationale:** the rule of the owner (previous entry, item 1) gave B: no recheck step gave both no failing trajectory and no more "no spline" results.
+
+  **Why the recheck passed the 4 trajectories** (throwaway diagnosis; the 4 queries planned again with seed 0 reproduced the stored paths and trajectory clearances exactly):
+  - In every case the deepest point lies between two recheck samples about 0.5° apart, both of which keep the margin.
+  - The evaluation's samples in time lie elsewhere and closer together, at about 0.25°, and land in the dip.
+  - The paths themselves do the same: two of the four go below the margin between the samples at which they are checked.
+
+  Clearances in m; the recheck at 0.5°:
+
+  | Query | Lowest recheck sample | Lowest sample of the evaluation | Dense along the spline | Dip below the lower neighbouring recheck sample | Joint step there | Path at its samples / dense |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | development test 61225 | 0.010013 | 0.009994 | 0.009993 | 0.020 mm | 0.496° | 0.010028 / 0.010009 |
+  | development test 61291 | 0.010049 | 0.009947 | 0.009947 | 0.102 mm | 0.490° | 0.010119 / 0.010001 |
+  | "OOD place" 285 | 0.010023 | 0.009988 | 0.009976 | 0.047 mm | 0.499° | 0.010006 / 0.009964 |
+  | "OOD place" 871 | 0.010009 | 0.009939 | 0.009931 | 0.078 mm | 0.498° | 0.010009 / 0.009920 |
+
+  **The recheck at finer steps** (throwaway measurement):
+  - The queries: development test scenes 61,000–61,199 and the 4 known queries, 204 in all, planned with seed 0 without a time limit.
+  - Each path was post-processed with the recheck at each step and judged by the evaluation's check of the trajectory in time.
+  - "Deepest point" is the smallest clearance at the evaluation's samples, over the trajectories that exist.
+
+  | Recheck step | Deepest point | Trajectories that fail the evaluation's check | Refits (queries with a refit; most in one query) | "No spline" | Median spline time |
+  | --- | --- | --- | --- | --- | --- |
+  | 0.5° (before) | 0.009939 m, 0.061 mm below the margin | 4: the 4 known queries | 55 (22; 6) | 0 | 0.030 s |
+  | 0.25° | 0.009994 m, 0.006 mm below | 1: development test 61225 | 63 (23; 9) | 2: "OOD place" 285 and 871 | 0.059 s |
+  | 0.125° | 0.010003 m, none below | 0 | 64 (24; 9) | 2: the same | 0.118 s |
+  | 0.0625° | 0.010003 m, none below | 0 | 64 (24; 9) | 2: the same | 0.236 s |
+
+  - On the 200 development test scenes alone no trajectory failed and none had no spline at any step, with 44 refits at every step.
+  - The two "OOD place" queries are those whose paths go below the margin between their samples: at a finer step the refits pull the spline onto the path, which does not keep the margin densely either, so no spline is found.
+  - The margin is a property of samples at most 0.5° apart, for paths as for trajectories. The 0.01 m covers what the robot moves between two samples (`configs/collision/checker.yaml`); the dips measured here are at most about 0.1 mm.
+
+  The load average: the timing protocol of `docs/PROJECT.md` asks for the load of the machine with every reported time.
+- **Alternatives considered:** fix A at 0.125°, which leaves no failing trajectory, but no trajectory for 2 of the 204 queries; a recheck with a larger margin than that of the path, which fails wherever a path keeps exactly the margin at a knot; the start load in a file of its own, written when the run folder is created. An interrupted run is never used and is started again under a new name, so `metrics.json` holds both values.
+- **Consequences:**
+  - This replaces, for collisions, the samples in time of "The benchmark judges every result itself" (2026-12-01); the limits are still checked in time.
+  - A trajectory that the shared post-processing made with the collision config of the evaluation passes the collision check of the judge by construction, since the judge checks the points that the recheck accepted. The check still catches a trajectory made in another way, or with another collision config.
+  - The stored runs keep their verdicts: in the RRT-Connect runs of step 7 the 4 trajectories stay invalid. Under this rule they are valid, and their samples in time do not keep the margin.
+  - The records of runs made before this change have no fields "in time"; `scripts/summarize_runs.py` reads only their success.
+  - The comments of `configs/evaluation/*.yaml` and the documentation of `trajectory_check_time_step` describe the two checks.
+  - The known issue "Trajectories below the margin" is closed with this change.
+  - The RRT-Connect times for C2 come from runs that store the load (2026-12-05).
+
+## 2026-12-07 – Pure IL as a planner: its interface, its check and its timing
+- **Decision:** pure IL is `movefree.hybrid.ILPlanner` with the shared interface `plan(q_start, q_goal, scene, time_budget, seed=...)`, configured by `configs/planners/il.yaml` (`ILPlannerConfig`: time limit, training run, stored model, N, torch threads).
+  1. **Sampling:** the scene is encoded with the start and the goal of the query, not those stored in the scene, relative to the robot base, as in a dataset. The model is asked for N candidates with the stream `candidates` of the seed of the query, so the repair of IL-Hybrid can draw from a stream of its own. A model may return fewer, as the MSE baseline returns one.
+  2. **Check:** the candidates are checked shortest first, by joint-space length; candidates of the same length keep the order of the model, and one with a value that is not finite comes last. A candidate is checked as the judge checks a path: its values finite, then its waypoints, then its segments in the joint step of the checker. The first that passes is the path.
+  3. **Outcome:** a query without a collision-free candidate ends with the new status `no_free_candidate`. When the time budget is used up, no further candidate is checked and the query ends with `timeout`. `iterations` counts the checked candidates.
+  4. **Timing:** the planning time runs from the encoding of the scene to the end of the check, by the steps `sampling` and `check`. The model is loaded once by `load_il_planner`, which also sets the threads of PyTorch for the process. Neither that nor the collision model of a scene is part of the planning time (decision of the owner, "The plan of phase 4").
+  5. **The robot config of the planner must be the one the training run stored;** otherwise the planner is not built.
+  6. **N in `configs/planners/il.yaml` is 8,** the N of the validation of phase 3, until the choice of phase 4.
+- **Rationale:** the definitions of pure IL in `docs/PROJECT.md` ("IL-Hybrid", steps 1 and 2) and of C3 (2026-12-05). Checking the shortest first gives the shortest collision-free candidate without checking the others. The judge's order of checks bounds the cost of a candidate far outside the limits.
+  - A throwaway run of the final CVAE of seed 0 on development test scenes 61,000–61,019, with N = 8 and on the development machine with other programs open (no benchmark timing):
+    - 18 of 20 queries succeeded, and the judge accepted the path and the trajectory of each;
+    - the sampling took 0.4–1.1 ms, except 8.4 ms on the first query;
+    - the check took 3–40 ms.
+- **Alternatives considered:** checking every candidate and then taking the shortest free one; the seed of the query for the candidates without a stream of its own.
+- **Consequences:**
+  - The planner config holds the training run, so a run of a learned method names its model through the config it stores.
+  - The shared scene model of a query is built by `movefree.planning.build_planning_scene`, for RRT-Connect and the learned planners alike.
+  - `scripts/evaluate.py` gets the learned methods in step 4 of the plan.
+
+## 2026-12-07 – The choice of N and the repair budget in two stages, with the spread over the seeds and a load threshold
+- **Decision:** the rule for N and the repair budget ("The plan of phase 4", item 9) is applied in two stages. This entry is recorded before the runs of stage 1.
+  1. **The value of a setting** for (c) is the median planning time of each of its runs over the timed queries (the 700 report scenes without the 5 warm-up queries), one run per training seed of the CVAE. Its value is the mean of the three medians, and its spread is the largest of them minus the smallest. Two settings are tied when their values differ by no more than the larger of their two spreads. Ties go to the smaller N, then to the smaller budget.
+  2. **Stage 1, seed 0:** RRT-Connect once, the reference of (b); pure IL for N ∈ {8, 16, 32, 64}; IL-Hybrid for the 16 settings of N × repair budget ∈ {0.05, 0.1, 0.2, 0.5} s. (a) and (b) are applied, and A is the setting with the lowest median planning time.
+  3. **Stage 2, seeds 1 and 2:** pure IL for every N that passed (a) on seed 0. IL-Hybrid for A, and for every setting that passed (a) and (b) on seed 0 and could win a tie against A: a smaller N, or the same N with a smaller budget.
+  4. **The choice:** (a) and (b) must hold on each of the three seeds. Among the settings of stage 2 that pass, the lowest value wins, and ties are broken as in item 1.
+  5. **Fallback of the procedure:** if no setting of stage 2 passes (a) and (b) on all three seeds, the next settings by their median on seed 0 are added to stage 2, one at a time, until one passes on all three seeds.
+  6. **The load threshold:** before the runs of stage 1, the owner measures the 1-minute load average of the machine at rest: everything closed, read after 5 minutes. The threshold is that value plus 0.5. A run whose load average at its start (`metrics.json`, `load_average.start`) is above the threshold is repeated.
+- **Rationale:** decided by the owner on the proposal of 2026-12-07. The rule (c) asks for the spread over the seeds, which only settings with three seeds have. Settings with a larger N or budget and a higher median on seed 0 cannot win a tie against A, so stage 2 runs only the settings that can win such a tie; a higher median on seed 0 is taken to rule a setting out, although its mean over three seeds could be lower. A fixed threshold of 1.0 is likely below the load of macOS at rest.
+- **Alternatives considered:** all 16 settings on all three seeds; a load threshold of 1.0.
+- **Consequences:** the number of runs of stage 2 depends on stage 1. The commands of each stage, with their durations, are given to the owner once `scripts/evaluate.py` runs the learned methods (step 4 of the plan).
+
+## 2026-12-07 – IL-Hybrid as a planner: the repair, the fallback and what they report
+- **Decision:** IL-Hybrid is `movefree.hybrid.ILHybridPlanner` with the shared interface, configured by `configs/planners/il_hybrid.yaml` (`ILHybridPlannerConfig`: the fields of pure IL, the repair budget, and the search and the shortcut of RRT-Connect). It shares the sampling and the check of pure IL.
+  1. **The repair** (`repair_path`) works on the shortest candidate.
+     - Its anchors are its free waypoints; a waypoint with a value that is not finite is not free.
+     - Between two neighbouring anchors the candidate is kept if they follow each other and their segment is free. Otherwise that stretch is colliding, and RRT-Connect searches a way from the first anchor to the second. The way is pruned with what is left of the repair budget, and replaces the stretch.
+     - The stretches are repaired in the order of the path, the k-th with the stream `repair:k` of the seed of the query.
+     - The repair fails when the start or the goal of the candidate is not free, when a search finds no way, or when the repair budget is used up before a stretch.
+     - It gets the repair budget or what is left of the time budget, whichever is less. The budget is compared before each search; the scan of the waypoints and segments of the candidate is not bounded by it, and a search can overrun it slightly, as every search can.
+  2. **The fallback** is the full RRT-Connect planner, search and shortcut and prune, from the start to the goal, with the stream `fallback` of the seed, within what is left of the time budget. When nothing is left after the check or after the repair, the query ends there with `timeout`. A fallback that finds no path ends the query with the status of its search. With an unlimited time budget the repair is still limited by its budget, so the result is not a pure function of the seed.
+  3. **The search of the repair and of the fallback, and the shortcut of the fallback,** are those of `configs/planners/rrt_connect.yaml`; a test holds them equal.
+  4. **Timing:** the planning time is the sum of the steps `sampling`, `check`, `repair` and `fallback`; a step that did not run is 0.
+  5. **What a query reports,** in the new field `PlanResult.details`, which is empty for RRT-Connect and pure IL:
+     - `stage`: the last stage that ran, `check`, `repair` or `fallback`; a stage that the time left did not allow to start is not counted;
+     - `repaired_stretches`;
+     - `repaired_fraction`: the share of the joint-space length of the path that RRT-Connect planned, 0 for a candidate and for a path without length, 1 for the fallback, and `None` without a path;
+     - `repair_iterations` and `fallback_iterations`: the samples of the searches.
+  6. **The repair budget in `configs/planners/il_hybrid.yaml` is 0.1 s and N is 8,** starting values until the choice.
+- **Rationale:** `docs/PROJECT.md`, "IL-Hybrid", and the choices of the owner in "The plan of phase 4". The fraction of the path repaired and the frequency of repairs and fallbacks are metrics of `docs/PROJECT.md`, "Evaluation".
+  - A throwaway run of the final CVAE of seed 0 with N = 8 and a repair budget of 0.1 s on development test scenes 61,000–61,039, on the development machine with other programs open (no benchmark timing):
+    - all 40 queries succeeded, and the judge accepted every path and trajectory;
+    - 34 with a free candidate, 5 with a repair (one or two stretches, 14 to 72 % of the length of the path, the repair in 15 to 103 ms), and 1 with the fallback (repair 100 ms, fallback 276 ms).
+- **Alternatives considered:** repairing the next candidate when the repair of the shortest fails; a fraction of the path repaired measured on the candidate instead of on the returned path.
+- **Consequences:** `scripts/evaluate.py` takes both learned methods in step 4 of the plan and turns `details` into the metrics of repairs and fallbacks.
+
+## 2026-12-07 – Both learned methods in the benchmark; a grid of settings and models in one evaluation config
+- **Decision:**
+  1. **`scripts/evaluate.py` measures pure IL and IL-Hybrid** (`method: il`, `il_hybrid`) as it measures RRT-Connect, with the same judge, post-processing and timing protocol. A learned planner loads its model when it is built, before the first query.
+  2. **An evaluation config may name planner settings and trained models** (`settings`, `models`). `--setting <name>` measures a setting in place of the method and planner of the config: its method, its planner config and, where it names them, N and the repair budget. `--model <name>` uses a model in place of the training run of the planner config; a model is refused for RRT-Connect. For a learned method of a config that names models, `--model` is required. A run stores the names of both, the evaluation config with the method and planner it measured, the resolved planner config and, for a learned method, the threads of PyTorch.
+  3. **`configs/evaluation/choice_validation.yaml` is the config of the choice:**
+     - the 700 report scenes 120,300–120,999 of `configs/scenes/train.yaml`;
+     - the judge, the post-processing and the warm-up of `configs/evaluation/development_v2.yaml`;
+     - the three final CVAE models `s0`, `s1` and `s2`;
+     - the 21 settings of stage 1: `rrt_connect`, `il_n8` to `il_n64`, and `il_hybrid_n<N>_b<budget>`.
+  4. **Records of IL-Hybrid** carry what it reports of a query: `stage`, `repaired_stretches`, `repaired_fraction`, `repair_iterations` and `fallback_iterations`. Its metrics add `repairs`:
+     - over the queries for which the planner returned a result: the count of each final stage, how many ran the repair and how many of those it solved, how many ran the fallback and how many of those it solved;
+     - over the successful queries: the fraction of the path repaired;
+     - over those solved by the repair: that fraction and the number of repaired stretches.
+
+     These are the metrics "frequency of local repairs and full fallbacks" and "fraction of the path repaired" of `docs/PROJECT.md`.
+  5. **`--max-load <threshold>`:** a run whose 1-minute load average at its start is above the threshold writes nothing and exits with code 3. A chain of runs can then start it again; this is the load rule of the choice (previous entry).
+- **Rationale:** the rule of the choice needs 21 runs on one scene set, and a stage 2 that is known only after stage 1. One config that names the grid keeps the scenes, the judge and the models the same for every run; the run names what it measured. The fields of the record are typed, so that the query log is read back by the strict loader.
+  - A throwaway timing of the first 40 report scenes, from a modified tree into the scratchpad, on the development machine with other programs open (no benchmark timing): about 25 s for RRT-Connect, 9–10 s for pure IL and 12–13 s for IL-Hybrid, each run with about 3 s of start.
+- **Alternatives considered:** one evaluation config per setting; overrides of the planner config on the command line; a free mapping of the details of a query in the record.
+- **Consequences:** the evaluation configs of phase 3 are unchanged; a config without settings and models runs as before. The stage-1 runs of the choice are run by the owner.
+
+## 2026-12-07 – A pause of 75 s before each run of a chain of the choice
+- **Decision:** a chain of runs of the choice of N and the repair budget waits 75 s before each run after the first, and 120 s before it tries again a run that did not start because the machine was loaded (exit code 3), at most five tries in all. The chain of stage 1 did so; both waits were in its commands but not recorded.
+- **Rationale:** the 1-minute load average of the machine is a moving average with a time constant of one minute. Right after a single-threaded run it was 0.4 to 1.3 above the load at rest in stage 2 (0.6 at the median), and 75 s later about 0.3 above. Without a pause, many runs would start above the threshold (the load at rest plus 0.5, "The choice of N and the repair budget in two stages", item 6) and be repeated. A run that was not repeated started about 76 s after the end of the run before it.
+- **Alternatives considered:** no pause, with every refused run repeated after 2 minutes; a higher threshold.
+- **Consequences:** a chain of 21 runs takes about 25 minutes longer. The threshold stays as the owner set it.
+
+## 2026-12-07 – The choice of N and the repair budget: N = 16, a repair budget of 0.05 s
+- **Decision:** N = 16 candidates for pure IL and IL-Hybrid, and a repair budget of 0.05 s for IL-Hybrid. Both are fixed for the final evaluation and set in `configs/planners/il.yaml` and `configs/planners/il_hybrid.yaml`.
+- **Rationale:** the rule of the owner ("The plan of phase 4", item 9), applied in two stages ("The choice of N and the repair budget in two stages") on the 700 report scenes of `configs/evaluation/choice_validation.yaml`. Every run was made from a clean tree, at `56246ca` (stage 1) or `f5da366` (stage 2); no run had an error or a query over the time limit, and every timed trajectory was valid.
+  - **Stage 1, seed 0** (`runs/2026-12-07_1757_choice_rrt_connect` to `runs/2026-12-07_1927_choice_il_hybrid_n64_b0p5_s0`):
+    - RRT-Connect solved 700 of 700, so (b) asks IL-Hybrid for at least 99 %.
+    - Pure IL, success rate with the lower end of its 95 % Wilson interval: N = 8: 83.3 % (80.3 %); N = 16: 90.0 % (87.6 %); N = 32: 92.0 % (89.8 %); N = 64: 93.9 % (91.8 %). All pass (a).
+    - All 16 settings of IL-Hybrid solved 700 of 700 and pass (b). Their median planning times were 17.28 to 18.85 ms.
+    - A = N 16, budget 0.1 s (median 17.28 ms). Stage 2 took A, N 16 with budget 0.05 s, and the four settings of N 8.
+  - **Stage 2, seeds 1 and 2** (`runs/2026-12-07_1942_choice_il_n8_s1` to `runs/2026-12-07_2105_choice_il_hybrid_n8_b0p5_s2`):
+    - Pure IL with N = 8 reached a lower end of 72.7 % (seed 1) and 74.9 % (seed 2). It fails (a), and with it the four settings of N 8.
+    - N = 16 passes on all three seeds: 87.6 %, 81.4 % and 86.9 %. So do N = 32 and 64.
+    - Both settings of N 16 solved 700 of 700 on every seed, which passes (b).
+    - The two settings of N 16 over seeds 0, 1 and 2:
+
+      | Setting | Medians, seeds 0 / 1 / 2 | Mean | Spread | Fallback share |
+      | --- | --- | --- | --- | --- |
+      | N 16, budget 0.1 s | 17.28 / 18.45 / 18.37 ms | 18.03 ms | 1.16 ms | 0.6 % |
+      | N 16, budget 0.05 s | 17.38 / 18.54 / 18.40 ms | 18.11 ms | 1.17 ms | 3.1–4.0 % |
+    - The means differ by 0.07 ms, less than the larger spread, so the two are tied, and the tie goes to the smaller budget.
+  - **Load:**
+    - Stage 1 stored neither its threshold nor a list of repeats. Every run of it started at or below the value of `--max-load` that it was given, which was at least 1.329, the highest 1-minute load at which a run started; that the value was the load at rest plus 0.5 cannot be checked from the runs. From the gaps between the runs, `choice_il_n8_s0` was repeated once and `choice_il_hybrid_n64_b0p5_s0` twice, at least: a repeat of the first run would not show.
+    - Stage 2 (`runs/2026-12-07_1937_choice_stage2_chain/chain.log`) measured a threshold of its own before its runs, which item 6 does not provide for: a load at rest of 0.69, so a threshold of 1.19, the stricter of the two. Four runs were repeated once each, none failed, and the runs started at 0.82 to 1.14.
+    - Three runs of stage 1 started above 1.19, among them the run of seed 0 of the chosen setting (`runs/2026-12-07_1838_choice_il_hybrid_n16_b0p05_s0`, at 1.329). The choice does not depend on it: the two settings of N 16 differ by 0.07 ms in their means, against spreads of 1.16 and 1.17 ms.
+- **Alternatives considered:** none under the rule. Noted, not a choice: within one N the repair budget hardly moves the median, which a query solved by a candidate sets. With N = 16 a budget of 0.05 s sends 3.1 to 4.0 % of the queries to the fallback, against 0.6 % with 0.1 s; the p95 planning time was 59–68 ms against 63–75 ms.
+- **Consequences:**
+  - N is the N of C3. Pure IL with N = 16 reached 90.0, 84.3 and 89.4 % on the validation report scenes of seeds 0, 1 and 2. These are development results, not C3, which is measured on the final test set in phase 5.
+  - The unfinished run `runs/2026-12-07_1542_choice_rrt_connect` (50 queries, no metrics) is an interrupted first start of stage 1 and is not used.
+  - `scripts/evaluate.py` stores `--max-load` with each run from now on.
+
+## 2026-12-07 – The OOD dry run before the end of phase 4
+- **Decision:** before the pull request of phase 4, the owner runs six runs on the OOD development sets (seeds 0–999 of `configs/scenes/ood.yaml` and `configs/scenes/ood_place.yaml`), with the final CVAE of seed 0:
+  - IL-Hybrid with N = 16 and a repair budget of 0.05 s;
+  - IL-Hybrid with N = 16 and a repair budget of 0.1 s;
+  - pure IL with N = 16.
+
+  The configs are `configs/evaluation/ood_size_yaw_dry_run.yaml` and `ood_place_dry_run.yaml`: the step-7 configs of the RRT-Connect runs, with the settings and the models added. The RRT-Connect runs of step 7 (`runs/2026-12-05_1901_evaluation_ood_size_yaw_rrt_connect`, `runs/2026-12-05_1913_evaluation_ood_place_rrt_connect`) are the reference; their success counts are judged on the path, which the change of the check of the trajectory (2026-12-07) did not touch. Their trajectory verdicts are those of the earlier check in time and are not compared, and they store no load average, so their planning times are compared with the dry run only as development times.
+- **Rationale:** decided by the owner on the proposal of 2026-12-07. The final OOD sets are measured once, in phase 5, so the full pipeline of the learned methods is tried on the OOD development sets first. The run also shows how often the smaller budget sends a query to the fallback where the model fails more often.
+- **Alternatives considered:** no dry run; all three seeds.
+- **Consequences:** information only. The results cannot change the choice of N and the repair budget ("The plan of phase 4", item 8); they are reported in `docs/PROGRESS.md` at the end of phase 4.
+
+## 2026-12-08 – The end of phase 4, and how phase 5 judges C1 to C5
+- **Decision:**
+  1. **Phase 4 is done** when the combined review of its last docs is fixed and committed. The owner opens the pull request of `phase-4-il-hybrid` into `main` as ready and merges it with a merge commit after CI is green. In `docs/PROGRESS.md`, C1 to C3 show the development results of the choice as "open; development result", like C4.
+  2. **Phase 5** follows the outline that the session proposed on 2026-12-07, in nine parts:
+     1. preparation;
+     2. the final test;
+     3. the repeat of the timing for C2;
+     4. the final OOD sets;
+     5. C4 on the test split;
+     6. the ablations of N, of the size of the dataset and of the MSE baseline as a pure-IL planner;
+     7. the inference time on CPU and GPU;
+     8. plots and video;
+     9. the report.
+  3. **How C1 to C5 are judged in phase 5** (answers of the owner, recorded before any run of phase 5):
+     1. Every criterion is reported for each of the three model seeds and as their mean. A criterion passes only if it passes for all three model seeds.
+     2. RRT-Connect runs on the final test set with the planner seeds 0, 1 and 2, and on each final OOD set with planner seed 0. C1 and C2 compare each model seed with the mean over the three RRT-Connect seeds: the success rate for C1, the median planning time for C2.
+     3. The runs that time C2 are made twice. C2 passes only if it passes in both.
+     4. The ablation of the size of the dataset trains the CVAE on 5,000 and on 10,000 scenes of the final dataset, three seeds each.
+     5. The coverage of homotopy classes of pure IL and IL-Hybrid is the coverage of their N = 16 candidates on the test split.
+     6. The inference of a model is timed on the GPU with MPS, and on the CPU; the CPU times are the ones compared with RRT-Connect.
+- **Rationale:** decided by the owner on the proposal of 2026-12-07. A pass on all three seeds is as strict as the rule of the choice. RRT-Connect draws random numbers too, so its success and its time are averaged over planner seeds on the set where the criteria are measured.
+- **Alternatives considered:** the mean over the seeds as the verdict; one planner seed for RRT-Connect; the learning-curve models of phase 3, trained on `development_v2`, for the ablation of the size of the dataset.
+- **Consequences:**
+  - Before the runs of phase 5:
+    - the evaluation configs of the final sets get the settings and the models;
+    - a script times the inference;
+    - a summary script computes the verdicts by these rules;
+    - the coverage of the N = 16 candidates is measured by `scripts/evaluate_model.py`, which gets an option for N.
+  - Open, for the owner before the summary script: how C4 pairs the seeds of the CVAE and of the MSE; whether C3 is judged on the rate or on the lower end of its interval; how the rule of all three model seeds applies to C5.
+  - The final test split and the final OOD sets are used for the first time in phase 5 (2026-12-06).

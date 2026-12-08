@@ -38,7 +38,7 @@ movefree/
 ├── pyproject.toml                # dependencies, Ruff, pytest (mujoco==4.0.1, toppra==0.6.3, torch==2.15.0)
 ├── .gitignore
 │
-├── .github/workflows/ci.yml      # Ruff + unit tests on every push and pull request; integration tests on pull requests to main and pushes to main
+├── .github/workflows/ci.yml      # by event: a phase branch Ruff + unit tests on Linux; a draft pull request nothing; a ready pull request, main and a run by hand also macOS and the integration tests
 │
 ├── .claude/
 │   ├── skills/
@@ -68,15 +68,19 @@ movefree/
 │   ├── scenes/train_middle.yaml  # the in-distribution scenes before phase 3, step 7 (box at the middle)
 │   ├── planners/rrt_connect.yaml # RRT-Connect, shortcut, 5 s limit
 │   ├── planners/postprocessing.yaml # the post-processing of every method: spline refits, TOPP-RA gridpoints and margin, limit check
-│   ├── planners/il_hybrid.yaml   # N candidates, repair budget, 5 s limit
+│   ├── planners/il.yaml          # pure IL: the training run and its model, N candidates, one torch thread, 5 s limit
+│   ├── planners/il_hybrid.yaml   # IL-Hybrid: the model and N as pure IL, the repair budget, the search and shortcut of the RRT-Connect baseline for repair and fallback, 5 s limit
 │   ├── training/mse.yaml         # one file per model: dataset and splits, model kind, K, paths per scene, share of the training scenes, seed, device (cpu by default; mps; cuda, untested), network size, learning rate, batch size, epochs, validation (N samples per scene, a pass every n epochs)
 │   ├── training/cvae.yaml        # the same for the CVAE, with its section cvae: latent size, encoder size, weight of the KL term (beta) and its warm-up
+│   ├── training/cvae_wide.yaml   # the CVAE with a wider decoder (phase 3, step 6)
 │   ├── analysis/model.yaml       # analysis of a stored model: level of the Wilson intervals, bins of the smallest distance to the box, the numbers of candidates of the any-of-N sweep
 │   ├── tuning/*.yaml             # tuning runs: a base training config, values fixed in it, a grid of values that are varied, training seeds
 │   ├── analysis/class_spread.yaml # the mean of two expert paths of a scene, within a class and across classes: dataset, splits, K, checker
 │   ├── analysis/overfit.yaml     # overfit check: which model learns how many one-class training scenes by heart, for how many epochs
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
+│   ├── evaluation/choice_validation.yaml # the choice of N and the repair budget: the 700 validation report scenes, the grid of planner settings, the three final CVAE models
+│   ├── evaluation/*.yaml         # the other scene sets: development_v2, the two OOD development sets (with their dry runs of phase 4), the final test set and the two final OOD sets
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
 │   ├── viz/readme_assets.yaml    # the stored runs that the README figures, the animation and the direct-path figure are made from
 │   └── viz/mse_problem.yaml      # the picture of the MSE problem: the rule that chooses its scene (the classes the expert must have found), the opacity of the box and of the robot in it
@@ -86,10 +90,10 @@ movefree/
 │   ├── robots/                   # robot loading from configuration
 │   ├── scenes/                   # scene generator (query first, one box on the direct path), scene encoding (3 slots + mask) and its decoding
 │   ├── collision/                # shared collision checker on a separate MjData (verdicts, and distances by kind: obstacles, floor, the robot itself), reachability proof
-│   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, path resampling, local repair
+│   ├── planning/                 # RRT-Connect, shortcut, prune, the planner with the shared interface, the scene model of a query, path resampling
 │   ├── optim/                    # spline with recheck, TOPP-RA with the dense limit check, the post-processing that all methods share
 │   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time with a record of a passed check in `data/target_checks/`, normalization, tensors), device and seeds; the network, the MSE baseline and the CVAE (encoder, decoder, `loss_terms`, `sample(x, n, seed)`), the one training loop with the selection of the best epoch, the latent noise and the warm-up of the KL weight, the one metrics module (validation of generated paths with the judge of the benchmark: per-sample and any-of-N success, class coverage, length against the expert), the one checkpoint format; the analysis of the paths of a model (failure reasons, distance to the box, rates with Wilson intervals, the deviation from the straight motion, the scenes with a link through the box); reading a finished training run back (`load_trained_run`); the mean of two expert paths, judged within a class and across classes (`average_pairs`); the check of a CVAE for posterior collapse (KL by latent dimension, spread and classes of the samples of a scene), its decoder at the mean of the posterior, the any-of-N success by the number of candidates; the settings and the result table of a tuning run
-│   ├── hybrid/                   # IL-Hybrid planner
+│   ├── hybrid/                   # the learned planners with the shared interface: pure IL (candidates of a trained model, checked shortest first; the model loaded once when the planner is built) and IL-Hybrid (local RRT-Connect repair of the shortest candidate, full RRT-Connect fallback, what a query reports in `details`)
 │   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log and the worker pool
 │   └── viz/                      # scene rendering (goal ghost, paths, paths in class colours, direction marks, camera framing), planning for display, playback, plots (survey plots, deviation of a model against the expert); movefree.mplstyle is the one plot style
 │
@@ -105,7 +109,7 @@ movefree/
 │   ├── render_mse_problem.py     # the picture of the MSE problem from a training run: the path of the baseline through the box next to the expert's paths, in a validation scene chosen by a stored rule, and the plot of the deviation from the straight motion against the expert; writes a run
 │   ├── measure_class_spread.py   # averages every pair of stored expert paths of a scene and judges the mean path, within a homotopy class and across classes, with the distances between the paths; no model; writes a run
 │   ├── check_overfit.py          # trains a model on a few one-class training scenes without selection and validates it on them: a check of the way from the dataset to the judge; writes a run
-│   ├── evaluate.py               # benchmark of one method on one scene set, judged by the evaluation; the verdict on C1–C5 joins with the learned methods
+│   ├── evaluate.py               # benchmark of one method (RRT-Connect, pure IL, IL-Hybrid) on one scene set, judged by the evaluation; a planner setting and a model by name; the load average stored, and a run that does not start above --max-load, which it stores
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/
 │   ├── make_support_chat.py      # builds docs/support-chat.md from PROJECT, PROGRESS, DECISIONS
@@ -113,8 +117,8 @@ movefree/
 │   └── repro_mujoco_box_capsule.py # plain-MuJoCo reproduction of a distance issue, for an upstream report
 │
 ├── tests/
-│   ├── unit/                     # fast tests, run in CI on every push and pull request
-│   ├── integration/              # full pipeline on small scenes, run locally and in CI on pull requests and pushes to main
+│   ├── unit/                     # fast tests, run in CI on every push and on every pull request that is not a draft
+│   ├── integration/              # full pipeline on small scenes, run locally and in CI on ready pull requests to main, pushes to main and runs by hand
 │   └── fixtures/                 # fixed scenes with known collision outcomes, analytic test arm
 │
 ├── third_party/mujoco_menagerie/ # downloaded, not committed; keeps its own LICENSE
@@ -140,8 +144,8 @@ movefree/
 |---|---|
 | Configuration | YAML in `configs/`, loaded with `PyYAML` into typed dataclasses; unknown keys and invalid values raise an error |
 | Code style | PEP 8, Google docstrings, type hints, Ruff (lint + format) |
-| Tests | pytest; unit tests in CI on every push and pull request, integration tests locally and in CI on pull requests and pushes to `main`; collision checker covered by fixtures with known outcomes and by the oracle test; a unit test fails if `docs/support-chat.md` differs from the output of its script; tests that draw need a graphics context and are skipped without one |
-| CI | GitHub Actions: Ruff + unit tests on every push and pull request (ubuntu-latest and macos-15); integration tests on pull requests to `main` and on pushes to `main` (ubuntu-latest, robot model cached); a newer run cancels an older one of the same event on the same ref, but no run on `main` in progress; the pip cache is keyed by the OS version; on Linux the CPU-only build of the pinned torch version is installed and checked |
+| Tests | pytest; unit tests in CI on every push and on every pull request that is not a draft, integration tests locally and in CI on ready pull requests to `main`, pushes to `main` and runs by hand; collision checker covered by fixtures with known outcomes and by the oracle test; a unit test fails if `docs/support-chat.md` differs from the output of its script; tests that draw need a graphics context and are skipped without one |
+| CI | GitHub Actions, by event (`docs/DECISIONS.md`, 2026-12-07): a push to a phase branch runs Ruff + unit tests on ubuntu-latest; a draft pull request runs nothing; a ready pull request, a push to `main` and a run by hand run Ruff + unit tests on ubuntu-latest and macos-15 and the integration tests (ubuntu-latest, robot model cached; of pull requests, those into `main`); a newer run cancels an older one of the same event on the same ref, but no run on `main` in progress; the pip cache is keyed by the OS version; on Linux the CPU-only build of the pinned torch version is installed and checked |
 | Reproducibility | explicit seeds; datasets with manifest and content hash; every run stores config, commit, dataset version and environment; every README figure is generated from stored runs and records them |
 | Plots and pictures | every plot uses the style file `src/movefree/viz/movefree.mplstyle` (LaTeX look without a TeX installation; `text.usetex` optional); rendered scenes take camera, lights and colours from `configs/viz/render.yaml`; figures are saved as PDF and PNG |
 | Shared components | one collision checker, one expert pipeline (also the RRT baseline), one post-processing, one benchmark script |

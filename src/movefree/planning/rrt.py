@@ -42,6 +42,8 @@ class PlanStatus(enum.Enum):
     ITERATION_LIMIT = "iteration_limit"
     INVALID_START = "invalid_start"
     INVALID_GOAL = "invalid_goal"
+    NO_FREE_CANDIDATE = "no_free_candidate"
+    """A learned planner checked all its candidates and none was collision-free."""
 
 
 @dataclass(frozen=True, eq=False)

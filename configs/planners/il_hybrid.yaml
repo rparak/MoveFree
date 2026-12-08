@@ -1,0 +1,32 @@
+# IL-Hybrid: the candidates of a trained model, checked shortest first; a local
+# RRT-Connect repair of the shortest candidate; the full RRT-Connect planner as the
+# fallback (docs/PROJECT.md, "IL-Hybrid"; docs/DECISIONS.md, 2026-12-07).
+# Schema: movefree.config.ILHybridPlannerConfig. Units: rad, s. Paths are relative to
+# the repository root.
+
+# The same limit as for every method; it covers the whole pipeline, fallback included
+# (docs/PROJECT.md, "Compared Methods").
+time_limit: 5.0
+
+# The model: the final CVAE of training seed 0, the model of its selected epoch.
+training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0
+checkpoint: selected
+
+# Candidates N per query, and the time that the local repair of one query may use for
+# all its colliding stretches together, chosen in phase 4 on the validation report
+# scenes by the rule of the owner and fixed for the final evaluation
+# (docs/DECISIONS.md, 2026-12-07, "The choice of N and the repair budget").
+candidates: 16
+repair_budget: 0.05
+
+# PyTorch runs in one thread in every timed run, like the collision checks.
+torch_threads: 1
+
+# The search of the repair and of the fallback, and the shortcut of the fallback: those
+# of the RRT-Connect baseline (configs/planners/rrt_connect.yaml), so that the fallback
+# is that planner. A repaired stretch is pruned, not shortened.
+rrt_connect:
+  max_extension: 0.2
+  max_iterations: 20000
+shortcut:
+  max_iterations: 50
