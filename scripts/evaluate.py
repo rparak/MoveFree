@@ -80,6 +80,7 @@ from movefree.bench.evaluation import (
     summarize_evaluation,
 )
 from movefree.bench.runs import (
+    EXIT_LOADED,
     METRICS_FILE,
     RunError,
     create_run,
@@ -114,8 +115,6 @@ CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 QUERIES_FILE = "queries.jsonl"
 
-EXIT_LOADED = 3
-"""Exit code of a run that did not start because the machine was loaded."""
 LearnedConfig = TypeVar("LearnedConfig", ILPlannerConfig, ILHybridPlannerConfig)
 
 logger = logging.getLogger("evaluate")

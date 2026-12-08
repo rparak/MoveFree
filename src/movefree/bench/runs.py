@@ -27,6 +27,9 @@ CONFIG_FILE = "config.yaml"
 GIT_COMMIT_FILE = "git_commit.txt"
 ENVIRONMENT_FILE = "environment.json"
 METRICS_FILE = "metrics.json"
+EXIT_LOADED = 3
+"""Exit code of a script that does not start a run because the machine is loaded above its limit."""
+
 DATASET_VERSION_FILE = "dataset_version.txt"
 
 # Libraries whose versions can change a result.

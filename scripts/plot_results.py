@@ -65,6 +65,7 @@ from movefree.viz.results import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+RUNS_DIR = REPO_ROOT / "runs"
 QUERIES_FILE = "queries.jsonl"
 REPORT_SCRIPT = "report_final.py"
 # The key of the post-processing among the steps of the config; its time is that of
@@ -298,6 +299,9 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--report", type=Path, required=True, help="run of report_final.py")
     parser.add_argument("--config", type=Path, required=True, help="results figure config")
     parser.add_argument("--name", required=True, help="name of the run, e.g. results_figures")
+    parser.add_argument(
+        "--runs-dir", type=Path, default=RUNS_DIR, help="directory of all runs (default: runs/)"
+    )
     return parser.parse_args(argv)
 
 
@@ -313,8 +317,11 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_arguments(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     report_dir = args.report.resolve()
-    runs_dir = report_dir.parent
+    runs_dir = args.runs_dir.resolve()
     try:
+        # The report and the runs it names are in the folder of all runs, and so is the new run.
+        if report_dir.parent != runs_dir:
+            raise ResultsError(f"{report_dir} is not a run in {runs_dir}")
         config = load_config(args.config, ResultsFiguresConfig)
         tables, mse_models = read_report(report_dir)
         drawn, skipped = figures(tables, mse_models, config, runs_dir)

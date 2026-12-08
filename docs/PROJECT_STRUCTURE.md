@@ -19,6 +19,7 @@ Every piece of information lives in exactly one place. Other files refer to it i
 | Current status and measured results (by criterion ID) | `docs/PROGRESS.md` | support-chat |
 | Parameters (robot, scenes, planners, training, rendering) | `configs/*.yaml` | code, docs |
 | The look of rendered scenes and the colours of plots | `configs/viz/render.yaml` | `movefree.viz`, plots |
+| The colours and the content of the figures of the results | `configs/viz/results.yaml` | `movefree.viz.results`, `scripts/plot_results.py` |
 | The look of plots | `src/movefree/viz/movefree.mplstyle` | `movefree.viz.plots` |
 | README figures and where each came from | `docs/assets/`, **generated** by script, with `assets.json` | README |
 | Context for a new thread | `docs/support-chat.md`, **generated** by script | – |
@@ -85,6 +86,7 @@ movefree/
 │   ├── evaluation/*.yaml         # the other scene sets: development_v2, the two OOD development sets (with their dry runs of phase 4), the final test set, its first 50 scenes for the reproduction check of C5 (b), and the two final OOD sets
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
 │   ├── viz/readme_assets.yaml    # the stored runs that the README figures, the animation and the direct-path figure are made from
+│   ├── viz/results.yaml          # the figures of the results of phase 5 from the final report: the colours of the methods and of the stages of IL-Hybrid, the sets, the steps, the curves along N and the training scenes
 │   └── viz/mse_problem.yaml      # the picture of the MSE problem: the rule that chooses its scene (the classes the expert must have found), the opacity of the box and of the robot in it
 │
 ├── src/movefree/
@@ -97,7 +99,7 @@ movefree/
 │   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time with a record of a passed check in `data/target_checks/`, normalization, tensors), device and seeds; the network, the MSE baseline and the CVAE (encoder, decoder, `loss_terms`, `sample(x, n, seed)`), the one training loop with the selection of the best epoch, the latent noise and the warm-up of the KL weight, the one metrics module (validation of generated paths with the judge of the benchmark: per-sample and any-of-N success, class coverage, length against the expert), the one checkpoint format; the analysis of the paths of a model (failure reasons, distance to the box, rates with Wilson intervals, the deviation from the straight motion, the scenes with a link through the box); reading a finished training run back (`load_trained_run`); the mean of two expert paths, judged within a class and across classes (`average_pairs`); the check of a CVAE for posterior collapse (KL by latent dimension, spread and classes of the samples of a scene), its decoder at the mean of the posterior, the any-of-N success by the number of candidates; the settings and the result table of a tuning run
 │   ├── hybrid/                   # the learned planners with the shared interface: pure IL (candidates of a trained model, checked shortest first; the model loaded once when the planner is built) and IL-Hybrid (local RRT-Connect repair of the shortest candidate, full RRT-Connect fallback, what a query reports in `details`)
 │   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log, the stored paths and trajectories of an evaluation run, the verdicts of the final report, and the worker pool
-│   └── viz/                      # scene rendering (goal ghost, paths, paths in class colours, direction marks, camera framing), planning for display, playback, plots (survey plots, deviation of a model against the expert); movefree.mplstyle is the one plot style
+│   └── viz/                      # scene rendering (goal ghost, paths, paths in class colours, direction marks, camera framing), planning for display, playback, plots (survey plots, deviation of a model against the expert), the figures of the results of phase 5 (results.py); movefree.mplstyle is the one plot style
 │
 ├── scripts/
 │   ├── fetch_models.py           # downloads the UR5e model into third_party/
@@ -115,6 +117,7 @@ movefree/
 │   ├── evaluate_model.py         # judges the samples of a trained model on one split of any dataset (--samples for another N), with the caps of the scenes without an expert path
 │   ├── measure_inference.py      # times the model of a learned setting on the CPU and the GPU, writes a run
 │   ├── report_final.py           # the verdicts on C1 to C5 and the tables of phase 5 from the runs that configs/report/final.yaml names, writes a run with report.md
+│   ├── plot_results.py           # the figures of the results of phase 5 from a run of report_final.py and the runs it names, writes a run
 │   ├── summarize_runs.py         # tables of stored tuning and evaluation runs by setting, with the mean and range over the seeds
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/

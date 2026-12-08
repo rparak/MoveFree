@@ -44,6 +44,7 @@ import numpy as np
 import torch
 
 from movefree.bench.runs import (
+    EXIT_LOADED,
     METRICS_FILE,
     RunError,
     create_run,
@@ -71,8 +72,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 TIMING_CONFIG = CONFIGS_DIR / "analysis" / "inference.yaml"
-EXIT_LOADED = 3
-"""Exit code of a run that did not start because the machine was loaded."""
 _P95 = 95.0
 
 logger = logging.getLogger("measure_inference")

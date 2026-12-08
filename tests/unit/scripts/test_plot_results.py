@@ -83,7 +83,12 @@ def test_figures_are_drawn_from_the_report_and_those_without_runs_left_out(
 ) -> None:
     config = repo_root / "configs" / "viz" / "results.yaml"
 
-    code = script.main(["--report", str(report), "--config", str(config), "--name", "figures"])
+    code = script.main(
+        [
+            *("--report", str(report), "--config", str(config), "--name", "figures"),
+            *("--runs-dir", str(report.parent)),
+        ]
+    )
 
     assert code == 0
     (run_dir,) = report.parent.glob("*_figures")
@@ -136,11 +141,19 @@ def test_a_run_that_is_not_a_report_is_refused_and_nothing_is_written(
     config = repo_root / "configs" / "viz" / "results.yaml"
     before = sorted(report.parent.iterdir())
 
-    other = script.main(
-        ["--report", str(report.parent / "rrt"), "--config", str(config), "--name", "figures"]
-    )
-    (report.parent / "il" / "queries.jsonl").unlink()
-    lost = script.main(["--report", str(report), "--config", str(config), "--name", "figures"])
+    def run(report_dir: Path, runs_dir: Path) -> int:
+        return script.main(
+            [
+                *("--report", str(report_dir), "--config", str(config), "--name", "figures"),
+                *("--runs-dir", str(runs_dir)),
+            ]
+        )
 
-    assert other == 1 and lost == 1
+    other = run(report.parent / "rrt", report.parent)
+    # A report outside the folder of all runs is refused: the figures would be written there.
+    outside = run(report, report.parent / "rrt")
+    (report.parent / "il" / "queries.jsonl").unlink()
+    lost = run(report, report.parent)
+
+    assert other == 1 and outside == 1 and lost == 1
     assert sorted(report.parent.iterdir()) == before

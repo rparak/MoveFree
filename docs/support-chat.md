@@ -34,7 +34,9 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 ### Current phase
 
-Phase 4 – IL-Hybrid: **done on 2026-12-08,** on the branch `phase-4-il-hybrid`, made from `main` at `e81db89`. It reaches `main` through a pull request that the owner opens as ready and merges with a merge commit after CI is green. Its output, a planner with the same interface as RRT-Connect, exists: pure IL and IL-Hybrid, measured by `scripts/evaluate.py`, with N = 16 and a repair budget of 0.05 s chosen on the validation scenes (see "The choice of N and the repair budget" and "The OOD dry run"). Next: phase 5 – Evaluation, not started (see "Next step").
+Phase 5 – Evaluation: **in progress since 2026-12-08,** on the branch `phase-5-evaluation`, made from `main` at `9b1c5e7`. Part 1 of the phase, the preparation, is done (see "Done in the last session"): the paths stored with every evaluation run, the clock-cut flag of every query, the settings and models of the final sets, the dataset-size configs, the coverage of the candidates, the timing of the inference, the final report with the verdicts on C1 to C5 from named runs, and the figures of the results. No run on the final sets has been made yet. Next: the first chain of runs on the final test set (see "Next step").
+
+Phase 4 – IL-Hybrid: **done on 2026-12-08** and merged into `main` by pull request #5 as `9b1c5e7`; CI on `main` passed (run 48005495683). Its output, a planner with the same interface as RRT-Connect, exists: pure IL and IL-Hybrid, measured by `scripts/evaluate.py`, with N = 16 and a repair budget of 0.05 s chosen on the validation scenes (see "The choice of N and the repair budget" and "The OOD dry run").
 
 Phase 3 – IL models: **done on 2026-12-06** and merged into `main` by pull request #4 as `e81db89` on 2026-12-07; CI on `main` passed (run 47765483206). Its output, the trained CVAE and the picture of the MSE problem, exists: the final training of the CVAE and of the MSE baseline on the final dataset (see "The end of phase 3"). The final test split and the final OOD sets stay untouched until phase 5 (`docs/DECISIONS.md`, 2026-12-06).
 
@@ -48,8 +50,8 @@ The history of phase 3: started on 2026-12-02. The work was on the branch `phase
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
 | 3. IL models | done | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through pull request #4, merged by the owner after CI is green. Training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem; the CVAE; the tuning with the defaults after it; step 7, the box along the whole direct motion, with `development_v2`, the OOD development sets and `scripts/evaluate_model.py`; the selection after the KL warm-up on 300 scenes; the learning curve over scenes; the final dataset, the final OOD sets and the final training of both models. All of it reviewed by the reviewer agent |
-| 4. IL-Hybrid | done | branch `phase-4-il-hybrid` from `main` at `e81db89`, to `main` by a pull request after CI is green. Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run; pure IL as a planner (`movefree.hybrid.ILPlanner`); IL-Hybrid (`movefree.hybrid.ILHybridPlanner`); both learned methods in `scripts/evaluate.py` with `configs/evaluation/choice_validation.yaml`; the choice of N = 16 and a repair budget of 0.05 s; the OOD dry run |
-| 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
+| 4. IL-Hybrid | done | merged into `main` by pull request #5 (`9b1c5e7`). Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run; pure IL as a planner (`movefree.hybrid.ILPlanner`); IL-Hybrid (`movefree.hybrid.ILHybridPlanner`); both learned methods in `scripts/evaluate.py` with `configs/evaluation/choice_validation.yaml`; the choice of N = 16 and a repair budget of 0.05 s; the OOD dry run |
+| 5. Evaluation | in progress | branch `phase-5-evaluation` from `main` at `9b1c5e7`. Part 1, the preparation, is done and reviewed; the runs on the final sets (parts 2 to 7) are next. Final result plots and the GIF that compares the three methods stay here |
 
 ### Latest results (criteria in docs/PROJECT.md)
 
@@ -65,16 +67,10 @@ The criteria are measured on the final test set in phase 5; until then a number 
 
 ### Next step
 
-Phase 4 is done. The owner opens the pull request of `phase-4-il-hybrid` into `main` as ready and merges it with a merge commit after CI is green. Phase 5 starts on a new branch from `main` after that.
+Part 2 of phase 5: the first chain of runs, by the owner, from a clean tree at the last commit of part 1: on the final test set RRT-Connect with planner seeds 0, 1 and 2, pure IL (`il_n16`) and IL-Hybrid (`il_hybrid_n16_b0p05`) with the models `s0`, `s1` and `s2`, then the repeat of the timed runs of C2 (RRT-Connect and IL-Hybrid again). After it the session adds the runs to `configs/report/final.yaml`, writes the report and the figures, and reports C1 to C3.
 
-Phase 5 – Evaluation, as proposed by the session on 2026-12-07 and accepted by the owner, with the rules of judging of `docs/DECISIONS.md`, 2026-12-08:
+The plan of phase 5 (accepted by the owner, `docs/DECISIONS.md`, 2026-12-08), parts 2 to 9:
 
-1. **Preparation:**
-   - evaluation configs of the final test set and the two final OOD sets, with the settings and the models;
-   - a script that times the inference on CPU and on GPU (MPS);
-   - a summary script with Wilson intervals and the verdicts on C1 to C5;
-   - the coverage of the homotopy classes of the N = 16 candidates on the test split (owner, 2026-12-08), by `scripts/evaluate_model.py` with an option for N, since `scripts/evaluate.py` measures no coverage;
-   - the plot script.
 2. **The final test set** (1,000 scenes): RRT-Connect with planner seeds 0, 1 and 2; pure IL and IL-Hybrid (N 16, 0.05 s) with the three models.
 3. **The repeat** of the timed runs of C2.
 4. **The final OOD sets:** RRT-Connect with planner seed 0; pure IL and IL-Hybrid with the three models.
@@ -83,17 +79,12 @@ Phase 5 – Evaluation, as proposed by the session on 2026-12-07 and accepted by
    - N = 8, 32 and 64 for pure IL and IL-Hybrid;
    - the CVAE trained on 5,000 and 10,000 scenes of the final dataset, three seeds each;
    - the MSE baseline as a pure-IL planner.
-7. **The inference time** on CPU and GPU.
+7. **The inference time** on CPU and GPU; the session places the reproduction pairs of C5 (b) here too.
 8. **Plots and video.**
 9. **The report:** the verdicts on C1 to C5 with their runs, the README, the combined review.
 
-Open questions for the owner, before the summary script is written: how C4 pairs the seeds of the two models (seed with seed, or each CVAE seed against the mean of the MSE); whether C3 is judged on the rate or on the lower end of its 95 % interval; and how the rule "all three model seeds" applies to C5, which has no model seed.
-
 Parts 2 to 7 are long computations: the session gives the owner the chains with their durations, from a clean tree at a named commit.
 
-Notes of the session, not part of the owner's plan:
-
-- The final test split and the final OOD sets stay untouched until phase 5; their evaluation configs are not run before then.
 - Owner: push each reviewed commit when the session says it is ready.
 
 ### Known issues
@@ -268,3 +259,5 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-08 – Evaluation runs store the paths and the timed trajectories of their queries
 - 2026-12-08 – The settings of the final sets, a planner seed per setting, and the schedule of the dataset-size ablation
 - 2026-12-08 – The coverage of the N = 16 candidates and the timing of the inference
+- 2026-12-08 – The final report: the verdicts from named runs
+- 2026-12-08 – The figures of the results of phase 5

@@ -31,8 +31,8 @@ fit its role before anything is written:
   planner seeds, scenes and judge of the first runs, in other run folders;
 * a run of C4 or of the coverage must be of ``evaluate_model.py`` on the split
   of the roles with its N, with a model of the right kind, and judge the
-  training run of a model of its role in the final test, each once, on one
-  dataset;
+  training run of a model of its role in the final test, each once, on the
+  dataset that the model was trained on, all on one dataset;
 * a run of the inference timing must time the setting of pure IL or of
   IL-Hybrid of the roles with a model of the roles, on the final test;
 * a reproduction pair must be two runs of its method of the settings and the
@@ -417,7 +417,7 @@ def read_model_runs(
 
     Each must be on the split of the roles with N samples, of a model of the
     kind, and judge the training run of one of the models of the role in the
-    final test, each at most once.
+    final test, each at most once, on the dataset that the model was trained on.
 
     Args:
         names: The run folders.
@@ -449,6 +449,11 @@ def read_model_runs(
             )
         if config["training"]["model"] != kind:
             raise ReportError(f"{role}: {name} is of a {config['training']['model']} model")
+        # The test split of the dataset the model was trained on, not one of another set.
+        if config["dataset"]["content_hash"] != config["model"]["trained_on"]["content_hash"]:
+            raise ReportError(
+                f"{role}: {name} judged its model on another dataset than it was trained on"
+            )
         model = training_runs.get(config["training_run"])
         if model is None:
             raise ReportError(
@@ -523,16 +528,6 @@ def criteria(report: FinalReportConfig, runs_dir: Path) -> tuple[dict[str, Any],
     mse = read_model_runs(
         report.c4_mse, runs_dir, roles, final, roles.mse_models, roles.c4_samples, "mse", "C4"
     )
-    datasets = {
-        (config["dataset"]["name"], config["dataset"]["content_hash"])
-        for _, config, _ in [*cvae, *mse]
-    }
-    if len(datasets) > 1:
-        raise ReportError(f"C4: the runs judged the models on different datasets: {datasets}")
-    if len(cvae) == len(roles.models) and len(mse) == len(roles.mse_models):
-        verdicts["C4"] = verdict_c4(_judged_rates(cvae), _judged_rates(mse))
-    else:
-        verdicts["C4"] = _missing(cvae=roles.models, mse=roles.mse_models)
     coverage = read_model_runs(
         report.coverage,
         runs_dir,
@@ -543,6 +538,18 @@ def criteria(report: FinalReportConfig, runs_dir: Path) -> tuple[dict[str, Any],
         "cvae",
         "coverage",
     )
+    datasets = {
+        (config["dataset"]["name"], config["dataset"]["content_hash"])
+        for _, config, _ in [*cvae, *mse, *coverage]
+    }
+    if len(datasets) > 1:
+        raise ReportError(
+            f"C4 and coverage: the runs judged the models on different datasets: {datasets}"
+        )
+    if len(cvae) == len(roles.models) and len(mse) == len(roles.mse_models):
+        verdicts["C4"] = verdict_c4(_judged_rates(cvae), _judged_rates(mse))
+    else:
+        verdicts["C4"] = _missing(cvae=roles.models, mse=roles.mse_models)
     tables["coverage"] = [
         {
             "run": name,

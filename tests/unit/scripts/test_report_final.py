@@ -159,12 +159,14 @@ class Runs:
         samples: int = 8,
         split: str = "test",
         content_hash: str = "h",
+        trained_on: str | None = None,
     ) -> str:
         config = {
             "script": "evaluate_model.py",
             "training_run": f"train_{model}",
             "training": {"model": kind},
             "dataset": {"name": "final", "content_hash": content_hash, "split": split},
+            "model": {"trained_on": {"content_hash": trained_on or content_hash}},
             "samples": samples,
         }
         metrics = {
@@ -369,6 +371,14 @@ def test_runs_of_c4_must_judge_the_models_of_the_roles_once_on_one_dataset(
         script.criteria(runs.report(c4_cvae=twice), runs.runs_dir)
     with pytest.raises(script.ReportError, match="different datasets"):
         script.criteria(runs.report(c4_cvae=[twice[0], other]), runs.runs_dir)
+    # The test split of another set, such as an OOD set, than the models were trained on.
+    ood = runs.judge("ood", "s0", (0.5, 0.6), content_hash="ood", trained_on="h")
+    with pytest.raises(script.ReportError, match="another dataset than it was trained on"):
+        script.criteria(runs.report(c4_cvae=[ood]), runs.runs_dir)
+    # The coverage on another dataset than C4.
+    coverage_other = runs.judge("coverage_other", "s1", (0.5, 0.6), samples=16, content_hash="g")
+    with pytest.raises(script.ReportError, match="different datasets"):
+        script.criteria(runs.report(c4_cvae=[twice[0]], coverage=[coverage_other]), runs.runs_dir)
     coverage = runs.judge("coverage", "s0", (0.5, 0.6), samples=16)
     _, tables = script.criteria(runs.report(coverage=[coverage]), runs.runs_dir)
     assert tables["coverage"][0]["class_coverage"] == {"rate": 0.6}
