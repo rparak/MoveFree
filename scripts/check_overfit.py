@@ -52,7 +52,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from movefree.bench.runs import METRICS_FILE, RunError, create_run, write_json
+from movefree.bench.runs import DATASET_VERSION_FILE, METRICS_FILE, RunError, create_run, write_json
 from movefree.config import (
     CollisionConfig,
     ModelAnalysisConfig,
@@ -85,7 +85,6 @@ CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 DATA_DIR = REPO_ROOT / "data"
 OVERFIT_CONFIG = CONFIGS_DIR / "analysis" / "overfit.yaml"
-DATASET_VERSION_FILE = "dataset_version.txt"
 # The path selection of the check: in a scene of one class, one path.
 ONE_PATH_PER_SCENE = "one_per_class"
 

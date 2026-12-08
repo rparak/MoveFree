@@ -1181,3 +1181,30 @@ Log of project decisions with their rationale. Newest entries at the bottom.
     - the candidates differed by at most 1.0e-6 rad.
 - **Alternatives considered:** a device option for `scripts/evaluate.py`; the coverage through `scripts/evaluate.py`, which has no expert paths.
 - **Consequences:** phase 5 runs `scripts/evaluate_model.py` twice per CVAE model on the test split: with N = 8 for C4 and with N = 16 for the coverage. The MSE models run once, for C4.
+
+## 2026-12-08 – The final report: the verdicts from named runs
+- **Decision:** `scripts/report_final.py` writes the final report from the runs that `configs/report/final.yaml` (`FinalReportConfig`) names by their role:
+  - the final test set by method (RRT-Connect by planner seed, pure IL and IL-Hybrid by model seed);
+  - the repeat of the timed runs;
+  - the final OOD sets;
+  - the runs of `scripts/evaluate_model.py` of C4 (CVAE and MSE seeds) and of the coverage;
+  - the reproduction pairs;
+  - the ablations and the timing of the inference.
+
+  The config is filled as the chains of phase 5 make the runs. Its section `roles` says what every role expects: the evaluation config of the final test, the three settings of RRT-Connect (`rrt_connect_p0..p2`), the settings of pure IL (`il_n16`) and IL-Hybrid (`il_hybrid_n16_b0p05`), the CVAE models `s0..s2` and the MSE models `mse_s0..s2`, N = 8 for C4 and N = 16 for the coverage on the test split, and the reproduction set `configs/evaluation/final_reproduction.yaml`: the first 50 scenes of the final test with its judge, RRT-Connect with planner seed 0, pure IL and IL-Hybrid with the settings above and the model `s0`.
+  1. **Incomplete criteria:** a criterion is judged only when all of its runs are there: C1 needs every RRT-Connect setting and every IL-Hybrid model, C2 also all of the repeat, C3 every pure-IL model, C4 every CVAE and MSE model, C5 a reproduction pair of each of the three methods. Until then it is reported as incomplete and does not pass.
+  2. **The verdicts** are computed by `movefree.bench.report` by the rules of the owner (2026-12-08), each seed by the name of its run. The thresholds are those of `docs/PROJECT.md` (0.99, 5, 0.8), with Wilson intervals at 95 %. C1 and C3 compare the counts as exact fractions, so that a rate on the threshold passes.
+     - C2 uses the median planning time over the timed queries, warm-up left out, of every run.
+     - C4 uses the per-sample success rate and the class coverage of the runs of `scripts/evaluate_model.py` on the scenes with an expert path.
+  3. **The checks of the roles,** before anything is written:
+     - A run of `scripts/evaluate.py` must be of its method and of a setting and model of the roles, each at most once. It must have measured the scenes of the evaluation config of its set with its judge: the stored evaluation config apart from method, planner, planner seed, settings and models, and the stored robot, scene, collision and post-processing configs, must equal those of the config. It must also have measured what its setting and model stand for in that config: the planner config built as `scripts/evaluate.py` builds it (the file of the setting with its N and repair budget and the training run of the model) and the planner seed of the setting.
+     - The repeat of the timed runs are other runs than the first, checked in the same way, so that a complete repeat measures what the first runs did; the lists of settings and models of the evaluation config may grow in between.
+     - A run of C4 or of the coverage must be of `scripts/evaluate_model.py` on the split and with the N of the roles, of a model of the right kind, and judge the training run of one of the CVAE models (or, for the MSE side of C4, of the MSE models) of the roles in the final test, each once, all on one dataset.
+     - A run of the inference timing must time the setting of pure IL or of IL-Hybrid of the roles with a CVAE model of the roles, on the scenes of the final test, with the N of the setting and the training run of the model.
+     - A reproduction pair is two different runs of its method, of a setting of its role and the model of the roles, checked against the reproduction set as above, on the number of scenes of the roles, measuring the same, one pair per method.
+  4. **C5 (a):** every named run is traced. It must be finished, from a clean work tree, at a commit in the history of `HEAD`, and name its seed. Where it uses a model, its training run must be finished, clean, in the history and name its seed and dataset hash; a run of `evaluate_model.py` must also store a dataset hash, and the model it judged must have been trained on the dataset of its training run.
+  5. **C5 (b):** a reproduction pair compares the two runs from the same commit query by query. It compares the verdicts of the judge (success, path valid, over the time limit, and the four verdicts on the trajectory) for all queries, and the stored path and trajectory bit for bit for every query without a clock cut in either run, listing the cut queries.
+  6. **The output:** the run holds the report config, `metrics.json` (the verdicts, the traceability of every run, the reproduction checks, one row per evaluation run, the coverage and the inference timing) and `report.md` (each criterion as pass, fail or incomplete, and the tables).
+- **Rationale:** the rules of the owner for C1 to C5 (2026-12-08). A report config written after the runs names each number's run, which C5 (a) asks for. The roles refuse a run in the wrong place, and an incomplete criterion cannot pass, so that a report written after the first chain shows no premature verdict.
+- **Alternatives considered:** extending `scripts/summarize_runs.py`; finding the runs by their names.
+- **Consequences:** after each chain of phase 5 the session adds its runs to `configs/report/final.yaml` and commits it, and the report is written again.

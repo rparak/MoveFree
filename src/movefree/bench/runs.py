@@ -27,6 +27,7 @@ CONFIG_FILE = "config.yaml"
 GIT_COMMIT_FILE = "git_commit.txt"
 ENVIRONMENT_FILE = "environment.json"
 METRICS_FILE = "metrics.json"
+DATASET_VERSION_FILE = "dataset_version.txt"
 
 # Libraries whose versions can change a result.
 _LIBRARIES = ("movefree", "mujoco", "numpy", "scipy", "toppra", "torch", "PyYAML")
@@ -185,6 +186,24 @@ def _untracked_content(path: Path) -> bytes:
         return hashlib.sha256(path.read_bytes()).digest()
     except OSError as err:
         raise RunError(f"cannot read the untracked file {path}: {err}") from err
+
+
+def commit_is_ancestor(repo_root: Path, commit: str) -> bool:
+    """Tells whether a commit is in the history of the checked-out commit.
+
+    Args:
+        repo_root: Root of the repository.
+        commit: Full hash of the commit.
+
+    Returns:
+        True if the commit is ``HEAD`` or one of its ancestors; False if it is
+        not, if the repository does not hold it, or if git cannot be asked.
+    """
+    try:
+        _git(repo_root, "merge-base", "--is-ancestor", commit, "HEAD")
+    except RunError:
+        return False
+    return True
 
 
 def stored_git_state(run_dir: Path) -> GitState:

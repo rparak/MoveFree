@@ -74,13 +74,15 @@ movefree/
 │   ├── training/cvae.yaml        # the same for the CVAE, with its section cvae: latent size, encoder size, weight of the KL term (beta) and its warm-up
 │   ├── training/cvae_wide.yaml   # the CVAE with a wider decoder (phase 3, step 6)
 │   ├── analysis/model.yaml       # analysis of a stored model: level of the Wilson intervals, bins of the smallest distance to the box, the numbers of candidates of the any-of-N sweep
+│   ├── analysis/inference.yaml   # the timing of the inference: the CPU (one thread) and the GPU (mps)
+│   ├── report/final.yaml         # the final report: the thresholds of C1 to C3 and the runs of phase 5 by their role, added as the runs are made
 │   ├── tuning/*.yaml             # tuning runs: a base training config, values fixed in it, a grid of values that are varied, training seeds
 │   ├── analysis/class_spread.yaml # the mean of two expert paths of a scene, within a class and across classes: dataset, splits, K, checker
 │   ├── analysis/overfit.yaml     # overfit check: which model learns how many one-class training scenes by heart, for how many epochs
 │   ├── datasets/development.yaml # development dataset: scene config, planner seeds, safety margin of the expert (0.02 m), waypoints per target, splits by scene seed
 │   ├── evaluation/development.yaml # benchmark on the 200-scene development test set: method, configs, warm-up queries, tolerances of the judge
 │   ├── evaluation/choice_validation.yaml # the choice of N and the repair budget: the 700 validation report scenes, the grid of planner settings, the three final CVAE models
-│   ├── evaluation/*.yaml         # the other scene sets: development_v2, the two OOD development sets (with their dry runs of phase 4), the final test set and the two final OOD sets
+│   ├── evaluation/*.yaml         # the other scene sets: development_v2, the two OOD development sets (with their dry runs of phase 4), the final test set, its first 50 scenes for the reproduction check of C5 (b), and the two final OOD sets
 │   ├── viz/render.yaml           # rendered scenes: image, camera, lights, palette, floor, path overlay, playback; the colours of plots
 │   ├── viz/readme_assets.yaml    # the stored runs that the README figures, the animation and the direct-path figure are made from
 │   └── viz/mse_problem.yaml      # the picture of the MSE problem: the rule that chooses its scene (the classes the expert must have found), the opacity of the box and of the robot in it
@@ -94,7 +96,7 @@ movefree/
 │   ├── optim/                    # spline with recheck, TOPP-RA with the dense limit check, the post-processing that all methods share
 │   ├── learning/                 # dataset (generation, manifest, loading with a path selection); the data of a training run for both models (target check at load time with a record of a passed check in `data/target_checks/`, normalization, tensors), device and seeds; the network, the MSE baseline and the CVAE (encoder, decoder, `loss_terms`, `sample(x, n, seed)`), the one training loop with the selection of the best epoch, the latent noise and the warm-up of the KL weight, the one metrics module (validation of generated paths with the judge of the benchmark: per-sample and any-of-N success, class coverage, length against the expert), the one checkpoint format; the analysis of the paths of a model (failure reasons, distance to the box, rates with Wilson intervals, the deviation from the straight motion, the scenes with a link through the box); reading a finished training run back (`load_trained_run`); the mean of two expert paths, judged within a class and across classes (`average_pairs`); the check of a CVAE for posterior collapse (KL by latent dimension, spread and classes of the samples of a scene), its decoder at the mean of the posterior, the any-of-N success by the number of candidates; the settings and the result table of a tuning run
 │   ├── hybrid/                   # the learned planners with the shared interface: pure IL (candidates of a trained model, checked shortest first; the model loaded once when the planner is built) and IL-Hybrid (local RRT-Connect repair of the shortest candidate, full RRT-Connect fallback, what a query reports in `details`)
-│   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log, the stored paths and trajectories of an evaluation run, and the worker pool
+│   ├── bench/                    # benchmark with its own judge, metrics, homotopy labels, scene survey, run folders, the resumable query log, the stored paths and trajectories of an evaluation run, the verdicts of the final report, and the worker pool
 │   └── viz/                      # scene rendering (goal ghost, paths, paths in class colours, direction marks, camera framing), planning for display, playback, plots (survey plots, deviation of a model against the expert); movefree.mplstyle is the one plot style
 │
 ├── scripts/
@@ -109,7 +111,11 @@ movefree/
 │   ├── render_mse_problem.py     # the picture of the MSE problem from a training run: the path of the baseline through the box next to the expert's paths, in a validation scene chosen by a stored rule, and the plot of the deviation from the straight motion against the expert; writes a run
 │   ├── measure_class_spread.py   # averages every pair of stored expert paths of a scene and judges the mean path, within a homotopy class and across classes, with the distances between the paths; no model; writes a run
 │   ├── check_overfit.py          # trains a model on a few one-class training scenes without selection and validates it on them: a check of the way from the dataset to the judge; writes a run
-│   ├── evaluate.py               # benchmark of one method (RRT-Connect, pure IL, IL-Hybrid) on one scene set, judged by the evaluation; a planner setting and a model by name; the load average stored, and a run that does not start above --max-load, which it stores
+│   ├── evaluate.py               # benchmark of one method (RRT-Connect, pure IL, IL-Hybrid) on one scene set, judged by the evaluation; a planner setting and a model by name; the load average stored, and a run that does not start above --max-load, which it stores; the paths and timed trajectories in paths.npz
+│   ├── evaluate_model.py         # judges the samples of a trained model on one split of any dataset (--samples for another N), with the caps of the scenes without an expert path
+│   ├── measure_inference.py      # times the model of a learned setting on the CPU and the GPU, writes a run
+│   ├── report_final.py           # the verdicts on C1 to C5 and the tables of phase 5 from the runs that configs/report/final.yaml names, writes a run with report.md
+│   ├── summarize_runs.py         # tables of stored tuning and evaluation runs by setting, with the mean and range over the seeds
 │   ├── replay.py                 # renders scenes with the spline and the timed trajectory: images or frames into a run, or a viewer window (mjpython on macOS); --direct-path checks the scene generator, --survey-run adds images to a survey
 │   ├── make_readme_assets.py     # regenerates the README figures, the animation and the direct-path figure from stored runs into docs/assets/
 │   ├── make_support_chat.py      # builds docs/support-chat.md from PROJECT, PROGRESS, DECISIONS

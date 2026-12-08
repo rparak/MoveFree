@@ -1,0 +1,35 @@
+# The final report of phase 5: the verdicts on C1 to C5 and the tables, from the runs
+# that it names by their role (owner, docs/DECISIONS.md, 2026-12-08). The runs are
+# added here as the chains of phase 5 make them; a criterion whose runs are not all
+# there is reported as incomplete and cannot pass.
+# Schema: movefree.config.FinalReportConfig. Runs are folder names under runs/; the
+# evaluation configs are relative to configs/.
+# Run by: python scripts/report_final.py --config configs/report/final.yaml
+#   --name final_report
+
+# docs/PROJECT.md, "Success Criteria": C1 at least 99 % of the success rate of
+# RRT-Connect, C2 a median planning time at least 5 times lower, C3 at least 80 %;
+# the rates with Wilson intervals at 95 %, as every rate of the project.
+criteria:
+  c1_share: 0.99
+  c2_speedup: 5.0
+  c3_rate: 0.8
+  confidence_level: 0.95
+
+# What the runs of every role must be (owner, docs/DECISIONS.md, 2026-12-08):
+# RRT-Connect with the planner seeds 0, 1 and 2, the chosen settings of the learned
+# methods with the three final CVAE models, C4 against the three final MSE models with
+# the N of the validation (8) and the coverage with the N of the planners (16) on the
+# test split, reproduction on the first 50 scenes of the final test.
+roles:
+  final_test: evaluation/final_test.yaml
+  rrt_connect: [rrt_connect_p0, rrt_connect_p1, rrt_connect_p2]
+  il: il_n16
+  il_hybrid: il_hybrid_n16_b0p05
+  models: [s0, s1, s2]
+  mse_models: [mse_s0, mse_s1, mse_s2]
+  c4_samples: 8
+  coverage_samples: 16
+  split: test
+  reproduction: evaluation/final_reproduction.yaml
+  reproduction_scenes: 50

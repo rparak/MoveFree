@@ -66,7 +66,14 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from movefree.bench.runs import METRICS_FILE, RunError, create_run, git_state, write_json
+from movefree.bench.runs import (
+    DATASET_VERSION_FILE,
+    METRICS_FILE,
+    RunError,
+    create_run,
+    git_state,
+    write_json,
+)
 from movefree.config import CollisionConfig, RobotConfig, TrainingConfig, load_config, to_data
 from movefree.learning import (
     TARGET_CHECKS_DIR,
@@ -90,7 +97,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 DATA_DIR = REPO_ROOT / "data"
-DATASET_VERSION_FILE = "dataset_version.txt"
 CHECKPOINT_FILE = "checkpoint.pt"
 LAST_CHECKPOINT_FILE = "checkpoint_last.pt"
 
