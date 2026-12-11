@@ -8,10 +8,14 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import matplotlib.image as mpl_image
+import numpy as np
 import pytest
 import yaml
+from matplotlib.colors import to_hex
 
 from movefree.learning import rate_with_interval
+from movefree.viz.plots import plot_style
 
 
 @pytest.fixture(scope="module")
@@ -100,8 +104,28 @@ def test_figures_are_drawn_from_the_report_and_those_without_runs_left_out(
         "stages",
         "candidates",
     }
+    assert metrics["styles"] == ["light", "dark"]
     for name in metrics["figures"]:
-        assert (run_dir / f"{name}.pdf").is_file() and (run_dir / f"{name}.png").is_file()
+        files = [f"{name}.pdf", f"{name}.png", f"{name}_dark.pdf", f"{name}_dark.png"]
+        assert metrics["figures"][name]["files"] == files
+        assert all((run_dir / file).is_file() for file in files)
+        # The same figure on the background of its style.
+        light = mpl_image.imread(run_dir / f"{name}.png")
+        dark = mpl_image.imread(run_dir / f"{name}_dark.png")
+        assert light.shape == dark.shape
+        assert light[0, 0, :3] == pytest.approx([1.0, 1.0, 1.0])
+        assert dark[0, 0, :3] == pytest.approx([0x0B / 255, 0x0F / 255, 0x17 / 255], abs=1e-3)
+
+    def has_color(image: Path, color: str) -> bool:
+        pixels = np.round(255 * mpl_image.imread(image)[..., :3]).astype(int)
+        wanted = [int(color[i : i + 2], 16) for i in (1, 3, 5)]
+        return bool(np.all(pixels == wanted, axis=-1).any())
+
+    # The stages take the ramp of their style: the fallback of each ramp.
+    assert has_color(run_dir / "stages.png", "#005446")
+    assert not has_color(run_dir / "stages.png", "#a3ead4")
+    assert has_color(run_dir / "stages_dark.png", "#a3ead4")
+    assert not has_color(run_dir / "stages_dark.png", "#005446")
     # The OOD sets and the dataset-size table are not in the report yet.
     assert metrics["skipped"] == {"training_scenes": "no table dataset_size"}
     assert metrics["figures"]["stages"]["runs"] == ["hybrid"]
@@ -133,6 +157,27 @@ def test_the_numbers_of_the_figures_come_from_the_runs(
     points = dict(script.curve_points(rows, "training_scene_fraction", 100.0))
     assert [point.x for point in points["il"]] == [100.0, 100.0]
     assert [point.median_time for point in points["il_hybrid"]] == [0.01]
+
+
+def test_stages_take_the_ramp_of_their_style(
+    script: ModuleType, report: Path, repo_root: Path
+) -> None:
+    config = script.load_config(
+        repo_root / "configs" / "viz" / "results.yaml", script.ResultsFiguresConfig
+    )
+    tables, mse_models = script.read_report(report)
+    drawn, _ = script.figures(tables, mse_models, config, report.parent)
+    draw, _ = drawn["stages"]
+
+    def colours(dark: bool) -> set[str]:
+        with plot_style(dark=dark):
+            figure = draw(dark)
+        return {to_hex(patch.get_facecolor()) for panel in figure.axes for patch in panel.patches}
+
+    light_ramp = {config.stages.check, config.stages.repair, config.stages.fallback}
+    dark_ramp = {config.dark_stages.check, config.dark_stages.repair, config.dark_stages.fallback}
+    assert light_ramp <= colours(False) and not dark_ramp & colours(False)
+    assert dark_ramp <= colours(True) and not light_ramp & colours(True)
 
 
 def test_a_run_that_is_not_a_report_is_refused_and_nothing_is_written(

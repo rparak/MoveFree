@@ -57,6 +57,7 @@ from movefree.config.training import (
 )
 from movefree.config.viz import (
     CURVE_COLUMNS,
+    PLOT_STYLES,
     CameraConfig,
     CurveFigure,
     FloorConfig,
@@ -86,6 +87,7 @@ from movefree.config.viz import (
 
 __all__ = [
     "CURVE_COLUMNS",
+    "PLOT_STYLES",
     "LEARNED_METHODS",
     "MAX_OBSTACLES",
     "METHODS",

@@ -8,10 +8,11 @@ the asset shows.
 
 Assets today:
 
-* ``survey_passage_shares``: the shares of the homotopy classes among the
-  paths of the training and the OOD scene survey;
-* ``survey_distinct_classes``: the number of scenes whose paths fall into 0,
-  1, 2, ... different classes, for the same two surveys;
+* ``survey_passage_shares``, if the config names surveys for it: the shares
+  of the homotopy classes among the paths of the training and the OOD scene
+  survey;
+* ``survey_distinct_classes``, with the same surveys: the number of scenes
+  whose paths fall into 0, 1, 2, ... different classes;
 * ``motion``, if the config names a run for it: an animated picture (GIF) of
   one planned motion, made from the frames of a run of ``scripts/replay.py
   --mode frames``. It plays in real time, holds its last frame and starts
@@ -23,18 +24,22 @@ Assets today:
   stands still does not flicker. The record of the assets says how far the
   colours are from those of the frames;
 * ``results_<figure>``, if the config names a run for it: the figures of the
-  results, copied as they are from a run of ``scripts/plot_results.py``;
+  results, copied as they are from a run of ``scripts/plot_results.py``, as
+  PNG images in every style that the run drew them in (``results_<figure>.png``
+  and ``results_<figure>_dark.png``);
 * ``training_history``, if the config names runs for it: the loss and the
   validation any-of-N rate over the epochs of a CVAE and an MSE model, with
-  the selected epoch;
+  the selected epoch, as a PNG image in every style of the config;
 * ``methods``, if the config names clips for it: the three methods side by
   side on the same scenes, as a GIF and as an H.264 video (MP4), made from
   frames runs of ``scripts/replay.py --mode frames --evaluation-run``, with
   the title of each clip and, above each panel, the method and the outcome
   that its evaluation run recorded. The video needs ffmpeg on the PATH.
 
-Each figure is written as a vector file (PDF) and as a PNG image, in the plot
-style of the project (``movefree.viz.plots``). ``--usetex`` sets the text with
+The survey figures are written as a vector file (PDF) and as a PNG image, the
+other figures as PNG images, in the plot style of the project
+(``movefree.viz.plots``): the light style, and the dark one as ``<figure>_dark``.
+An asset that the config no longer asks for is removed. ``--usetex`` sets the text with
 a real LaTeX installation; by default none is needed. The GIFs are written
 with Pillow, the video with ffmpeg.
 
@@ -78,12 +83,16 @@ from movefree.config import (
     load_config,
 )
 from movefree.viz.plots import (
+    FORMATS,
+    RASTER_FORMAT,
+    STYLES,
     PlotStyleError,
     figure_files,
     plot_distinct_classes,
     plot_passage_shares,
     plot_style,
     save_figure,
+    variant_stem,
 )
 from movefree.viz.results import TrainingHistory, plot_training_history
 
@@ -131,7 +140,10 @@ TRAINING = "training_history"
 METHODS_ANIMATION = "methods"
 METHODS_GIF = "methods.gif"
 METHODS_VIDEO = "methods.mp4"
-FIGURE_SUFFIXES = (".pdf", ".png")
+FIGURE_SUFFIXES = tuple(f".{suffix}" for suffix in FORMATS)
+# The two styles of a figure. A run of plot_results.py from before the dark style names
+# no styles; its figures are those of the light style.
+LIGHT, DARK = STYLES
 # The names of the stages at which IL-Hybrid ends a query, in the labels of the animation.
 STAGE_WORDS = {"check": "candidate passed", "repair": "repaired", "fallback": "fell back"}
 # Below this planning time a label shows a tenth of a millisecond [ms].
@@ -595,8 +607,9 @@ def read_result_figures(
 
     Returns:
         Every file that is copied with the name it gets in the assets
-        (``results_<figure>.pdf`` and ``.png``), what the figures show (the
-        report run and the runs of every figure) and the provenance of the run.
+        (``results_<figure>.png`` and, if the run drew the dark style,
+        ``results_<figure>_dark.png``), what the figures show (the report run,
+        the styles and the runs of every figure) and the provenance of the run.
 
     Raises:
         AssetError: If the run is not a finished run of the script, or lacks a figure.
@@ -606,15 +619,25 @@ def read_result_figures(
     drawn = metrics.get("figures") if isinstance(metrics, dict) else None
     if not isinstance(drawn, dict):
         raise AssetError(f"{run_dir} does not list its figures")
-    files, shown = [], {"report_run": config.get("report_run"), "figures": {}}
+    styles = metrics.get("styles", [LIGHT])
+    if (
+        not isinstance(styles, list)
+        or not styles
+        or not all(isinstance(style, str) and style in STYLES for style in styles)
+        or len(set(styles)) != len(styles)
+    ):
+        raise AssetError(f"{run_dir} must name styles among {STYLES}, none twice, got {styles}")
+    files = []
+    shown = {"report_run": config.get("report_run"), "styles": styles, "figures": {}}
     for figure in results.figures:
         if figure not in drawn:
             raise AssetError(f"{run_dir} did not draw the figure {figure}")
-        for suffix in FIGURE_SUFFIXES:
-            source = run_dir / f"{figure}{suffix}"
+        for style in styles:
+            source = variant_stem(run_dir / figure, style).with_suffix(f".{RASTER_FORMAT}")
             if not source.is_file():
                 raise AssetError(f"{run_dir} has no {source.name}")
-            files.append((source, f"{RESULTS_PREFIX}{figure}{suffix}"))
+            name = variant_stem(Path(f"{RESULTS_PREFIX}{figure}"), style).name
+            files.append((source, f"{name}.{RASTER_FORMAT}"))
         shown["figures"][figure] = drawn[figure]
     return files, shown, provenance
 
@@ -1083,25 +1106,31 @@ def main(argv: list[str] | None = None) -> int:
         assets = load_config(args.config, ReadmeAssetsConfig)
         palette = load_config(args.render, RenderConfig).plots
         shares, classes, sources = [], [], []
+        surveys = assets.survey_plots
         for title, run in (
-            (TRAIN_TITLE, assets.survey_plots.train_run),
-            (OOD_TITLE, assets.survey_plots.ood_run),
+            ()
+            if surveys is None
+            else ((TRAIN_TITLE, surveys.train_run), (OOD_TITLE, surveys.ood_run))
         ):
             metrics, provenance = read_survey(args.runs_dir, run)
             run_shares, run_classes = survey_data(run, metrics)
             shares.append((title, run_shares))
             classes.append((title, run_classes))
             sources.append(provenance)
-        shown = {
-            PASSAGE_SHARES: {
-                title: {passage.value: share for passage, share in values.items()}
-                for title, values in shares
-            },
-            DISTINCT_CLASSES: {
-                title: {str(number): values[number] for number in sorted(values)}
-                for title, values in classes
-            },
-        }
+        shown = (
+            {}
+            if surveys is None
+            else {
+                PASSAGE_SHARES: {
+                    title: {passage.value: share for passage, share in values.items()}
+                    for title, values in shares
+                },
+                DISTINCT_CLASSES: {
+                    title: {str(number): values[number] for number in sorted(values)}
+                    for title, values in classes
+                },
+            }
+        )
         record = {
             "assets": {
                 stem: {
@@ -1164,7 +1193,10 @@ def main(argv: list[str] | None = None) -> int:
                     args.runs_dir, assets.training
                 )
                 record["assets"][TRAINING] = {
-                    "files": [f"{TRAINING}{suffix}" for suffix in FIGURE_SUFFIXES],
+                    "files": [
+                        f"{variant_stem(Path(TRAINING), style).name}.{RASTER_FORMAT}"
+                        for style in assets.training.styles
+                    ],
                     "runs": training_sources,
                     "data": training_data,
                 }
@@ -1177,18 +1209,22 @@ def main(argv: list[str] | None = None) -> int:
             record_draft.write_text(
                 json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8"
             )
-            with plot_style(usetex=args.usetex):
-                for stem, figure_of_stem in (
-                    (PASSAGE_SHARES, plot_passage_shares(shares, palette)),
-                    (DISTINCT_CLASSES, plot_distinct_classes(classes, palette)),
-                ):
-                    files = save_figure(figure_of_stem, args.assets_dir / stem)
-                    logger.info("wrote %s", ", ".join(str(file) for file in files))
-                if histories is not None:
+            if surveys is not None:
+                with plot_style(usetex=args.usetex):
+                    for stem, figure_of_stem in (
+                        (PASSAGE_SHARES, plot_passage_shares(shares, palette)),
+                        (DISTINCT_CLASSES, plot_distinct_classes(classes, palette)),
+                    ):
+                        files = save_figure(figure_of_stem, args.assets_dir / stem)
+                        logger.info("wrote %s", ", ".join(str(file) for file in files))
+            for style in () if histories is None else assets.training.styles:
+                with plot_style(usetex=args.usetex, dark=style == DARK):
                     files = save_figure(
-                        plot_training_history(histories), args.assets_dir / TRAINING
+                        plot_training_history(histories),
+                        variant_stem(args.assets_dir / TRAINING, style),
+                        formats=(RASTER_FORMAT,),
                     )
-                    logger.info("wrote %s", ", ".join(str(file) for file in files))
+                logger.info("wrote %s", ", ".join(str(file) for file in files))
             if assets.motion is not None:
                 os.replace(motion_draft, motion_file)
                 logger.info("wrote %s", motion_file)
@@ -1205,14 +1241,25 @@ def main(argv: list[str] | None = None) -> int:
             kept = {place.name for _, place in staged}
             if histories is not None:
                 kept |= set(record["assets"][TRAINING]["files"])
+            if surveys is not None:
+                kept |= {
+                    file.name
+                    for stem in (PASSAGE_SHARES, DISTINCT_CLASSES)
+                    for file in figure_files(args.assets_dir / stem)
+                }
             stale = [
                 *args.assets_dir.glob(f"{RESULTS_PREFIX}*"),
-                *(args.assets_dir / f"{TRAINING}{suffix}" for suffix in FIGURE_SUFFIXES),
+                *(
+                    variant_stem(args.assets_dir / stem, style).with_suffix(suffix)
+                    for stem in (TRAINING, PASSAGE_SHARES, DISTINCT_CLASSES)
+                    for style in STYLES
+                    for suffix in FIGURE_SUFFIXES
+                ),
                 args.assets_dir / METHODS_GIF,
                 args.assets_dir / METHODS_VIDEO,
             ]
             for file in stale:
-                if file.name not in kept and file.exists():
+                if file.name not in kept and file.is_file():
                     file.unlink()
                     logger.info("removed %s, which the config no longer asks for", file)
             os.replace(record_draft, provenance_file)

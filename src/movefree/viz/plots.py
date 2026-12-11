@@ -3,7 +3,9 @@
 Every plot of the project is drawn inside ``plot_style``, which applies
 ``movefree.mplstyle``: Computer Modern for text and math from the fonts that
 matplotlib ships, so no TeX installation is needed and plots are the same in
-CI. ``plot_style(usetex=True)`` uses a real LaTeX installation instead.
+CI. ``plot_style(usetex=True)`` uses a real LaTeX installation instead, and
+``plot_style(dark=True)`` adds ``movefree_dark.mplstyle``: the background of the
+rendered scenes with light text, for the dark variant of a figure.
 
 Figures are made without ``pyplot`` and need no display. The colours of the
 homotopy classes and the neutral colours come from the plot palette of the
@@ -25,10 +27,19 @@ from matplotlib.container import BarContainer
 from matplotlib.figure import Figure
 
 from movefree.bench.homotopy import Passage
-from movefree.config import PlotPaletteConfig
+from movefree.config import PLOT_STYLES, PlotPaletteConfig
 
 STYLE_FILE = Path(__file__).with_name("movefree.mplstyle")
-"""The one matplotlib style file of the project."""
+"""The matplotlib style file of the project."""
+
+DARK_STYLE_FILE = Path(__file__).with_name("movefree_dark.mplstyle")
+"""What the dark variant of a figure changes on top of ``STYLE_FILE``."""
+
+STYLES = PLOT_STYLES
+"""The variants of a figure: the light style, and the dark one on top of it."""
+
+DARK_SUFFIX = "_dark"
+"""Added to the name of the files of the dark variant of a figure."""
 
 VECTOR_FORMAT = "pdf"
 RASTER_FORMAT = "png"
@@ -52,7 +63,7 @@ class PlotStyleError(RuntimeError):
 
 
 @contextlib.contextmanager
-def plot_style(*, usetex: bool = False) -> Iterator[None]:
+def plot_style(*, usetex: bool = False, dark: bool = False) -> Iterator[None]:
     """Applies the plot style of the project for the duration of a ``with`` block.
 
     Figures must be created and saved inside the block.
@@ -60,6 +71,8 @@ def plot_style(*, usetex: bool = False) -> Iterator[None]:
     Args:
         usetex: Set text with a real LaTeX installation instead of the fonts
             that matplotlib ships. Off by default, so that plots need no TeX.
+        dark: Draw the dark variant: the light style with
+            ``movefree_dark.mplstyle`` on top of it.
 
     Raises:
         PlotStyleError: If ``usetex`` is set and no ``latex`` program is found.
@@ -69,8 +82,27 @@ def plot_style(*, usetex: bool = False) -> Iterator[None]:
             "usetex needs a LaTeX installation, but no `latex` program was found; "
             "plot without it, the default style needs no TeX"
         )
-    with style.context([str(STYLE_FILE), {"text.usetex": usetex}]):
+    files = [str(STYLE_FILE), *([str(DARK_STYLE_FILE)] if dark else [])]
+    with style.context([*files, {"text.usetex": usetex}]):
         yield
+
+
+def variant_stem(stem: Path, variant: str) -> Path:
+    """The path of the files of one variant of a figure, without their suffix.
+
+    Args:
+        stem: Path of the files of the light variant, without their suffix.
+        variant: One of ``STYLES``.
+
+    Returns:
+        ``stem`` for the light variant, ``<stem>_dark`` for the dark one.
+
+    Raises:
+        ValueError: If the variant is not one of ``STYLES``.
+    """
+    if variant not in STYLES:
+        raise ValueError(f"a figure comes in the styles {STYLES}, got {variant!r}")
+    return stem if variant == STYLES[0] else stem.with_name(f"{stem.name}{DARK_SUFFIX}")
 
 
 def new_figure(*, height: float | None = None) -> Figure:
@@ -88,34 +120,49 @@ def new_figure(*, height: float | None = None) -> Figure:
     return figure
 
 
-def figure_files(stem: Path) -> list[Path]:
+FORMATS = (VECTOR_FORMAT, RASTER_FORMAT)
+"""The files of a figure by default: a vector file and an image."""
+
+# What is left out of the files, so that the same figure gives the same files.
+_NO_STAMP = {VECTOR_FORMAT: {"CreationDate": None}, RASTER_FORMAT: {"Software": None}}
+
+
+def figure_files(stem: Path, formats: Sequence[str] = FORMATS) -> list[Path]:
     """The files that ``save_figure`` writes for a figure.
 
     Args:
         stem: Path of the files without their suffix.
+        formats: The formats, among ``FORMATS``.
 
     Returns:
-        The vector file ``<stem>.pdf`` and the image ``<stem>.png``.
+        ``<stem>.<format>`` for every format, in their order.
     """
-    return [stem.with_name(f"{stem.name}.{suffix}") for suffix in (VECTOR_FORMAT, RASTER_FORMAT)]
+    return [stem.with_name(f"{stem.name}.{suffix}") for suffix in formats]
 
 
-def save_figure(figure: Figure, stem: Path) -> list[Path]:
-    """Saves a figure as a vector file and as a PNG image.
+def save_figure(figure: Figure, stem: Path, formats: Sequence[str] = FORMATS) -> list[Path]:
+    """Saves a figure as a vector file and as a PNG image, or in the formats given.
 
     The files hold no creation date, so the same figure gives the same files.
 
     Args:
         figure: The figure.
         stem: Path of the files without their suffix; the directory must exist.
+        formats: The formats, among ``FORMATS``.
 
     Returns:
-        The two files, as ``figure_files`` names them.
+        The files, as ``figure_files`` names them.
+
+    Raises:
+        ValueError: If a format is not one of ``FORMATS``.
     """
-    vector, raster = figure_files(stem)
-    figure.savefig(vector, format=VECTOR_FORMAT, metadata={"CreationDate": None})
-    figure.savefig(raster, format=RASTER_FORMAT, metadata={"Software": None})
-    return [vector, raster]
+    unknown = [suffix for suffix in formats if suffix not in FORMATS]
+    if unknown or not formats:
+        raise ValueError(f"a figure is saved in some of {FORMATS}, got {list(formats)}")
+    files = figure_files(stem, formats)
+    for suffix, file in zip(formats, files, strict=True):
+        figure.savefig(file, format=suffix, metadata=_NO_STAMP[suffix])
+    return files
 
 
 def plot_passage_shares(

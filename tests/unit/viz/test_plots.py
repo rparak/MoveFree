@@ -20,6 +20,7 @@ from movefree.viz.plots import (
     plot_passage_shares,
     plot_style,
     save_figure,
+    variant_stem,
 )
 
 TRAIN = {Passage.LEFT: 0.34, Passage.RIGHT: 0.36, Passage.OVER: 0.24, Passage.UNDER: 0.06}
@@ -192,12 +193,86 @@ def test_figure_is_saved_as_a_vector_file_and_an_image(
     assert files[0][1].read_bytes().startswith(b"\x89PNG")
     # The README width of the style, at its resolution.
     image = matplotlib.image.imread(files[0][1])
-    assert image.shape[:2] == (540, 1300)
+    assert image.shape[:2] == (675, 1600)
     # The same figure gives the same files: no date inside.
     for first, second in zip(*files, strict=True):
         assert first.read_bytes() == second.read_bytes()
 
 
+def test_figure_can_be_saved_as_an_image_alone(palette: PlotPaletteConfig, tmp_path: Path) -> None:
+    with plot_style():
+        figure = plot_passage_shares([("Training scenes", TRAIN)], palette)
+        files = save_figure(figure, tmp_path / "shares", formats=(plots.RASTER_FORMAT,))
+
+    assert files == [tmp_path / "shares.png"]
+    assert [file.name for file in tmp_path.iterdir()] == ["shares.png"]
+
+
+@pytest.mark.parametrize("formats", [(), ("svg",), ("png", "jpg")])
+def test_figure_is_not_saved_in_an_unknown_format(
+    formats: tuple[str, ...], palette: PlotPaletteConfig, tmp_path: Path
+) -> None:
+    with plot_style():
+        figure = plot_passage_shares([("Training scenes", TRAIN)], palette)
+        with pytest.raises(ValueError, match="saved in some of"):
+            save_figure(figure, tmp_path / "shares", formats=formats)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_dark_style_changes_the_colours_only_and_is_undone_afterwards() -> None:
+    before = dict(matplotlib.rcParams)
+    with plot_style():
+        light = dict(matplotlib.rcParams)
+
+    with plot_style(dark=True):
+        dark = dict(matplotlib.rcParams)
+        assert to_hex(matplotlib.rcParams["figure.facecolor"]) == "#0b0f17"
+        assert to_hex(matplotlib.rcParams["savefig.facecolor"]) == "#0b0f17"
+        assert to_hex(matplotlib.rcParams["axes.facecolor"]) == "#0b0f17"
+        assert to_hex(matplotlib.rcParams["text.color"]) == "#e6e9ef"
+        assert to_hex(matplotlib.rcParams["axes.edgecolor"]) == "#8a93a3"
+        assert matplotlib.rcParams["axes.grid"] is False
+
+    assert dict(matplotlib.rcParams) == before
+    changed = {key for key in light if light[key] != dark[key]}
+    # Fonts, sizes, lines and the colour cycle are those of the light style.
+    assert changed
+    assert all("color" in key or key == "axes.grid" for key in changed), changed
+    assert light["axes.grid"] is True
+
+
+def test_dark_text_and_axes_stand_out_from_the_dark_background() -> None:
+    def luminance(color: str) -> float:
+        channels = [
+            value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+            for value in matplotlib.colors.to_rgb(color)
+        ]
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+    def contrast(first: str, second: str) -> float:
+        high, low = sorted((luminance(first), luminance(second)), reverse=True)
+        return (high + 0.05) / (low + 0.05)
+
+    with plot_style(dark=True):
+        background = matplotlib.rcParams["axes.facecolor"]
+        assert contrast(matplotlib.rcParams["text.color"], background) >= 7.0
+        assert contrast(matplotlib.rcParams["xtick.labelcolor"], background) >= 7.0
+        assert contrast(matplotlib.rcParams["axes.edgecolor"], background) >= 3.0
+        assert contrast(matplotlib.rcParams["ytick.color"], background) >= 3.0
+
+
+def test_variant_of_a_figure_names_its_files(tmp_path: Path) -> None:
+    stem = tmp_path / "results_success"
+
+    assert variant_stem(stem, "light") == stem
+    assert variant_stem(stem, "dark") == tmp_path / "results_success_dark"
+    with pytest.raises(ValueError, match="styles"):
+        variant_stem(stem, "sepia")
+
+
 def test_style_file_is_the_one_next_to_the_module() -> None:
     assert plots.STYLE_FILE.name == "movefree.mplstyle"
     assert plots.STYLE_FILE.is_file()
+    assert plots.DARK_STYLE_FILE.name == "movefree_dark.mplstyle"
+    assert plots.DARK_STYLE_FILE.is_file()

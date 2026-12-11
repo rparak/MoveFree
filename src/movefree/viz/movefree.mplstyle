@@ -5,8 +5,9 @@
 # "cm" mathtext set), so plots are the same on every machine and in CI.
 # plot_style(usetex=True) switches to real LaTeX instead.
 #
-# Sizes are in points at the figure width of a README column: a figure 6.5 in
-# wide is shown about 850 px wide on GitHub, where 10 pt text stays readable.
+# Sizes are in points at the figure width of a README column: a figure 6.4 in
+# wide is shown about 830 px wide on GitHub, where 10 pt text stays readable.
+# Its image is 1600 px wide (6.4 in at 250 dpi), twice the width it is shown at.
 
 # Text
 font.family: serif
@@ -19,12 +20,12 @@ axes.formatter.use_mathtext: True
 text.usetex: False
 
 # Figure
-figure.figsize: 6.5, 2.7
+figure.figsize: 6.4, 2.7
 figure.facecolor: white
 figure.dpi: 100
 figure.constrained_layout.use: True
 savefig.facecolor: white
-savefig.dpi: 200
+savefig.dpi: 250
 savefig.bbox: standard
 # Vector files carry their fonts (PDF) or the outlines of the text (SVG), so they
 # look the same where the fonts are not installed.

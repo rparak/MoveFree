@@ -883,26 +883,35 @@ def test_figures_of_the_results_are_copied_from_their_run_byte_for_byte(
         runs_dir,
         FIGURES_RUN,
         {"script": "plot_results.py", "report_run": "2026-01-01_0004_final_report"},
-        {"figures": {"success": {"runs": ["a", "b"]}, "stages": {"runs": ["b"]}}},
+        {
+            "styles": ["light", "dark"],
+            "figures": {"success": {"runs": ["a", "b"]}, "stages": {"runs": ["b"]}},
+        },
     )
     for name in ("success", "stages"):
-        mpl_image.imsave(run_dir / f"{name}.png", np.full((4, 6, 3), 0.5))
-        (run_dir / f"{name}.pdf").write_bytes(f"%PDF {name}".encode())
+        for stem, shade in ((name, 0.9), (f"{name}_dark", 0.1)):
+            mpl_image.imsave(run_dir / f"{stem}.png", np.full((4, 6, 3), shade))
+            (run_dir / f"{stem}.pdf").write_bytes(f"%PDF {stem}".encode())
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir()
+    # A vector file of an earlier version of the assets.
+    (assets_dir / "results_success.pdf").write_bytes(b"%PDF earlier")
 
     results = {"run": FIGURES_RUN, "figures": ["success"]}
     assert script.main(with_assets(arguments, results=results)) == 0
 
-    assets_dir = tmp_path / "assets"
-    for suffix in (".pdf", ".png"):
-        copied = assets_dir / f"results_success{suffix}"
-        assert copied.read_bytes() == (run_dir / f"success{suffix}").read_bytes()
-    assert not (assets_dir / "results_stages.png").exists()
+    for name in ("success", "success_dark"):
+        copied = assets_dir / f"results_{name}.png"
+        assert copied.read_bytes() == (run_dir / f"{name}.png").read_bytes()
+    assert not list(assets_dir.glob("results_*.pdf"))
+    assert not list(assets_dir.glob("results_stages*"))
     recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
     assert recorded["results"] == {
-        "files": ["results_success.pdf", "results_success.png"],
+        "files": ["results_success.png", "results_success_dark.png"],
         "runs": [{"run": FIGURES_RUN, "git_commit": FRAMES_COMMIT, "work_tree_modified": False}],
         "data": {
             "report_run": "2026-01-01_0004_final_report",
+            "styles": ["light", "dark"],
             "figures": {"success": {"runs": ["a", "b"]}},
         },
     }
@@ -914,6 +923,61 @@ def test_figures_of_the_results_are_copied_from_their_run_byte_for_byte(
     # A figure that the run did not draw makes no assets.
     asked = {"run": FIGURES_RUN, "figures": ["candidates"]}
     assert script.main(with_assets(arguments, results=asked)) == 1
+
+
+def test_figures_of_a_run_from_before_the_dark_style_are_those_of_the_light_style(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    run_dir = write_config_run(
+        tmp_path / "runs",
+        FIGURES_RUN,
+        {"script": "plot_results.py", "report_run": "2026-01-01_0004_final_report"},
+        {"figures": {"success": {"runs": ["a"]}}},
+    )
+    mpl_image.imsave(run_dir / "success.png", np.full((4, 6, 3), 0.9))
+
+    results = {"run": FIGURES_RUN, "figures": ["success"]}
+    assert script.main(with_assets(arguments, results=results)) == 0
+
+    assets_dir = tmp_path / "assets"
+    assert sorted(path.name for path in assets_dir.glob("results_*")) == ["results_success.png"]
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert recorded["results"]["data"]["styles"] == ["light"]
+
+
+@pytest.mark.parametrize(
+    "styles", [[], ["light", "sepia"], "dark", [["light"]], ["light", "light"]]
+)
+def test_figures_of_a_run_with_unknown_styles_make_no_assets(
+    styles: object, script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    run_dir = write_config_run(
+        tmp_path / "runs",
+        FIGURES_RUN,
+        {"script": "plot_results.py", "report_run": "2026-01-01_0004_final_report"},
+        {"styles": styles, "figures": {"success": {"runs": ["a"]}}},
+    )
+    mpl_image.imsave(run_dir / "success.png", np.full((4, 6, 3), 0.9))
+
+    results = {"run": FIGURES_RUN, "figures": ["success"]}
+    assert script.main(with_assets(arguments, results=results)) == 1
+    assert not list((tmp_path / "assets").glob("results_*"))
+
+
+def test_dark_figure_that_the_run_lacks_makes_no_assets(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    run_dir = write_config_run(
+        tmp_path / "runs",
+        FIGURES_RUN,
+        {"script": "plot_results.py", "report_run": "2026-01-01_0004_final_report"},
+        {"styles": ["light", "dark"], "figures": {"success": {"runs": ["a"]}}},
+    )
+    mpl_image.imsave(run_dir / "success.png", np.full((4, 6, 3), 0.9))
+
+    results = {"run": FIGURES_RUN, "figures": ["success"]}
+    assert script.main(with_assets(arguments, results=results)) == 1
+    assert not list((tmp_path / "assets").glob("results_*"))
 
 
 def training_run(runs_dir: Path, name: str, kind: str, selected: int) -> None:
@@ -951,14 +1015,27 @@ def test_figure_of_the_training_is_drawn_from_the_histories_of_its_runs(
         "mse_run": "2026-01-01_0006_mse",
         "cvae_color": "#f47230",
         "mse_color": "#8a63d2",
+        "styles": ["light", "dark"],
     }
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir()
+    # A vector file of an earlier version of the assets.
+    (assets_dir / "training_history.pdf").write_bytes(b"%PDF earlier")
 
     assert script.main(with_assets(arguments, training=training)) == 0
 
-    assets_dir = tmp_path / "assets"
-    assert (assets_dir / "training_history.pdf").is_file()
-    assert (assets_dir / "training_history.png").is_file()
+    assert not (assets_dir / "training_history.pdf").exists()
+    light = mpl_image.imread(assets_dir / "training_history.png")
+    dark = mpl_image.imread(assets_dir / "training_history_dark.png")
+    assert light.shape == dark.shape
+    # The light figure has a white background, the dark one that of the renders.
+    assert light[0, 0, :3] == pytest.approx([1.0, 1.0, 1.0])
+    assert dark[0, 0, :3] == pytest.approx([0x0B / 255, 0x0F / 255, 0x17 / 255], abs=1e-3)
     record = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert record["training_history"]["files"] == [
+        "training_history.png",
+        "training_history_dark.png",
+    ]
     data = record["training_history"]["data"]
     assert data["CVAE"]["selected_epoch"] == 4 and data["CVAE"]["validation_passes"] == 3
     assert data["MSE baseline"]["selected_any_of_n_success"] == pytest.approx(0.6)
@@ -970,6 +1047,12 @@ def test_figure_of_the_training_is_drawn_from_the_histories_of_its_runs(
     # The runs must be of the kinds that they stand for.
     swapped = training | {"cvae_run": "2026-01-01_0006_mse"}
     assert script.main(with_assets(arguments, training=swapped)) == 1
+
+    # Only the light style: the dark figure leaves the assets.
+    assert script.main(with_assets(arguments, training=training | {"styles": ["light"]})) == 0
+    assert sorted(path.name for path in assets_dir.glob("training_history*")) == [
+        "training_history.png"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1233,3 +1316,19 @@ def test_without_ffmpeg_the_assets_stay_as_they_are(
     assert script.main(with_assets(arguments, methods=methods_asset())) == 1
 
     assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+def test_survey_plots_and_motion_leave_the_assets_when_the_config_names_none(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_frames_run(tmp_path / "runs")
+    assert script.main(with_motion(arguments)) == 0
+    assets_dir = tmp_path / "assets"
+    assert (assets_dir / "motion.gif").is_file()
+    assert (assets_dir / "survey_passage_shares.png").is_file()
+
+    assert script.main(with_assets(arguments, survey_plots=None, motion=None)) == 0
+
+    assert sorted(path.name for path in assets_dir.iterdir()) == ["assets.json"]
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))
+    assert recorded["assets"] == {}

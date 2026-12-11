@@ -136,8 +136,11 @@ def test_malformed_colours_are_rejected(color: str) -> None:
 def test_readme_assets_config_names_run_folders(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "viz" / "readme_assets.yaml", ReadmeAssetsConfig)
 
-    assert config.survey_plots.train_run.endswith("_survey_train")
-    assert config.survey_plots.ood_run.endswith("_survey_ood")
+    # The survey plots and the motion show scenes of an earlier design.
+    assert config.survey_plots is None
+    assert config.motion is None
+    assert config.results.run.endswith("_figures")
+    assert config.training.styles == ("light", "dark")
 
 
 @pytest.mark.parametrize(
@@ -261,6 +264,8 @@ def test_shipped_results_figures_use_the_validated_colours(repo_root: Path) -> N
 RESULTS = {
     "methods": {"rrt_connect": "#257de0", "il": "#f47230", "il_hybrid": "#00b894"},
     "stages": {"check": "#36c4a0", "repair": "#008f73", "fallback": "#005446"},
+    "dark_stages": {"check": "#00866b", "repair": "#2fb896", "fallback": "#a3ead4"},
+    "styles": ["light", "dark"],
     "sets": [{"table": "final_test", "title": "final test"}],
     "time_table": "final_test",
     "steps": [{"key": "search", "label": "search"}],
@@ -290,6 +295,10 @@ CURVE = {
         ({"curves": [CURVE | {"scale": 0.0}]}, "scale must be positive"),
         ({"curves": [CURVE | {"name": "Candidates N"}]}, "must be a name"),
         ({"curves": [CURVE, CURVE]}, "one name"),
+        ({"dark_stages": RESULTS["dark_stages"] | {"fallback": "mint"}}, "fallback"),
+        ({"styles": []}, "at least one"),
+        ({"styles": ["dark", "dark"]}, "none twice"),
+        ({"styles": ["light", "sepia"]}, "among"),
     ],
 )
 def test_invalid_results_figures_are_rejected(changes: dict, message: str) -> None:
@@ -382,13 +391,21 @@ def test_figures_of_the_results_and_of_the_training_name_their_runs() -> None:
     results = ResultFiguresAssetConfig(run=RUN, figures=("success", "candidates"))
     assert results.figures == ("success", "candidates")
     training = TrainingCurvesConfig(
-        cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="#8a63d2"
+        cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="#8a63d2", styles=("dark",)
     )
     assert training.mse_color == "#8a63d2"
+    assert training.styles == ("dark",)
     for bad in ((), ("success", "success"), ("Success",)):
         with pytest.raises(ValueError, match="figure"):
             ResultFiguresAssetConfig(run=RUN, figures=bad)
     with pytest.raises(ValueError, match="run folder"):
         ResultFiguresAssetConfig(run="figures", figures=("success",))
     with pytest.raises(ValueError, match="mse_color"):
-        TrainingCurvesConfig(cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="purple")
+        TrainingCurvesConfig(
+            cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="purple", styles=("light",)
+        )
+    for bad in ((), ("light", "light"), ("night",)):
+        with pytest.raises(ValueError, match="styles"):
+            TrainingCurvesConfig(
+                cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="#8a63d2", styles=bad
+            )

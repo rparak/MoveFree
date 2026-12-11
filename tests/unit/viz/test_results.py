@@ -242,6 +242,21 @@ def test_stage_shares_split_a_bar_per_run_and_label_the_wide_segments() -> None:
         plot_stage_shares([("s0", {"check": 0, "repair": 0, "fallback": 0})], STAGES)
 
 
+@pytest.mark.parametrize("dark", [False, True])
+def test_time_figures_have_a_grid_in_the_light_style_only(dark: bool) -> None:
+    def visible_gridlines(figure: Figure) -> int:
+        panel = figure.axes[0]
+        lines = [*panel.xaxis.get_gridlines(), *panel.yaxis.get_gridlines()]
+        return sum(line.get_visible() for line in lines)
+
+    with plot_style(dark=dark):
+        ecdf = plot_planning_time_ecdf([("il", [0.01, 0.02, 0.05])], COLORS)
+        steps = plot_step_times([("check", {"il": 0.002})], COLORS)
+
+    for figure in (ecdf, steps):
+        assert (visible_gridlines(figure) == 0) == dark
+
+
 def test_every_figure_saves_in_the_plot_style(tmp_path: Path) -> None:
     with plot_style():
         figure = plot_stage_shares([("s0", {"check": 1, "repair": 1, "fallback": 1})], STAGES)

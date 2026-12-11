@@ -14,12 +14,26 @@ methods:
   il: "#f47230"
   il_hybrid: "#00b894"
 
+# Every figure is drawn in the light style and in the dark one (the background of
+# the renders, #0b0f17), from the same numbers: <figure>.png and <figure>_dark.png.
+# The method colours are the same in both; on the dark background they have a
+# contrast of 4.65 (RRT-Connect), 6.66 (MoveFree-IL) and 7.57 (MoveFree-IL-Hybrid),
+# at least 3:1.
+styles: [light, dark]
+
 # The stage at which IL-Hybrid ends a query, a ramp of one hue from light to dark in
 # the order of the stages; it passes the checks of an ordinal ramp on white.
 stages:
   check: "#36c4a0"
   repair: "#008f73"
   fallback: "#005446"
+# The same on the dark background, a ramp from dark to light: the darkest stage of
+# the light ramp would have a contrast of 2.15 there. Contrast on #0b0f17: 4.2, 7.7
+# and 14; neighbours differ by about 1.8:1 and are set apart by a gap.
+dark_stages:
+  check: "#00866b"
+  repair: "#2fb896"
+  fallback: "#a3ead4"
 
 # The success rate of every run with its Wilson interval, one panel per scene set.
 sets:

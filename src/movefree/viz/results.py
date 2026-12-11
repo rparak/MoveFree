@@ -96,8 +96,6 @@ _RUN_ALPHA = 0.55
 _VALIDATION_STYLE = "--"
 # The line that marks the selected epoch.
 _SELECTED_STYLE = ":"
-# The colour of the keys of the line styles, which belong to no model.
-_KEY_GREY = "0.4"
 
 
 @dataclass(frozen=True)
@@ -310,7 +308,8 @@ def plot_planning_time_ecdf(
     _plain_numbers(panel, "x")
     panel.yaxis.set_major_formatter(PercentFormatter(xmax=1.0, symbol=""))
     panel.set_ylim(0.0, 1.0)
-    panel.grid(visible=True, axis="both")
+    # A grid on both axes where the style has one; the dark style has none.
+    panel.grid(visible=matplotlib.rcParams["axes.grid"], axis="both")
     panel.set_xlabel(r"planning time $[\mathrm{ms}]$")
     panel.set_ylabel(r"queries planned within it $[\%]$")
     _legend(figure, colors, [method for method, _ in runs])
@@ -369,7 +368,8 @@ def plot_step_times(
     panel.tick_params(axis="y", length=0)
     panel.set_xscale("log")
     _plain_numbers(panel, "x")
-    panel.grid(visible=True, axis="x")
+    # A grid along the times where the style has one; the dark style has none.
+    panel.grid(visible=matplotlib.rcParams["axes.grid"], axis="x")
     panel.grid(visible=False, axis="y")
     panel.set_xlabel(r"mean time of the step per query $[\mathrm{ms}]$")
     _legend(figure, colors, shown)
@@ -516,7 +516,9 @@ def plot_stage_shares(runs: Sequence[tuple[str, Mapping[str, int]]], colors: Sta
                     linewidth=_SEGMENT_GAP,
                 )
             if share >= _LABEL_SHARE:
-                # Dark text on the light stage, light text on the dark ones.
+                # The text colour of the style on the first stage, which is the light one
+                # in the light style and the dark one in the dark style; the colour of the
+                # background on the others.
                 text = matplotlib.rcParams["text.color"] if stage == STAGES[0] else surface
                 panel.annotate(
                     f"${_PERCENT * share:.1f}$",
@@ -655,12 +657,14 @@ def plot_training_history(histories: Sequence[TrainingHistory]) -> Figure:
         Line2D([], [], color=history.color, linewidth=_CURVE_WIDTH, label=history.label)
         for history in histories
     ]
+    # The keys of the line styles belong to no model: in the grey of the axes of the style.
+    key = matplotlib.rcParams["axes.edgecolor"]
     handles += [
-        Line2D([], [], color=_KEY_GREY, linewidth=_CURVE_WIDTH, label="training loss"),
+        Line2D([], [], color=key, linewidth=_CURVE_WIDTH, label="training loss"),
         Line2D(
             [],
             [],
-            color=_KEY_GREY,
+            color=key,
             linewidth=_CURVE_WIDTH,
             linestyle=_VALIDATION_STYLE,
             label="validation loss",
@@ -668,7 +672,7 @@ def plot_training_history(histories: Sequence[TrainingHistory]) -> Figure:
         Line2D(
             [],
             [],
-            color=_KEY_GREY,
+            color=key,
             linewidth=_ECDF_WIDTH,
             linestyle=_SELECTED_STYLE,
             label="selected epoch",

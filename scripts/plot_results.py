@@ -21,9 +21,12 @@ A figure whose tables the report does not hold yet, or a curve with fewer than
 two values along it, is left out and named in the log and in ``metrics.json``,
 so that the figures can be drawn after every chain of phase 5.
 
-The run holds the figures (PDF and PNG), the config, the git commit, the
-environment and, last, ``metrics.json``: for every figure the runs it was drawn
-from, and the figures left out with the reason.
+Every figure is drawn in each style of the config (``styles``): the light
+style as ``<figure>.pdf`` and ``.png``, the dark one as ``<figure>_dark.pdf`` and
+``.png``, from the same numbers; on dark the stages take the ramp ``dark_stages``.
+The run holds the figures, the config, the git commit, the environment and,
+last, ``metrics.json``: for every figure the runs it was drawn from and its
+files, and the figures left out with the reason.
 
 Usage:
     python scripts/plot_results.py --report runs/<final report run>
@@ -48,11 +51,12 @@ from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, create_run,
 from movefree.config import (
     LEARNED_METHODS,
     METHODS,
+    PLOT_STYLES,
     ResultsFiguresConfig,
     load_config,
     to_data,
 )
-from movefree.viz.plots import plot_style, save_figure
+from movefree.viz.plots import plot_style, save_figure, variant_stem
 from movefree.viz.results import (
     METHOD_NAMES,
     STAGES,
@@ -72,6 +76,8 @@ REPORT_SCRIPT = "report_final.py"
 # The key of the post-processing among the steps of the config; its time is that of
 # the run's post-processing, not one of the step times of its planner.
 POSTPROCESSING = "postprocessing"
+# The style of the dark variant of a figure.
+DARK = PLOT_STYLES[1]
 # A curve is drawn from runs at this many values of its column at the least.
 MIN_CURVE_VALUES = 2
 logger = logging.getLogger("plot_results")
@@ -219,17 +225,18 @@ def figures(
     mse_models: Sequence[str],
     config: ResultsFiguresConfig,
     runs_dir: Path,
-) -> tuple[dict[str, tuple[Callable[[], Figure], list[str]]], dict[str, str]]:
+) -> tuple[dict[str, tuple[Callable[[bool], Figure], list[str]]], dict[str, str]]:
     """What every figure is drawn from, and the figures left out with the reason.
 
     Returns:
-        By the name of every figure a function that draws it and the runs it
-        is drawn from; by the name of every figure left out, the reason.
+        By the name of every figure a function that draws it, in the dark
+        style if its argument is true, and the runs it is drawn from; by the
+        name of every figure left out, the reason.
 
     Raises:
         ResultsError: If a run cannot be read.
     """
-    drawn: dict[str, tuple[Callable[[], Figure], list[str]]] = {}
+    drawn: dict[str, tuple[Callable[[bool], Figure], list[str]]] = {}
     skipped: dict[str, str] = {}
     sets = [
         (result.title, _evaluation_rows(tables[result.table]))
@@ -239,7 +246,7 @@ def figures(
     if sets:
         rates = [(title, [run_rate(row) for row in rows]) for title, rows in sets]
         drawn["success"] = (
-            lambda: plot_success_rates(rates, config.methods),
+            lambda dark: plot_success_rates(rates, config.methods),
             [row["run"] for _, rows in sets for row in rows],
         )
     else:
@@ -249,8 +256,11 @@ def figures(
         times = [(row["method"], timed_planning_times(runs_dir / row["run"])) for row in timed]
         steps = step_means(timed, runs_dir, config)
         names = [row["run"] for row in timed]
-        drawn["planning_time"] = (lambda: plot_planning_time_ecdf(times, config.methods), names)
-        drawn["step_time"] = (lambda: plot_step_times(steps, config.methods), names)
+        drawn["planning_time"] = (
+            lambda dark: plot_planning_time_ecdf(times, config.methods),
+            names,
+        )
+        drawn["step_time"] = (lambda dark: plot_step_times(steps, config.methods), names)
     else:
         skipped["planning_time"] = skipped["step_time"] = f"no table {config.time_table}"
     hybrid = [
@@ -267,7 +277,7 @@ def figures(
             for row in hybrid
         ]
         drawn["stages"] = (
-            lambda: plot_stage_shares(counts, config.stages),
+            lambda dark: plot_stage_shares(counts, config.dark_stages if dark else config.stages),
             [row["run"] for row in hybrid],
         )
     else:
@@ -283,7 +293,7 @@ def figures(
             skipped[curve.name] = f"fewer than two values of {curve.column}"
             continue
         drawn[curve.name] = (
-            lambda curve=curve, points=points: plot_rate_curve(
+            lambda dark, curve=curve, points=points: plot_rate_curve(
                 points,
                 config.methods,
                 label=curve.label,
@@ -329,8 +339,10 @@ def main(argv: list[str] | None = None) -> int:
         if not drawn:
             raise ResultsError("the report holds nothing to draw")
         # Every figure is drawn before the run folder is made, so a failure leaves nothing.
-        with plot_style():
-            made = {name: draw() for name, (draw, _) in drawn.items()}
+        made = {}
+        for style in config.styles:
+            with plot_style(dark=style == DARK):
+                made[style] = {name: draw(style == DARK) for name, (draw, _) in drawn.items()}
         stored = {
             "script": Path(__file__).name,
             "report_run": report_dir.name,
@@ -341,16 +353,23 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, RunError, ValueError, KeyError, TypeError) as err:
         logger.error("error: %s", err)
         return 1
-    with plot_style():
-        for name, figure in made.items():
-            save_figure(figure, run_dir / name)
+    files: dict[str, list[str]] = {name: [] for name in drawn}
+    for style, figures_of_style in made.items():
+        # The colours of the background are those of the style at the time of saving.
+        with plot_style(dark=style == DARK):
+            for name, figure in figures_of_style.items():
+                saved = save_figure(figure, variant_stem(run_dir / name, style))
+                files[name] += [file.name for file in saved]
     for name, reason in skipped.items():
         logger.info("left out %s: %s", name, reason)
     write_json(
         run_dir / METRICS_FILE,
         {
             "report_run": report_dir.name,
-            "figures": {name: {"runs": runs} for name, (_, runs) in drawn.items()},
+            "styles": list(config.styles),
+            "figures": {
+                name: {"runs": runs, "files": files[name]} for name, (_, runs) in drawn.items()
+            },
             "skipped": skipped,
         },
     )

@@ -415,6 +415,20 @@ class RenderConfig:
 _RUN_FOLDER = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}_[a-z0-9]+(_[a-z0-9]+)*")
 
 
+PLOT_STYLES = ("light", "dark")
+"""The variants of a figure: the light style, and the dark one on top of it
+(``movefree.viz.plots.plot_style``)."""
+
+
+def _check_styles(styles: tuple[str, ...]) -> None:
+    """Checks a list of the variants in which a figure is drawn."""
+    if not styles or len(set(styles)) != len(styles):
+        raise ValueError(f"styles must name at least one of {PLOT_STYLES}, none twice")
+    unknown = [style for style in styles if style not in PLOT_STYLES]
+    if unknown:
+        raise ValueError(f"styles must be among {PLOT_STYLES}, got {unknown}")
+
+
 @dataclass(frozen=True)
 class SurveyPlotsConfig:
     """The scene surveys that the survey plots of the README show.
@@ -658,17 +672,21 @@ class TrainingCurvesConfig:
         mse_run: Run folder of ``scripts/train.py`` of the MSE baseline.
         cvae_color: Colour of the CVAE, hex.
         mse_color: Colour of the MSE baseline, hex.
+        styles: The variants the figure is drawn in, among ``PLOT_STYLES``;
+            the colours are the same in each.
     """
 
     cvae_run: str
     mse_run: str
     cvae_color: str
     mse_color: str
+    styles: tuple[str, ...]
 
     def __post_init__(self) -> None:
         _check_run_folder("cvae_run", self.cvae_run)
         _check_run_folder("mse_run", self.mse_run)
         _require_colors(self, ("cvae_color", "mse_color"))
+        _check_styles(self.styles)
 
 
 @dataclass(frozen=True)
@@ -677,7 +695,8 @@ class ResultFiguresAssetConfig:
 
     Attributes:
         run: Run folder of ``scripts/plot_results.py``.
-        figures: Names of its figures that are copied, as PDF and PNG.
+        figures: Names of its figures that are copied, as PNG images in
+            every style that the run drew them in.
     """
 
     run: str
@@ -697,15 +716,14 @@ class ReadmeAssetsConfig:
     """The stored runs that the assets of the README are made from.
 
     Attributes:
-        survey_plots: Runs of the survey plots.
-        motion: Run of the animated picture of a motion; ``None`` as long as
-            the README has none.
+        survey_plots: Runs of the survey plots; ``None`` for none.
+        motion: Run of the animated picture of a motion; ``None`` for none.
         results: Run of the figures of the results; ``None`` for none.
         training: Runs of the figure of the training; ``None`` for none.
         methods: Runs of the animation of the methods; ``None`` for none.
     """
 
-    survey_plots: SurveyPlotsConfig
+    survey_plots: SurveyPlotsConfig | None
     motion: MotionGifConfig | None
     results: ResultFiguresAssetConfig | None = None
     training: TrainingCurvesConfig | None = None
@@ -749,7 +767,7 @@ class MethodColors:
 
 @dataclass(frozen=True)
 class StageColors:
-    """Colour of each stage at which IL-Hybrid ends a query, a ramp from light to dark.
+    """Colour of each stage at which IL-Hybrid ends a query, a ramp of one hue in their order.
 
     Attributes:
         check: The query ends when a candidate passes the check.
@@ -833,8 +851,12 @@ class ResultsFiguresConfig:
     """The figures of the results of phase 5, drawn from the final report.
 
     Attributes:
-        methods: Colour of each method.
-        stages: Colour of each stage of IL-Hybrid.
+        methods: Colour of each method, in every style.
+        stages: Colour of each stage of IL-Hybrid in the light style, a ramp
+            from light to dark.
+        dark_stages: The same in the dark style, a ramp from dark to light,
+            so that every stage stands out from the dark background.
+        styles: The variants every figure is drawn in, among ``PLOT_STYLES``.
         sets: The scene sets of the figure of the success rates, in order.
         time_table: The table whose runs the planning times and the time by
             step are taken from.
@@ -847,6 +869,8 @@ class ResultsFiguresConfig:
 
     methods: MethodColors
     stages: StageColors
+    dark_stages: StageColors
+    styles: tuple[str, ...]
     sets: tuple[ResultSet, ...]
     time_table: str
     steps: tuple[StepName, ...]
@@ -854,6 +878,7 @@ class ResultsFiguresConfig:
     curves: tuple[CurveFigure, ...] = ()
 
     def __post_init__(self) -> None:
+        _check_styles(self.styles)
         if not self.sets:
             raise ValueError("the figure of the success rates needs at least one set")
         _require_tables("sets", tuple(result.table for result in self.sets))
