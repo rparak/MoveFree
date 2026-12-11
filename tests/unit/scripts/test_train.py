@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -141,11 +142,13 @@ def test_command_fails_without_a_run_for_a_config_that_is_not_one(
 
 
 @pytest.mark.usefixtures("deterministic_setting")
+@pytest.mark.parametrize("dataset", [None, "2027-01-01_0000_final"])
 def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores_the_selected(
     script: ModuleType,
     repo_root: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    dataset: str | None,
 ) -> None:
     # The wiring of the script, without a dataset: what it gives to the validator and
     # what it stores, with the parts that need data replaced.
@@ -200,6 +203,7 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
 
     def load(*arguments: object, cache_dir: Path) -> Data:
         seen["cache_dir"] = cache_dir
+        seen["data"] = arguments[0]
         return Data()
 
     monkeypatch.setattr(script, "load_training_data", load)
@@ -218,10 +222,14 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
             *("--config", str(repo_root / "configs" / "training" / "mse.yaml")),
             *("--name", "wiring", "--runs-dir", str(tmp_path / "runs")),
             *("--data-dir", str(tmp_path / "data")),
+            *(("--dataset", dataset) if dataset else ()),
         ]
     )
 
     assert code == 0
+    # --dataset names the folder that is loaded and stored, in place of that of the config.
+    used = training.data.dataset if dataset is None else dataset
+    assert seen["data"].dataset == used
     # The records of passed target checks live in the data directory, next to the datasets.
     assert seen["cache_dir"] == tmp_path / "data" / "target_checks"
     # The validator gets the expert paths, the checker config of the evaluation as the
@@ -249,11 +257,8 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
     assert list(second["state"]) == ["last"]
     commit, state = (run_dir / "git_commit.txt").read_text(encoding="utf-8").split("\n")[:2]
     for stored in saved:
-        assert (stored["dataset_name"], stored["dataset_version"]) == (
-            training.data.dataset,
-            "abc123",
-        )
-        assert stored["training_config"] == to_data(training)
+        assert (stored["dataset_name"], stored["dataset_version"]) == (used, "abc123")
+        assert stored["training_config"] == to_data(script.with_dataset(training, dataset))
         assert (stored["git_commit"], stored["work_tree_modified"]) == (
             commit,
             state != "work tree clean",
@@ -266,7 +271,7 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
     assert metrics["target_checks"] == {"train": {"key": "k1", "reused": True}}
     assert (run_dir / "dataset_version.txt").read_text(encoding="utf-8").split() == [
         "abc123",
-        training.data.dataset,
+        used,
     ]
     # The run records the paths it trains and validates with, and their planner seeds.
     stored_config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
@@ -274,3 +279,19 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
         assert stored_config["paths"][name]["paths"] == 4
         assert stored_config["paths"][name]["planner_seeds"] == [0, 1, 3]
     assert stored_config["training"]["data"]["planner_seeds"] == training.data.planner_seeds
+    assert stored_config["training"]["data"]["dataset"] == used
+    assert stored_config["dataset"]["name"] == used
+
+
+def test_dataset_option_replaces_only_the_dataset_folder(script: ModuleType) -> None:
+    training = load_config(
+        Path(__file__).resolve().parents[3] / "configs" / "training" / "final" / "cvae_s0.yaml",
+        TrainingConfig,
+    )
+
+    renamed = script.with_dataset(training, "2027-01-01_0000_final")
+
+    assert renamed.data.dataset == "2027-01-01_0000_final"
+    assert dataclasses.replace(renamed, data=training.data) == training
+    assert dataclasses.replace(renamed.data, dataset=training.data.dataset) == training.data
+    assert script.with_dataset(training, None) is training

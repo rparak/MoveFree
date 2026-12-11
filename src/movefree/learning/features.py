@@ -57,8 +57,6 @@ FRAME_SLOT_SIZE = 5
 FRAME_POSITION = slice(0, 3)
 """Where a derived slot holds the centre of its box in the frame at the middle tool position [m]."""
 
-FRAME_YAW = slice(3, 5)
-"""Where a derived slot holds the sine and cosine of the yaw of its box relative to the frame."""
 
 DERIVED_SIZE = TOOL_VALUES + MAX_OBSTACLES * FRAME_SLOT_SIZE
 """Number of values that the tool frame appends to a scene encoding."""
@@ -69,8 +67,6 @@ FROM_BASE_TO_MIDDLE = 1
 WORLD_X = 2
 FRAME_SOURCES = ("start_to_goal", "base_to_middle", "world_x")
 """Names of the directions that the x axis of a frame is taken from, in the order they are tried."""
-
-_TOOL_POINTS = 3
 
 
 @dataclass(frozen=True)

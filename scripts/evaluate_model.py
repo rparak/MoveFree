@@ -3,8 +3,7 @@
 Reads a finished run of ``scripts/train.py`` with its stored model (the
 selected one, or with ``--checkpoint last`` the one after the last epoch) and
 one split of a finished dataset, which need not be the dataset the model was
-trained on: the development sets of the OOD scenes are datasets of their own
-(``configs/datasets/ood_*_development.yaml``). Every scene of the split is
+trained on. Every scene of the split is
 rebuilt from its encoding and the model is asked for N samples, as in a
 validation pass of its training (N and the seed of its training config; N may be
 set by ``--samples``, as for the coverage of the N = 16 candidates of phase 5); every
@@ -20,8 +19,7 @@ class coverage is measured against, and nothing else. The run reports:
 * the any-of-N rate over all scenes of the split, in which a scene where the
   expert found no path counts as a failure: such a scene cannot be rebuilt
   from a stored encoding, so the model is not asked there, and it is listed;
-* why the samples fail, as in the analysis of a model
-  (``scripts/analyze_model.py``).
+* why the samples fail.
 
 The robot config of the dataset must be that of the model, since the
 encodings of its scenes are relative to the base of that robot. The model is

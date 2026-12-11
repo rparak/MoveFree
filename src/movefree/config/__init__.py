@@ -1,11 +1,6 @@
 """YAML configuration loaded into typed dataclasses with strict validation."""
 
-from movefree.config.analysis import (
-    ClassSpreadConfig,
-    InferenceTimingConfig,
-    ModelAnalysisConfig,
-    OverfitCheckConfig,
-)
+from movefree.config.analysis import InferenceTimingConfig, ModelAnalysisConfig
 from movefree.config.collision import CollisionConfig
 from movefree.config.dataset import DatasetConfig, SplitConfig
 from movefree.config.evaluation import (
@@ -60,7 +55,6 @@ from movefree.config.training import (
     TrainingDataConfig,
     ValidationConfig,
 )
-from movefree.config.tuning import FixedValue, GridAxis, TuningConfig
 from movefree.config.viz import (
     CURVE_COLUMNS,
     CameraConfig,
@@ -74,7 +68,6 @@ from movefree.config.viz import (
     MethodFramesRuns,
     MethodsAnimationConfig,
     MotionGifConfig,
-    MseProblemFigureConfig,
     OverlayConfig,
     PaletteConfig,
     PassageColors,
@@ -98,7 +91,6 @@ __all__ = [
     "MAX_OBSTACLES",
     "METHODS",
     "CameraConfig",
-    "ClassSpreadConfig",
     "CollisionConfig",
     "ConfigError",
     "CriteriaConfig",
@@ -110,9 +102,7 @@ __all__ = [
     "Encoding",
     "EvaluationConfig",
     "FinalReportConfig",
-    "FixedValue",
     "FloorConfig",
-    "GridAxis",
     "ILHybridPlannerConfig",
     "ILPlannerConfig",
     "ImageConfig",
@@ -129,12 +119,10 @@ __all__ = [
     "MethodFramesRuns",
     "MethodsAnimationConfig",
     "MotionGifConfig",
-    "MseProblemFigureConfig",
     "NamedRuns",
     "NetworkConfig",
     "ObstacleConfig",
     "OptimizationConfig",
-    "OverfitCheckConfig",
     "OverlayConfig",
     "PaletteConfig",
     "PassageColors",
@@ -170,7 +158,6 @@ __all__ = [
     "TrainedModel",
     "TrainingConfig",
     "TrainingDataConfig",
-    "TuningConfig",
     "ValidationConfig",
     "display_name",
     "from_dict",

@@ -147,27 +147,15 @@ def test_shipped_train_config_matches_the_documented_ranges(repo_root: Path) -> 
     assert config.reject_unreachable_goal is True
 
 
-def test_scenes_before_step_7_are_those_of_training_with_the_box_at_the_middle(
+def test_scenes_of_the_tests_are_those_of_training_with_the_box_at_the_middle(
     repo_root: Path,
 ) -> None:
-    scenes = repo_root / "configs" / "scenes"
-    train = load_config(scenes / "train.yaml", SceneConfig)
-    middle = load_config(scenes / "train_middle.yaml", SceneConfig)
+    train = load_config(repo_root / "configs" / "scenes" / "train.yaml", SceneConfig)
+    middle = load_config(repo_root / "tests" / "fixtures" / "scenes_middle.yaml", SceneConfig)
 
     assert middle.obstacle.path_fraction == (Interval(0.5, 0.5),)
     at_the_middle = dataclasses.replace(train.obstacle, path_fraction=(Interval(0.5, 0.5),))
     assert middle == dataclasses.replace(train, obstacle=at_the_middle)
-    # The configs of the datasets and the evaluation made with these scenes name them.
-    for kind, name in [
-        ("datasets", "development"),
-        ("datasets", "development_large"),
-        ("datasets", "shortcut_50"),
-        ("datasets", "shortcut_200"),
-        ("datasets", "shortcut_500"),
-        ("evaluation", "development"),
-    ]:
-        text = (repo_root / "configs" / kind / f"{name}.yaml").read_text(encoding="utf-8")
-        assert "\nscenes: scenes/train_middle.yaml\n" in text, name
 
 
 def test_shipped_ood_config_matches_the_documented_ranges(repo_root: Path) -> None:
@@ -211,25 +199,6 @@ def test_place_ood_differs_from_training_in_the_place_only(repo_root: Path) -> N
         assert interval.max <= training_place.min or interval.min >= training_place.max
     same_box = dataclasses.replace(train.obstacle, path_fraction=ood_place.obstacle.path_fraction)
     assert ood_place == dataclasses.replace(train, obstacle=same_box)
-
-
-def test_place_survey_covers_the_motion_in_bins_and_changes_nothing_else(repo_root: Path) -> None:
-    scenes = repo_root / "configs" / "scenes"
-    # The survey was made with the scenes of before step 7, the box at the middle.
-    train = load_config(scenes / "train_middle.yaml", SceneConfig)
-    files = sorted((scenes / "place_survey").glob("*.yaml"))
-
-    bins = []
-    for file in files:
-        config = load_config(file, SceneConfig)
-        (place,) = config.obstacle.path_fraction
-        bins.extend([place.min, place.max])
-        # The training scenes but for the place of the box on the direct motion.
-        training_place = dataclasses.replace(train.obstacle, path_fraction=(place,))
-        assert config == dataclasses.replace(train, obstacle=training_place), file.name
-    # From 0.1 to 0.9 in bins of 0.1, without a gap.
-    edges = [value / 10 for index in range(1, 9) for value in (index, index + 1)]
-    assert bins == pytest.approx(edges)
 
 
 @pytest.mark.parametrize(("low", "high"), [(math.nan, 1.0), (0.0, math.nan), (0.0, math.inf)])

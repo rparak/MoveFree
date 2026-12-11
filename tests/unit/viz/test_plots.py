@@ -16,7 +16,6 @@ from movefree.config import PlotPaletteConfig, RenderConfig, from_dict
 from movefree.viz import plots
 from movefree.viz.plots import (
     PlotStyleError,
-    plot_deviations,
     plot_distinct_classes,
     plot_passage_shares,
     plot_style,
@@ -202,73 +201,3 @@ def test_figure_is_saved_as_a_vector_file_and_an_image(
 def test_style_file_is_the_one_next_to_the_module() -> None:
     assert plots.STYLE_FILE.name == "movefree.mplstyle"
     assert plots.STYLE_FILE.is_file()
-
-
-def test_deviations_are_points_against_the_expert_with_the_diagonal(
-    palette: PlotPaletteConfig,
-) -> None:
-    one = ("One class", [0.5, 0.6, 0.8, 1.0], [0.2, 0.7, 0.4, 1.0], [False, True, False, False])
-    several = ("Several classes", [0.4, 1.4], [0.3, 0.9], [True, False])
-
-    with plot_style():
-        figure = plot_deviations(
-            [one, several], palette, model_name="MSE baseline", scenes="6 scenes"
-        )
-
-    first, second = figure.axes
-    failed, successful = first.collections
-    assert failed.get_offsets().tolist() == [[0.5, 0.2], [0.8, 0.4], [1.0, 1.0]]
-    assert successful.get_offsets().tolist() == [[0.6, 0.7]]
-    assert [group.get_offsets().tolist() for group in second.collections] == [
-        [[1.4, 0.9]],
-        [[0.4, 0.3]],
-    ]
-    # Failed paths are filled, successful ones open; no colour of a class is used.
-    assert [to_hex(color) for color in failed.get_facecolor()] == ["#5f6368"]
-    assert [to_hex(color) for color in successful.get_facecolor()] == ["#ffffff"]
-    assert [to_hex(color) for color in successful.get_edgecolor()] == ["#5f6368"]
-    assert [text.get_text() for text in first.get_legend().get_texts()] == [
-        "failed",
-        "successful",
-    ]
-    assert second.get_legend() is None
-    # The diagonal from the origin in every panel, on axes of one scale and with the same
-    # ticks, which start at 0 and hold the largest value of all panels.
-    for panel in (first, second):
-        (diagonal,) = panel.lines
-        assert diagonal.get_xdata().tolist() == diagonal.get_ydata().tolist()
-        assert diagonal.get_xdata()[0] == 0.0
-        assert panel.get_xlim() == panel.get_ylim() == first.get_xlim()
-        assert panel.get_aspect() == 1.0
-        assert panel.get_xticks().tolist() == panel.get_yticks().tolist()
-    assert first.get_xlim()[0] == 0.0 and first.get_xlim()[1] > 1.4
-    assert texts_of(figure) == ["as far as the expert"]
-    # What the plot is about, panel by panel: the paths strictly below the diagonal.
-    assert first.get_title().splitlines() == ["One class", "2 of 4 paths below the diagonal"]
-    assert second.get_title().splitlines() == [
-        "Several classes",
-        "2 of 2 paths below the diagonal",
-    ]
-    assert figure.get_suptitle() == (
-        "Largest distance of a path from the straight joint-space motion, 6 scenes"
-    )
-    assert "MSE baseline" in first.get_ylabel() and "rad" in first.get_ylabel()
-    assert "expert" in figure.get_supxlabel() and "rad" in figure.get_supxlabel()
-
-
-@pytest.mark.parametrize(
-    ("groups", "message"),
-    [
-        ([], "no group of paths"),
-        ([("a", [], [], [])], "a: .*at least one path"),
-        ([("a", [0.5, 0.6], [0.2], [True, False])], "one verdict per path"),
-        ([("a", [0.5], [-0.1], [True])], "finite and not negative"),
-        ([("a", [float("nan")], [0.1], [True])], "finite and not negative"),
-        ([("a", [0.5], [0.1], [True]), ("b", [0.5], [float("inf")], [False])], "b: .*finite"),
-    ],
-)
-def test_deviations_that_cannot_be_plotted_are_rejected(
-    palette: PlotPaletteConfig, groups: list, message: str
-) -> None:
-    with pytest.raises(ValueError, match=message), plot_style():
-        plot_deviations(groups, palette, model_name="model", scenes="scenes")

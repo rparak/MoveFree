@@ -15,8 +15,7 @@ only after the warm-up of its KL weight), the share of validation scenes with at
 least one successful path; a tie is broken by the per-sample success rate,
 then by the earlier epoch. With ``validation.scenes`` in the config the passes
 run on that many validation scenes, those with the lowest seeds, and the other
-validation scenes are held out: ``scripts/analyze_model.py`` reports the
-selected model on them.
+validation scenes are held out from the selection.
 
 The run folder under ``runs/`` holds the resolved configuration, the git
 commit, the environment, ``dataset_version.txt`` (the content hash and the
@@ -50,6 +49,8 @@ its latent variable to the prior, with the weight it had in every epoch
 Usage:
     python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
     python scripts/train.py --config configs/training/cvae.yaml --name train_cvae_development
+    python scripts/train.py --config configs/training/final/cvae_s0.yaml --name final_cvae_s0
+        --dataset <folder of configs/datasets/final.yaml>
 """
 
 from __future__ import annotations
@@ -162,7 +163,31 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--data-dir", type=Path, default=DATA_DIR, help="directory of all datasets (default: data/)"
     )
+    parser.add_argument(
+        "--dataset",
+        help="folder of the dataset in the data directory, in place of data.dataset of the config",
+    )
     return parser.parse_args(argv)
+
+
+def with_dataset(training: TrainingConfig, dataset: str | None) -> TrainingConfig:
+    """The training config with another dataset folder, or as it is.
+
+    The folder of a generated dataset carries the minute of its generation, so a
+    config written for one copy of a dataset names another folder than a copy
+    generated again from the same dataset config.
+
+    Args:
+        training: The training config.
+        dataset: Folder of the dataset in the data directory, or None to keep
+            the one of the config.
+
+    Returns:
+        The config, with ``data.dataset`` replaced if a folder is given.
+    """
+    if dataset is None:
+        return training
+    return dataclasses.replace(training, data=dataclasses.replace(training.data, dataset=dataset))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -178,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     torch.use_deterministic_algorithms(True)
     try:
-        training = load_config(args.config, TrainingConfig)
+        training = with_dataset(load_config(args.config, TrainingConfig), args.dataset)
         robot = load_config(CONFIGS_DIR / training.robot, RobotConfig)
         collision = load_config(CONFIGS_DIR / training.collision, CollisionConfig)
         device = select_device(training.device)
@@ -214,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         # Before the run folder is made: the inputs of all stored validation paths are
         # read here, and a dataset that fails leaves no run behind.
         # The validation scenes of the passes: all of them, or the ones the config sets
-        # apart for the selection, with the rest held out for the analysis.
+        # apart for the selection, with the rest held out from it.
         selection_expert = data.validation_expert
         if training.validation.scenes is not None:
             selection_expert, _ = selection_and_held_out(

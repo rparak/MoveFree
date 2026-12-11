@@ -8,8 +8,7 @@
 #
 # The ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30); the place
 # on the direct motion was changed by the owner after the survey of phase 3,
-# step 7 (docs/DECISIONS.md, 2026-12-04). The scenes before that change, with the
-# box at the middle of the motion, are configs/scenes/train_middle.yaml.
+# step 7 (docs/DECISIONS.md, 2026-12-04).
 
 obstacle:
   # A plate: extent along the direction it faces, across it, and vertically. Sizes of

@@ -26,7 +26,6 @@ from movefree.viz import (
     SceneRenderer,
     build_visual_model,
     camera_axes,
-    class_path_overlay,
     direct_ghost,
     direct_path_overlay,
     path_color,
@@ -737,25 +736,3 @@ def test_direction_marks_need_sizes_and_a_colour() -> None:
         DirectionMarks(**(valid | {"arrow_length": 0.0}))
     with pytest.raises(ValueError, match="expected a colour"):
         DirectionMarks(**(valid | {"color": "white"}))
-
-
-def test_path_shown_for_its_class_has_the_class_colour_and_no_marks(
-    render: RenderConfig, renderer: SceneRenderer
-) -> None:
-    line = np.array([[0.0, 0.0, 1.0], [0.5, 0.0, 1.0]])
-
-    overlays = [class_path_overlay(render, line, passage) for passage in Passage]
-
-    # The class colour whatever the config says about colouring paths, which is off here.
-    assert render.overlay.color_path_by_class is False
-    assert [overlay.color for overlay in overlays] == ["#338ced", "#e76624", "#00a888", "#d28e05"]
-    assert all(overlay.direction is None and len(overlay.waypoints) == 0 for overlay in overlays)
-    assert all(overlay.radius == render.overlay.path_radius for overlay in overlays)
-    # Drawn, it is one line and nothing else.
-    scene = scene_of(renderer)
-    before = scene.ngeom + BOX_EDGES
-    renderer.decorate(scene, overlays=overlays[:1])
-    assert scene.ngeom == before + 1
-    assert scene.geoms[before].rgba.tolist() == pytest.approx(
-        [*hex_to_rgb("#338ced"), 1.0], abs=1e-6
-    )

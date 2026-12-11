@@ -9,9 +9,8 @@
 #   --name final
 
 robot: robots/ur5e.yaml
-# The expert of development_v2 (configs/datasets/development_v2.yaml): the same
-# checker, planner (50 shortcut iterations) and margin; only the scene seeds
-# differ.
+# The expert: the shared checker, RRT-Connect with 50 shortcut iterations, and the
+# expert margin below.
 scenes: scenes/train.yaml
 collision: collision/checker.yaml
 planner: planners/rrt_connect.yaml

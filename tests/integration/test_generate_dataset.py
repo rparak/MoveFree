@@ -21,7 +21,7 @@ from movefree.learning import load_split
 # of the 18 does not, which is why datasets are planned at 0.02 m).
 DATASET = {
     "robot": "robots/ur5e.yaml",
-    "scenes": "scenes/train_middle.yaml",
+    "scenes": str(Path(__file__).resolve().parents[1] / "fixtures" / "scenes_middle.yaml"),
     "collision": "collision/checker.yaml",
     "planner": "planners/rrt_connect.yaml",
     "planner_seeds": 2,

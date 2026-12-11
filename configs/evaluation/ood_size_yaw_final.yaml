@@ -12,8 +12,7 @@
 method: rrt_connect
 
 robot: robots/ur5e.yaml
-# The scenes of the survey of the final set and of
-# configs/datasets/ood_size_yaw_final.yaml.
+# The scenes of the survey of the final set.
 scenes: scenes/ood.yaml
 first_scene_seed: 130000
 scene_count: 1000

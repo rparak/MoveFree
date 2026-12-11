@@ -42,7 +42,6 @@ from movefree.learning import (
     code_fingerprint,
     first_scenes,
     load_expert_paths,
-    load_memorization_data,
     load_split,
     load_training_data,
     paths_from_outputs,
@@ -301,11 +300,6 @@ def test_training_data_that_hides_the_obstacles_keeps_the_true_scenes_beside_the
         # ...while the paths keep their true scenes, for the judgment of the validation.
         assert split.paths.inputs[:, SLOTS_OF_ARM3].any()
         assert np.array_equal(split.paths.inputs, reference.paths.inputs)
-    memorized = load_memorization_data(
-        data_config(dataset=MIXED, hide_obstacles=True), *arguments, scenes=1, expert_classes=1
-    )
-    assert memorized.normalization.hide_obstacles
-    assert not memorized.train.inputs[:, SLOTS_OF_ARM3].any()
 
 
 def test_normalization_needs_paths_obstacles_and_encodings_of_its_robot() -> None:
@@ -760,97 +754,6 @@ def test_training_data_is_not_loaded_when_a_target_fails_or_the_dataset_is_missi
         )
 
 
-def test_memorization_data_is_a_few_scenes_of_one_class_validated_on_themselves(
-    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
-) -> None:
-    expert = load_expert_paths(data_dir / MIXED, "train")
-    classes = {
-        int(seed): {
-            tuple(labels) for labels in expert.passages[expert.scene_seeds == seed].tolist()
-        }
-        for seed in np.unique(expert.scene_seeds)
-    }
-    one_class = [seed for seed, found in classes.items() if len(found) == 1]
-    two_classes = [seed for seed, found in classes.items() if len(found) == 2]
-    # The dataset has scenes of both kinds, or the test would show nothing.
-    assert (one_class, two_classes) == ([9, 11], [8, 10])
-    config = data_config(dataset=MIXED)
-    arguments = (data_dir, arm3, EVALUATION, fixtures_root, CPU)
-
-    data = load_memorization_data(config, *arguments, scenes=2, expert_classes=1)
-
-    # The scenes in which the expert found one class, with all their paths.
-    assert sorted(set(data.train.paths.scene_seeds.tolist())) == [9, 11]
-    # Training and validation are the same paths, and the expert paths are those scenes'.
-    assert data.validation is data.train
-    assert sorted(set(data.validation_expert.scene_seeds.tolist())) == [9, 11]
-    assert len(data.validation_expert.scene_seeds) == 6
-    everything = load_split(data_dir / MIXED, "train", waypoints=WAYPOINTS)
-    rows = np.isin(everything.scene_seeds, [9, 11])
-    assert np.array_equal(data.train.paths.targets, everything.targets[rows])
-    assert data.dataset_version == everything.dataset_version
-    # The normalization is that of the learned paths alone.
-    assert np.array_equal(
-        data.normalization.joint_mean, Normalization.fit(data.train.paths).joint_mean
-    )
-    assert data.train.targets.shape == (6, WAYPOINTS - 2, len(arm3.joints))
-    # Fewer scenes: those with the lowest seeds.
-    first = load_memorization_data(config, *arguments, scenes=1, expert_classes=1)
-    assert set(first.train.paths.scene_seeds.tolist()) == {9}
-    # The validation is on the learned scenes only, not on all that qualify.
-    assert set(first.validation_expert.scene_seeds.tolist()) == {9}
-    # Scenes of two classes can be asked for as well.
-    other = load_memorization_data(config, *arguments, scenes=2, expert_classes=2)
-    assert sorted(set(other.train.paths.scene_seeds.tolist())) == [8, 10]
-    # With one path per class, a scene of one class has one path.
-    selected = load_memorization_data(
-        data_config(dataset=MIXED, selection="one_per_class"),
-        *arguments,
-        scenes=2,
-        expert_classes=1,
-    )
-    assert selected.train.paths.scene_seeds.tolist() == [9, 11]
-    # The expert paths are all stored ones, whatever the selection.
-    assert len(selected.validation_expert.scene_seeds) == 6
-
-
-def test_memorization_data_of_the_first_planner_seed_has_a_path_in_every_scene(
-    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
-) -> None:
-    config = data_config(dataset=MIXED, selection="one_per_class", planner_seeds=1)
-
-    data = load_memorization_data(
-        config, data_dir, arm3, EVALUATION, fixtures_root, CPU, scenes=2, expert_classes=1
-    )
-
-    # Scenes in which the expert found one class among all its paths and planner seed 0
-    # found a path: two scenes with one path each, of seed 0.
-    assert len(set(data.train.paths.scene_seeds.tolist())) == 2
-    assert len(data.train.targets) == 2
-    assert set(data.train.paths.planner_seeds.tolist()) == {0}
-    assert set(data.validation_expert.scene_seeds.tolist()) == set(
-        data.train.paths.scene_seeds.tolist()
-    )
-
-
-def test_memorization_data_refuses_what_the_split_does_not_have(
-    data_dir: Path, arm3: RobotConfig, fixtures_root: Path
-) -> None:
-    arguments = (data_config(dataset=MIXED), data_dir, arm3, EVALUATION, fixtures_root, CPU)
-
-    with pytest.raises(DatasetError, match=r"has 2 scenes in which the expert found 1 class"):
-        load_memorization_data(*arguments, scenes=3, expert_classes=1)
-    with pytest.raises(DatasetError, match="has 0 scenes in which the expert found 3"):
-        load_memorization_data(*arguments, scenes=1, expert_classes=3)
-    with pytest.raises(ValueError, match="scenes and expert_classes must be at least 1"):
-        load_memorization_data(*arguments, scenes=0, expert_classes=1)
-    strict = dataclasses.replace(EVALUATION, safety_margin=0.05)
-    with pytest.raises(DatasetError, match="do not pass the check of the evaluation"):
-        load_memorization_data(
-            arguments[0], data_dir, arm3, strict, fixtures_root, CPU, scenes=1, expert_classes=1
-        )
-
-
 def test_normalized_inputs_are_turned_back_into_the_encodings() -> None:
     split = hand_made_split()
     normalization = Normalization.fit(split)
@@ -1097,22 +1000,6 @@ def test_training_data_remembers_which_checks_were_reused(
     # Without a cache directory every load checks, and nothing is remembered.
     plain = load_training_data(data_config(), data_dir, arm3, EVALUATION, fixtures_root, CPU)
     assert plain.target_checks == {}
-    # The memorization data of the overfit check uses the same records.
-    kept = [
-        load_memorization_data(
-            data_config(dataset=MIXED),
-            data_dir,
-            arm3,
-            EVALUATION,
-            fixtures_root,
-            CPU,
-            scenes=2,
-            expert_classes=1,
-            cache_dir=cache,
-        ).target_checks["train"]
-        for _ in range(2)
-    ]
-    assert [check.reused for check in kept] == [False, True]
 
 
 def test_two_runs_that_finish_the_same_check_at_once_both_succeed(

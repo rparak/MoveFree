@@ -22,9 +22,8 @@ It refuses to do so if the code is not in the state the generation was
 started from. An existing dataset is never overwritten.
 
 Usage:
-    python scripts/generate_dataset.py --config configs/datasets/development.yaml
-        --name development
-    python scripts/generate_dataset.py --resume data/2026-11-30_2230_development
+    python scripts/generate_dataset.py --config configs/datasets/final.yaml --name final
+    python scripts/generate_dataset.py --resume data/2026-12-06_0818_final
 """
 
 from __future__ import annotations

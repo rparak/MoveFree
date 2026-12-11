@@ -53,11 +53,11 @@ Comparing methods means comparing their runs on the same scenes. The verdict
 on the success criteria C1 to C5 needs the final runs of all three methods.
 
 Usage:
-    python scripts/evaluate.py --config configs/evaluation/development.yaml
-        --name evaluation_development_rrt_connect
-    python scripts/evaluate.py --config configs/evaluation/choice_validation.yaml
-        --setting il_hybrid_n16_b0p2 --model s0 --max-load 2.5
-        --name choice_il_hybrid_n16_b0p2_s0
+    python scripts/evaluate.py --config configs/evaluation/final_test.yaml
+        --setting rrt_connect_p0 --name final_test_rrt_connect_p0
+    python scripts/evaluate.py --config configs/evaluation/final_test.yaml
+        --setting il_hybrid_n16_b0p05 --model s0 --max-load 2.5
+        --name final_test_il_hybrid_n16_b0p05_s0
 """
 
 from __future__ import annotations
