@@ -25,12 +25,22 @@ Assets today:
   pattern of small offsets hides the steps that the palette leaves in the
   gradient of the floor; it depends on the place of a pixel only, so what
   stands still does not flicker. The record of the assets says how far the
-  colours are from those of the frames.
+  colours are from those of the frames;
+* ``results_<figure>``, if the config names a run for it: the figures of the
+  results, copied as they are from a run of ``scripts/plot_results.py``;
+* ``training_history``, if the config names runs for it: the loss and the
+  validation any-of-N rate over the epochs of a CVAE and an MSE model, with
+  the selected epoch;
+* ``methods``, if the config names clips for it: the three methods side by
+  side on the same scenes, as a GIF and as an H.264 video (MP4), made from
+  frames runs of ``scripts/replay.py --mode frames --evaluation-run``, with
+  the title of each clip and, above each panel, the method and the outcome
+  that its evaluation run recorded. The video needs ffmpeg on the PATH.
 
 Each figure is written as a vector file (PDF) and as a PNG image, in the plot
 style of the project (``movefree.viz.plots``). ``--usetex`` sets the text with
-a real LaTeX installation; by default none is needed. The animation is written
-with Pillow.
+a real LaTeX installation; by default none is needed. The GIFs are written
+with Pillow, the video with ffmpeg.
 
 Usage:
     python scripts/make_readme_assets.py
@@ -748,15 +758,28 @@ class MethodPanel:
 
 
 def outcome_text(query: dict[str, Any]) -> str:
-    """The second line of the label of a panel, from what the evaluation run recorded."""
+    """The second line of the label of a panel, from what the evaluation run recorded.
+
+    Raises:
+        AssetError: If the record says that a valid path within the time limit
+            failed, which the judge never records.
+    """
     milliseconds = MILLISECONDS * float(query["planning_time"])
     time = (
         f"{milliseconds:.1f} ms" if milliseconds < _FINE_MILLISECONDS else f"{milliseconds:.0f} ms"
     )
-    if not query.get("success"):
+    if query.get("success"):
+        stage = query.get("stage")
+        return f"planned in {time}" + (f", {STAGE_WORDS[stage]}" if stage in STAGE_WORDS else "")
+    if query.get("status") != "success":
         return f"no path ({str(query.get('status')).replace('_', ' ')}) after {time}"
-    stage = query.get("stage")
-    return f"planned in {time}" + (f", {STAGE_WORDS[stage]}" if stage in STAGE_WORDS else "")
+    # The planner returned a path, but the judge did not accept the query.
+    if query.get("over_time_limit"):
+        return f"over the time limit after {time}"
+    if not query.get("path_valid"):
+        return f"path rejected by the judge after {time}"
+    # A valid path within the time limit is a success, so this record cannot be.
+    raise AssetError("the record contradicts itself")
 
 
 def read_method_panel(
@@ -899,9 +922,9 @@ def methods_pictures(
 
     Raises:
         OSError: If a frame cannot be read.
-        ValueError: If the frames of a clip differ in size.
+        AssetError: If a frame has another size than the first frame of the animation.
     """
-    pictures, ends, panel_height = [], [], None
+    pictures, ends, panel_height, first_size = [], [], None, (0, 0)
     width = methods.panel_width * len(METHODS)
     for clip, panels in clips:
         loaded = []
@@ -910,7 +933,13 @@ def methods_pictures(
             for frame in panel.frames:
                 with Image.open(frame) as image:
                     if panel_height is None:
+                        first_size = image.size
                         panel_height = round(methods.panel_width * image.height / image.width)
+                    elif image.size != first_size:
+                        raise AssetError(
+                            f"{frame} is {image.size[0]} x {image.size[1]} px, the first frame "
+                            f"of the animation {first_size[0]} x {first_size[1]} px"
+                        )
                     frames.append(
                         np.asarray(
                             image.convert("RGB").resize(
@@ -978,6 +1007,9 @@ def write_video(
                 count += 1
         command = [
             ffmpeg,
+            # The target is a draft of this script: a draft left by a killed run is replaced.
+            "-y",
+            "-nostdin",
             "-loglevel",
             "error",
             "-framerate",
@@ -996,7 +1028,9 @@ def write_video(
             "mp4",
             str(target),
         ]
-        done = subprocess.run(command, capture_output=True, text=True, check=False)
+        done = subprocess.run(
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
+        )
     if done.returncode != 0:
         raise AssetError(f"ffmpeg failed: {done.stderr.strip()}")
     return {

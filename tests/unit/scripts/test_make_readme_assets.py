@@ -1113,12 +1113,33 @@ def test_figure_of_the_training_is_drawn_from_the_histories_of_its_runs(
             {"success": False, "planning_time": 0.0027, "status": "no_free_candidate"},
             "no path (no free candidate) after 2.7 ms",
         ),
+        (
+            {"success": False, "planning_time": 5.2, "status": "success", "over_time_limit": True},
+            "over the time limit after 5200 ms",
+        ),
+        (
+            {"success": False, "planning_time": 0.3, "status": "success", "path_valid": False},
+            "path rejected by the judge after 300 ms",
+        ),
     ],
 )
 def test_label_of_a_panel_says_what_its_query_gave(
     script: ModuleType, query: dict, text: str
 ) -> None:
     assert script.outcome_text(query) == text
+
+
+def test_a_record_that_contradicts_itself_has_no_label(script: ModuleType) -> None:
+    # A valid path within the time limit is a success; a record that says it failed is wrong.
+    query = {
+        "success": False,
+        "planning_time": 0.3,
+        "status": "success",
+        "path_valid": True,
+        "over_time_limit": False,
+    }
+    with pytest.raises(script.AssetError, match="the record contradicts itself"):
+        script.outcome_text(query)
 
 
 METHOD_RUNS = {
@@ -1132,8 +1153,19 @@ METHOD_RUNS = {
 }
 
 
-def write_method_runs(runs_dir: Path, frames: dict[str, int], seed: int = 121005) -> None:
-    """Hand-made frames runs of stored queries of the three methods, of one scene."""
+def write_method_runs(
+    runs_dir: Path,
+    frames: dict[str, int],
+    seed: int = 121005,
+    rates: dict[str, int] | None = None,
+    sizes: dict[str, tuple[int, int]] | None = None,
+) -> None:
+    """Hand-made frames runs of stored queries of the three methods, of one scene.
+
+    ``rates`` and ``sizes`` change the frame rate and the frame size (height,
+    width) of a method from 20 per second and 36 x 64 px.
+    """
+    rates, sizes = rates or {}, sizes or {}
     write_config_run(
         runs_dir, "2026-01-01_0030_cvae", {"script": "train.py", "training": {"model": "cvae"}}, {}
     )
@@ -1148,7 +1180,7 @@ def write_method_runs(runs_dir: Path, frames: dict[str, int], seed: int = 121005
             {
                 "script": "replay.py",
                 "mode": "frames",
-                "render": {"playback": {"frames_per_second": 20}},
+                "render": {"playback": {"frames_per_second": rates.get(method, 20)}},
                 "evaluation_run": {
                     "run": evaluation_run,
                     "method": method,
@@ -1174,7 +1206,7 @@ def write_method_runs(runs_dir: Path, frames: dict[str, int], seed: int = 121005
         directory = run_dir / "frames" / "scene"
         directory.mkdir(parents=True)
         for index in range(frames[method]):
-            image = np.full((36, 64, 3), 0.1)
+            image = np.full((*sizes.get(method, (36, 64)), 3), 0.1)
             image[:, 8 * index : 8 * index + 8] = (0.2, 0.9, 0.4)
             mpl_image.imsave(directory / f"frame_{index:04d}.png", image)
 
@@ -1279,3 +1311,46 @@ def test_a_frames_run_of_another_method_makes_no_animation(
 
     assert script.main(with_assets(arguments, methods=methods_asset(clips=[clip]))) == 1
     assert not (tmp_path / "assets" / "methods.gif").exists()
+
+
+@pytest.mark.parametrize(
+    "rates",
+    [
+        # One clip at two frame rates.
+        {"il": 25},
+        # 30 per second is no whole number of hundredths of a second, as a GIF needs.
+        {"rrt_connect": 30, "il": 30, "il_hybrid": 30},
+    ],
+)
+def test_frames_at_a_rate_that_a_gif_cannot_play_make_no_animation(
+    script: ModuleType, arguments: list[str], tmp_path: Path, rates: dict[str, int]
+) -> None:
+    write_method_runs(tmp_path / "runs", {"rrt_connect": 2, "il": 2, "il_hybrid": 2}, rates=rates)
+
+    assert script.main(with_assets(arguments, methods=methods_asset())) == 1
+    assert not (tmp_path / "assets" / "methods.gif").exists()
+
+
+def test_frames_of_another_size_make_no_animation(script: ModuleType, tmp_path: Path) -> None:
+    write_method_runs(
+        tmp_path / "runs", {"rrt_connect": 2, "il": 2, "il_hybrid": 2}, sizes={"il": (40, 64)}
+    )
+    settings = from_dict(MethodsAnimationConfig, methods_asset())
+    clips, _, _ = script.read_methods(tmp_path / "runs", settings)
+
+    with pytest.raises(script.AssetError, match="the first frame of the animation 64 x 36 px"):
+        script.methods_pictures(clips, settings)
+
+
+def test_without_ffmpeg_the_assets_stay_as_they_are(
+    script: ModuleType, arguments: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_method_runs(tmp_path / "runs", {"rrt_connect": 2, "il": 2, "il_hybrid": 2})
+    assert script.main(arguments) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    monkeypatch.setattr(script.shutil, "which", lambda _: None)
+
+    assert script.main(with_assets(arguments, methods=methods_asset())) == 1
+
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before

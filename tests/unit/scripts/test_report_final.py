@@ -551,3 +551,20 @@ def test_report_names_the_methods_for_readers_and_shows_every_table(script: Modu
     )
     assert "| inference_s0 | s0 | 16 | cpu | 0.193 / 0.199 | – |" in text
     assert "| inference_s0 | s0 | 16 | mps | unavailable | – |" in text
+
+
+def test_verdict_without_its_numbers_stops_the_report(script: ModuleType) -> None:
+    complete = {"C3": {"passed": True}}
+    with pytest.raises(script.ReportError, match="the verdict of C3 lacks its numbers"):
+        script.markdown(complete, {}, [])
+
+    c4 = {"C4": {"per_sample_success": {"cvae": []}, "passed": True}}
+    with pytest.raises(script.ReportError, match="the verdict of C4 lacks"):
+        script.markdown(c4, {}, [])
+
+
+def test_incomplete_c4_has_a_dash_and_no_table(script: ModuleType) -> None:
+    text = script.markdown({"C4": script._missing(c4_mse=["s0"])}, {}, [])
+
+    assert "| C4 | incomplete | – |" in text
+    assert "## C4:" not in text

@@ -1045,7 +1045,14 @@ def _render(
                 "iterations": query.iterations,
                 "raw_path_passages": None if query.passages is None else list(query.passages),
             }
-        if planned.shortened is None:
+        if planned.shortened is None and scene_seed in evaluated:
+            logger.warning(
+                "warning: scene %d: no path (%s in the evaluation run); it is drawn without "
+                "a path and without a motion",
+                scene_seed,
+                planned.status.value,
+            )
+        elif planned.shortened is None:
             logger.warning(
                 "warning: scene %d: no path (%s after %d samples); it is drawn without a "
                 "path and without a motion",

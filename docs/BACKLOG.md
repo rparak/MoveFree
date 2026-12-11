@@ -47,9 +47,10 @@ Entry template:
 - **Revisit when:** the learning curve of phase 3 shows that more training scenes help, next to generating a larger dataset.
 
 ## 2026-12-04 – Comparison with other learned planners
-- **Idea:** an extension after phase 5: compare MoveFree with other learned planners, each trained on the MoveFree dataset and run with the same scenes, the same judge, the same post-processing and the same 5 s limit as the methods of `docs/PROJECT.md`. The planners: MPNet, Motion Policy Networks and a diffusion planner, each alone and each wrapped in the IL-Hybrid repair; and PRM as a second classical baseline next to RRT-Connect. The methods that need a point cloud get one sampled from the MuJoCo geometry of the scene, as ground truth without perception. First step: check whether code is available for each method and under which licence.
+- **Status:** an unplanned idea only. The project compares RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid and plans no other method (owner, 2026-12-11; `docs/DECISIONS.md`, 2026-12-11).
+- **Idea:** compare MoveFree with other learned planners, each trained on the MoveFree dataset and run with the same scenes, the same judge, the same post-processing and the same 5 s limit as the methods of `docs/PROJECT.md`. The planners: MPNet, Motion Policy Networks and a diffusion planner, each alone and each wrapped in the IL-Hybrid repair; and PRM as a second classical baseline next to RRT-Connect. The methods that need a point cloud get one sampled from the MuJoCo geometry of the scene, as ground truth without perception. First step: check whether code is available for each method and under which licence.
 - **Why it is out of scope now:** the current scope keeps the CVAE as the only generative model, and `docs/PROJECT.md` compares three methods only: RRT-Connect, IL (the CVAE, with the MSE baseline for criterion C4) and IL-Hybrid (owner, 2026-12-04).
-- **Revisit when:** after phase 5, once the evaluation of the methods in scope is done.
+- **Revisit when:** only if the owner decides to extend the scope; nothing is planned.
 
 ## 2026-12-04 – A training loss that accounts for the clearance to the box
 - **Idea:** add to the loss of a model a term that penalizes a predicted path for coming closer to the box than the safety margin: at its waypoints and at samples along its joint-space segments, for example a hinge on the margin minus the distance of the robot to the box. The loss would then reward what the judge checks, not only the distance to the expert's waypoints.

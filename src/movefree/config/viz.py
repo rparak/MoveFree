@@ -615,6 +615,8 @@ class MethodClip:
 
 # The largest constant rate factor of the H.264 encoder.
 _MAX_CRF = 51
+# A video of H.264 in 4:2:0 needs an even width and height.
+_EVEN = 2
 
 
 @dataclass(frozen=True)
@@ -675,10 +677,6 @@ class MethodsAnimationConfig:
         if not 0 <= self.video_crf <= _MAX_CRF:
             raise ValueError(f"video_crf must lie within [0, {_MAX_CRF}], got {self.video_crf}")
         _check_gif_settings(self)
-
-
-# A video of H.264 in 4:2:0 needs an even width and height.
-_EVEN = 2
 
 
 @dataclass(frozen=True)

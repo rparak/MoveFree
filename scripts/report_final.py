@@ -778,7 +778,13 @@ def _seed(run: str) -> str:
 
 
 def _details(name: str, verdict: dict[str, Any]) -> str:
-    """The numbers per seed behind a verdict, in one cell; a dash where there are none."""
+    """The numbers per seed behind a verdict, in one cell; a dash for an incomplete criterion.
+
+    Raises:
+        ReportError: If the verdict of a complete criterion lacks a number.
+    """
+    if verdict.get("incomplete"):
+        return "–"
     try:
         if name == "C1":
             return ", ".join(
@@ -809,13 +815,19 @@ def _details(name: str, verdict: dict[str, Any]) -> str:
             )
         if name == "C5":
             return f"traced: {verdict['traced']}, reproduced: {verdict['reproduced']}"
-    except (KeyError, TypeError):
-        pass
-    return "–"
+    except (KeyError, TypeError) as err:
+        raise ReportError(f"the verdict of {name} lacks its numbers: {err!r}") from err
+    raise ReportError(f"no details for the criterion {name}")
 
 
 def _c4_lines(verdict: dict[str, Any]) -> list[str]:
-    """The table of C4: the rates of every model on the test split."""
+    """The table of C4: the rates of every model on the test split; none while incomplete.
+
+    Raises:
+        ReportError: If the verdict of a complete C4 lacks a rate.
+    """
+    if not verdict or verdict.get("incomplete"):
+        return []
     try:
         rows = [
             (kind, success["run"], success["rate"], coverage["rate"])
@@ -826,8 +838,8 @@ def _c4_lines(verdict: dict[str, Any]) -> list[str]:
                 strict=True,
             )
         ]
-    except (KeyError, TypeError):
-        return []
+    except (KeyError, TypeError, ValueError) as err:
+        raise ReportError(f"the verdict of C4 lacks its rates: {err!r}") from err
     lines = [
         "",
         "## C4: the CVAE and the MSE baseline on the test split",

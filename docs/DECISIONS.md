@@ -1221,3 +1221,31 @@ Log of project decisions with their rationale. Newest entries at the bottom.
 - **Rationale:** the plan of phase 5 asks for plots of the results; drawn from the report, every figure traces to the runs that the report traced (C5 a). The validator decides the colours instead of the eye.
 - **Alternatives considered:** grey for RRT-Connect as the reference, refused by the validator as a categorical colour; the time by step as stacked bars, which would need a colour per step; one figure per OOD set.
 - **Consequences:** the session draws the figures after each chain with the report; the README figures of phase 5 are made from these runs.
+
+## 2026-12-11 – Only RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid are compared
+- **Decision:** the project compares three methods: RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid. No other method is planned; the other learned planners and a second classical baseline stay in `docs/BACKLOG.md` as unplanned ideas (owner, 2026-12-11).
+- **Rationale:** the scope in `docs/PROJECT.md` names these three methods, with the MSE baseline only for C4 and as an ablation of MoveFree-IL.
+- **Alternatives considered:** an extension after phase 5 with MPNet, Motion Policy Networks, a diffusion planner and PRM (`docs/BACKLOG.md`, 2026-12-04).
+- **Consequences:** the backlog entry says that it is not planned; phase 5 ends the planned work.
+
+## 2026-12-11 – Display names of the methods
+- **Decision:** the final report, its tables, the figures and the README name the methods "RRT-Connect (baseline)", "MoveFree-IL (MSE)", "MoveFree-IL (CVAE)" and "MoveFree-IL-Hybrid (CVAE)" (owner, 2026-12-11). `movefree.config.display_name(method, model_kind)` makes them from the method key and the kind of the model. The keys in code, configs and stored runs stay `rrt_connect`, `il` and `il_hybrid`. In the report the kind is read from the training run of each evaluation run; in the figures of the results the learned methods are the CVAE, since the runs of the MSE models stand on no curve.
+- **Rationale:** the names say which model a learned method uses and that RRT-Connect is the reference; the stored runs keep their keys, so the scripts still read them.
+- **Alternatives considered:** renaming the keys, which would break every stored run.
+- **Consequences:** `report.md`, `scripts/plot_results.py`, `movefree.viz.results` and `scripts/make_readme_assets.py` use the display names.
+
+## 2026-12-11 – The README assets of phase 5: the figures of the results, the training figure and the three methods side by side
+- **Decision:** `scripts/make_readme_assets.py` makes three more assets from stored runs, by `configs/viz/readme_assets.yaml`:
+  - `results_<figure>.{pdf,png}`: the figures `success`, `planning_time`, `candidates` and `training_scenes` copied byte for byte from a run of `scripts/plot_results.py`;
+  - `training_history.{pdf,png}`: the training and validation loss (log scale) and the validation any-of-8 rate over the epochs of the final CVAE and MSE models of seed 0, with a dotted line at the selected epoch (`movefree.viz.results.plot_training_history`); the MSE baseline in `#8a63d2`, which passes the validator of the dataviz skill next to the three method colours;
+  - `methods.gif` and `methods.mp4`: the three methods side by side on three scenes, each panel the frames of a run of `scripts/replay.py --mode frames --evaluation-run`, with the title of the clip and, above each panel, the method and its outcome as stored (planning time, stage, or the status of a failure). The new option `--evaluation-run` draws the stored path and timed trajectory of a query of an evaluation run (`movefree.viz.stored_for_display`), so the picture shows what was judged, not a new plan. The MP4 is written by ffmpeg (libx264, `crf` 20), which is a system tool and not a dependency; without it the script stops with an error that says so.
+  - **The scenes, chosen by a rule and not by eye:** on the final test, of the scenes after the 5 warm-up queries, the lowest seed that all three methods solve with MoveFree-IL-Hybrid ending at the check (121006), and the lowest seed where MoveFree-IL finds no free candidate and MoveFree-IL-Hybrid repairs one (121005); on "OOD size and yaw" the lowest seed after the warm-up queries that all three solve (130005). The evaluation runs are those of planner seed 0 and of the models of seed 0. Scene 130005 replaces the OOD example of the README, seed 388, chosen under the OOD definition before step 7.
+- **Rationale:** the plan of phase 5 asks for plots and a video of the three methods; drawn from the evaluation runs, the animation shows the measured outcome of each query and traces to the report.
+- **Alternatives considered:** planning the scenes again for the picture, which would show another path than the one judged; a GIF only, which loses quality on the dark scene; a training figure in a new `docs/SPEC.md`, which the repository does not have (the figure is in the README).
+- **Consequences:** `docs/assets/assets.json` records the runs and commits of the new assets; a stale asset is removed when the config drops it.
+
+## 2026-12-11 – The end of phase 5
+- **Decision:** phase 5 is done. The final report `runs/2026-12-11_1224_final_report`, from a clean tree at `8b21b55`, passes C1 to C5 with every seed; its figures are `runs/2026-12-11_1224_results_figures`. The branch `phase-5-evaluation` goes to `main` by a pull request, merged by the owner with a merge commit after CI is green.
+- **Rationale:** every criterion has its runs, checked against the roles of the report (`docs/DECISIONS.md`, 2026-12-08, "The final report").
+- **Alternatives considered:** none.
+- **Consequences:** the planned work of the project is done; further work starts only from `docs/BACKLOG.md` by a decision.
