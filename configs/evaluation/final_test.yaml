@@ -46,7 +46,11 @@ goal_tolerance: 1.0e-9
 trajectory_check_time_step: 0.00037
 
 # The final models of each training seed, their selected epochs: the CVAE
-# (docs/DECISIONS.md, 2026-12-07, "The plan of phase 4") and the MSE baseline.
+# (docs/DECISIONS.md, 2026-12-07, "The plan of phase 4") and the MSE baseline;
+# then the CVAE of the ablation of the size of the dataset, trained on 5,000 and
+# on 10,000 of the 20,000 training scenes of the final dataset
+# (docs/DECISIONS.md, 2026-12-08; runs/2026-12-11_0312_c4_coverage_dataset_size_chain,
+# commit 010ea0c).
 models:
   - {name: s0, training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0}
   - {name: s1, training_run: runs/2026-12-06_1711_final_cvae_s1_base_s1}
@@ -54,6 +58,12 @@ models:
   - {name: mse_s0, training_run: runs/2026-12-06_1830_final_mse_s0_base_s0}
   - {name: mse_s1, training_run: runs/2026-12-06_1906_final_mse_s1_base_s1}
   - {name: mse_s2, training_run: runs/2026-12-06_1941_final_mse_s2_base_s2}
+  - {name: scenes5000_s0, training_run: runs/2026-12-11_0343_final_cvae_scenes5000_s0_base_s0}
+  - {name: scenes5000_s1, training_run: runs/2026-12-11_0416_final_cvae_scenes5000_s1_base_s1}
+  - {name: scenes5000_s2, training_run: runs/2026-12-11_0449_final_cvae_scenes5000_s2_base_s2}
+  - {name: scenes10000_s0, training_run: runs/2026-12-11_0612_final_cvae_scenes10000_s0_base_s0}
+  - {name: scenes10000_s1, training_run: runs/2026-12-11_0648_final_cvae_scenes10000_s1_base_s1}
+  - {name: scenes10000_s2, training_run: runs/2026-12-11_0723_final_cvae_scenes10000_s2_base_s2}
 
 # The settings: RRT-Connect with the planner seeds 0, 1 and 2, the reference of C1
 # and C2 by their mean; pure IL and IL-Hybrid with the chosen N = 16 and repair

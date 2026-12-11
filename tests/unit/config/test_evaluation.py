@@ -368,6 +368,13 @@ def test_final_sets_name_the_settings_and_models_of_phase_5(repo_root: Path) -> 
         ("mse_s0", Path("runs/2026-12-06_1830_final_mse_s0_base_s0")),
         ("mse_s1", Path("runs/2026-12-06_1906_final_mse_s1_base_s1")),
         ("mse_s2", Path("runs/2026-12-06_1941_final_mse_s2_base_s2")),
+        # The ablation of the size of the dataset (owner, docs/DECISIONS.md, 2026-12-08).
+        ("scenes5000_s0", Path("runs/2026-12-11_0343_final_cvae_scenes5000_s0_base_s0")),
+        ("scenes5000_s1", Path("runs/2026-12-11_0416_final_cvae_scenes5000_s1_base_s1")),
+        ("scenes5000_s2", Path("runs/2026-12-11_0449_final_cvae_scenes5000_s2_base_s2")),
+        ("scenes10000_s0", Path("runs/2026-12-11_0612_final_cvae_scenes10000_s0_base_s0")),
+        ("scenes10000_s1", Path("runs/2026-12-11_0648_final_cvae_scenes10000_s1_base_s1")),
+        ("scenes10000_s2", Path("runs/2026-12-11_0723_final_cvae_scenes10000_s2_base_s2")),
     ]
     # The final OOD sets: RRT-Connect with planner seed 0 and the chosen settings.
     for name in ("ood_size_yaw_final", "ood_place_final"):
