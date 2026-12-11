@@ -63,3 +63,71 @@ timing_repeat:
     - 2026-12-08_1353_final_test_repeat_il_hybrid_n16_b0p05_s0
     - 2026-12-08_1358_final_test_repeat_il_hybrid_n16_b0p05_s1
     - 2026-12-08_1404_final_test_repeat_il_hybrid_n16_b0p05_s2
+
+# The second chain (runs/2026-12-10_2239_ood_reproduction_inference_chain, commit
+# 010ea0c): the final OOD sets, the reproduction pairs of C5 (b) and the timing of
+# the inference.
+ood_sets:
+  - name: ood_size_yaw
+    evaluation: evaluation/ood_size_yaw_final.yaml
+    runs:
+      rrt_connect:
+        - 2026-12-10_2244_final_ood_size_yaw_rrt_connect_p0
+      il:
+        - 2026-12-10_2259_final_ood_size_yaw_il_n16_s0
+        - 2026-12-10_2307_final_ood_size_yaw_il_n16_s1
+        - 2026-12-10_2312_final_ood_size_yaw_il_n16_s2
+      il_hybrid:
+        - 2026-12-10_2318_final_ood_size_yaw_il_hybrid_n16_b0p05_s0
+        - 2026-12-10_2329_final_ood_size_yaw_il_hybrid_n16_b0p05_s1
+        - 2026-12-10_2342_final_ood_size_yaw_il_hybrid_n16_b0p05_s2
+  - name: ood_place
+    evaluation: evaluation/ood_place_final.yaml
+    runs:
+      rrt_connect:
+        - 2026-12-10_2352_final_ood_place_rrt_connect_p0
+      il:
+        - 2026-12-11_0005_final_ood_place_il_n16_s0
+        - 2026-12-11_0010_final_ood_place_il_n16_s1
+        - 2026-12-11_0014_final_ood_place_il_n16_s2
+      il_hybrid:
+        - 2026-12-11_0019_final_ood_place_il_hybrid_n16_b0p05_s0
+        - 2026-12-11_0026_final_ood_place_il_hybrid_n16_b0p05_s1
+        - 2026-12-11_0033_final_ood_place_il_hybrid_n16_b0p05_s2
+reproduction:
+  - method: rrt_connect
+    first: 2026-12-11_0039_final_reproduction_rrt_connect_p0
+    repeat: 2026-12-11_0044_final_reproduction_repeat_rrt_connect_p0
+  - method: il
+    first: 2026-12-11_0041_final_reproduction_il_n16_s0
+    repeat: 2026-12-11_0046_final_reproduction_repeat_il_n16_s0
+  - method: il_hybrid
+    first: 2026-12-11_0043_final_reproduction_il_hybrid_n16_b0p05_s0
+    repeat: 2026-12-11_0047_final_reproduction_repeat_il_hybrid_n16_b0p05_s0
+inference:
+  - 2026-12-11_0050_inference_final_test_il_n16_s0
+  - 2026-12-11_0052_inference_final_test_il_n16_s1
+  - 2026-12-11_0054_inference_final_test_il_n16_s2
+
+# The third chain (runs/2026-12-11_0054_ablation_n_mse_chain, commit 010ea0c): the
+# ablation of N. Not made there, for the load of the machine: il_hybrid_n64_b0p05
+# with s1 and s2, and the MSE baseline as a planner (il_n1 with mse_s0..2).
+ablations:
+  - name: n_ablation
+    runs:
+      - 2026-12-11_0059_final_test_il_n8_s0
+      - 2026-12-11_0104_final_test_il_n8_s1
+      - 2026-12-11_0108_final_test_il_n8_s2
+      - 2026-12-11_0112_final_test_il_n32_s0
+      - 2026-12-11_0117_final_test_il_n32_s1
+      - 2026-12-11_0122_final_test_il_n32_s2
+      - 2026-12-11_0126_final_test_il_n64_s0
+      - 2026-12-11_0131_final_test_il_n64_s1
+      - 2026-12-11_0136_final_test_il_n64_s2
+      - 2026-12-11_0143_final_test_il_hybrid_n8_b0p05_s0
+      - 2026-12-11_0148_final_test_il_hybrid_n8_b0p05_s1
+      - 2026-12-11_0156_final_test_il_hybrid_n8_b0p05_s2
+      - 2026-12-11_0201_final_test_il_hybrid_n32_b0p05_s0
+      - 2026-12-11_0209_final_test_il_hybrid_n32_b0p05_s1
+      - 2026-12-11_0214_final_test_il_hybrid_n32_b0p05_s2
+      - 2026-12-11_0221_final_test_il_hybrid_n64_b0p05_s0
