@@ -532,29 +532,196 @@ class MotionGifConfig:
             )
         if not (math.isfinite(self.final_hold) and self.final_hold >= 0.0):
             raise ValueError(f"final_hold must be finite and not negative, got {self.final_hold}")
-        if not (math.isfinite(self.max_megabytes) and self.max_megabytes > 0.0):
-            raise ValueError(f"max_megabytes must be positive and finite, got {self.max_megabytes}")
-        if not (
-            math.isfinite(self.dither_strength) and 0.0 <= self.dither_strength < _COLOR_LEVELS
-        ):
-            raise ValueError(
-                f"dither_strength must lie within [0, {_COLOR_LEVELS}), got {self.dither_strength}"
-            )
-        if self.palette_frames < 1:
-            raise ValueError(f"palette_frames must be at least 1, got {self.palette_frames}")
-        if not 0.0 <= self.palette_count_exponent <= 1.0:
-            raise ValueError(
-                f"palette_count_exponent must lie within [0, 1], got {self.palette_count_exponent}"
-            )
-        if self.palette_refinements < 0:
-            raise ValueError(
-                f"palette_refinements must not be negative, got {self.palette_refinements}"
-            )
-        if not 0 <= self.palette_outlier_colors < _COLOR_LEVELS:
-            raise ValueError(
-                f"palette_outlier_colors must lie within [0, {_COLOR_LEVELS}), "
-                f"got {self.palette_outlier_colors}"
-            )
+        _check_gif_settings(self)
+
+
+def _check_gif_settings(config: MotionGifConfig | MethodsAnimationConfig) -> None:
+    """Checks the size limit, the dither and the palette settings of an animated picture."""
+    if not (math.isfinite(config.max_megabytes) and config.max_megabytes > 0.0):
+        raise ValueError(f"max_megabytes must be positive and finite, got {config.max_megabytes}")
+    if not (
+        math.isfinite(config.dither_strength) and 0.0 <= config.dither_strength < _COLOR_LEVELS
+    ):
+        raise ValueError(
+            f"dither_strength must lie within [0, {_COLOR_LEVELS}), got {config.dither_strength}"
+        )
+    if config.palette_frames < 1:
+        raise ValueError(f"palette_frames must be at least 1, got {config.palette_frames}")
+    if not 0.0 <= config.palette_count_exponent <= 1.0:
+        raise ValueError(
+            f"palette_count_exponent must lie within [0, 1], got {config.palette_count_exponent}"
+        )
+    if config.palette_refinements < 0:
+        raise ValueError(
+            f"palette_refinements must not be negative, got {config.palette_refinements}"
+        )
+    if not 0 <= config.palette_outlier_colors < _COLOR_LEVELS:
+        raise ValueError(
+            f"palette_outlier_colors must lie within [0, {_COLOR_LEVELS}), "
+            f"got {config.palette_outlier_colors}"
+        )
+
+
+def _check_run_folder(name: str, run: str) -> None:
+    """Checks that a field names a run folder."""
+    if not _RUN_FOLDER.fullmatch(run):
+        raise ValueError(
+            f"{name} must be the name of a run folder, <YYYY-MM-DD_HHMM>_<name>, got {run!r}"
+        )
+
+
+@dataclass(frozen=True)
+class MethodFramesRuns:
+    """The frames runs of one scene, one per method.
+
+    Each is a run of ``scripts/replay.py --mode frames --evaluation-run`` of an
+    evaluation run of its method.
+
+    Attributes:
+        rrt_connect: Run folder of the frames of RRT-Connect.
+        il: Run folder of the frames of pure IL.
+        il_hybrid: Run folder of the frames of IL-Hybrid.
+    """
+
+    rrt_connect: str
+    il: str
+    il_hybrid: str
+
+    def __post_init__(self) -> None:
+        for name in ("rrt_connect", "il", "il_hybrid"):
+            _check_run_folder(name, getattr(self, name))
+
+
+@dataclass(frozen=True)
+class MethodClip:
+    """One scene of the animation of the methods: the three methods side by side.
+
+    Attributes:
+        title: Title of the scene, shown above the panels.
+        scene_seed: Seed of the scene in the frames runs.
+        frames_runs: The frames runs of the methods.
+    """
+
+    title: str
+    scene_seed: int
+    frames_runs: MethodFramesRuns
+
+    def __post_init__(self) -> None:
+        if not self.title.strip():
+            raise ValueError("a clip needs a title")
+        if self.scene_seed < 0:
+            raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
+
+
+# The largest constant rate factor of the H.264 encoder.
+_MAX_CRF = 51
+
+
+@dataclass(frozen=True)
+class MethodsAnimationConfig:
+    """The animation of the three methods on a few scenes, as an animated picture and a video.
+
+    Every clip shows one scene: the motions of the three methods side by side,
+    each panel with the name of its method and its planning time above it,
+    played together in real time; a panel whose motion has ended holds its
+    last frame until the longest one ends.
+
+    Attributes:
+        clips: The scenes, in the order in which they are played.
+        panel_width: Width of the picture of one method [px]; even, so that
+            the video can be encoded.
+        title_height: Height of the row of the title of a clip [px].
+        label_height: Height of the row of the labels of the panels [px].
+        font_size: Size of the text [px].
+        background: Colour of the rows of the text, hex.
+        text_color: Colour of the text, hex.
+        clip_hold: Time for which the last frame of a clip is shown longer [s].
+        max_megabytes: Largest size of the animated picture [MB, 10^6 bytes].
+        video_crf: Constant rate factor of the H.264 video, 0 (lossless) to
+            51; lower is better and larger.
+        dither_strength: See ``MotionGifConfig``.
+        palette_frames: See ``MotionGifConfig``.
+        palette_count_exponent: See ``MotionGifConfig``.
+        palette_outlier_colors: See ``MotionGifConfig``.
+        palette_refinements: See ``MotionGifConfig``.
+    """
+
+    clips: tuple[MethodClip, ...]
+    panel_width: int
+    title_height: int
+    label_height: int
+    font_size: int
+    background: str
+    text_color: str
+    clip_hold: float
+    max_megabytes: float
+    video_crf: int
+    dither_strength: float
+    palette_frames: int
+    palette_count_exponent: float
+    palette_outlier_colors: int
+    palette_refinements: int
+
+    def __post_init__(self) -> None:
+        if not self.clips:
+            raise ValueError("the animation of the methods needs at least one clip")
+        if self.panel_width < _EVEN or self.panel_width % _EVEN:
+            raise ValueError(f"panel_width must be even and positive, got {self.panel_width}")
+        if self.title_height < 1 or self.label_height < 1 or self.font_size < 1:
+            raise ValueError("title_height, label_height and font_size must be at least 1")
+        _require_colors(self, ("background", "text_color"))
+        if not (math.isfinite(self.clip_hold) and self.clip_hold >= 0.0):
+            raise ValueError(f"clip_hold must be finite and not negative, got {self.clip_hold}")
+        if not 0 <= self.video_crf <= _MAX_CRF:
+            raise ValueError(f"video_crf must lie within [0, {_MAX_CRF}], got {self.video_crf}")
+        _check_gif_settings(self)
+
+
+# A video of H.264 in 4:2:0 needs an even width and height.
+_EVEN = 2
+
+
+@dataclass(frozen=True)
+class TrainingCurvesConfig:
+    """The training runs that the figure of the training of the README shows.
+
+    Attributes:
+        cvae_run: Run folder of ``scripts/train.py`` of the CVAE.
+        mse_run: Run folder of ``scripts/train.py`` of the MSE baseline.
+        cvae_color: Colour of the CVAE, hex.
+        mse_color: Colour of the MSE baseline, hex.
+    """
+
+    cvae_run: str
+    mse_run: str
+    cvae_color: str
+    mse_color: str
+
+    def __post_init__(self) -> None:
+        _check_run_folder("cvae_run", self.cvae_run)
+        _check_run_folder("mse_run", self.mse_run)
+        _require_colors(self, ("cvae_color", "mse_color"))
+
+
+@dataclass(frozen=True)
+class ResultFiguresAssetConfig:
+    """The figures of the results that the README shows, from a run of ``scripts/plot_results.py``.
+
+    Attributes:
+        run: Run folder of ``scripts/plot_results.py``.
+        figures: Names of its figures that are copied, as PDF and PNG.
+    """
+
+    run: str
+    figures: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _check_run_folder("run", self.run)
+        if not self.figures or len(set(self.figures)) != len(self.figures):
+            raise ValueError("figures must name at least one figure, none twice")
+        for figure in self.figures:
+            if not _NAME.fullmatch(figure):
+                raise ValueError(f"a figure name must be a name, got {figure!r}")
 
 
 @dataclass(frozen=True)
@@ -633,11 +800,17 @@ class ReadmeAssetsConfig:
             the README has none.
         direct_path: Run of the figure of the direct motion of a scene;
             ``None`` as long as the README has none.
+        results: Run of the figures of the results; ``None`` for none.
+        training: Runs of the figure of the training; ``None`` for none.
+        methods: Runs of the animation of the methods; ``None`` for none.
     """
 
     survey_plots: SurveyPlotsConfig
     motion: MotionGifConfig | None
     direct_path: DirectPathFigureConfig | None
+    results: ResultFiguresAssetConfig | None = None
+    training: TrainingCurvesConfig | None = None
+    methods: MethodsAnimationConfig | None = None
 
 
 # Name of the files of a figure: lowercase letters, digits and underscores.

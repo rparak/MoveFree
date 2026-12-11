@@ -39,27 +39,37 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import logging
 import math
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import yaml
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from movefree.bench.homotopy import Passage
 from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, stored_git_state
 from movefree.config import (
+    METHODS,
     ConfigError,
     DirectPathFigureConfig,
+    MethodClip,
+    MethodsAnimationConfig,
     MotionGifConfig,
     ReadmeAssetsConfig,
     RenderConfig,
+    ResultFiguresAssetConfig,
+    TrainingCurvesConfig,
+    display_name,
+    hex_to_rgb,
     load_config,
 )
 from movefree.viz.plots import (
@@ -70,6 +80,7 @@ from movefree.viz.plots import (
     plot_style,
     save_figure,
 )
+from movefree.viz.results import TrainingHistory, plot_training_history
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIGS_DIR = REPO_ROOT / "configs"
@@ -110,6 +121,23 @@ BYTES_PER_MEGABYTE = 1_000_000
 _COLOR_CHANNELS = 3
 PASSAGE_SHARES = "survey_passage_shares"
 DISTINCT_CLASSES = "survey_distinct_classes"
+PLOT_RESULTS_SCRIPT = "plot_results.py"
+TRAIN_SCRIPT = "train.py"
+EVALUATION_SCRIPT = "evaluate.py"
+RESULTS_PREFIX = "results_"
+TRAINING = "training_history"
+METHODS_ANIMATION = "methods"
+METHODS_GIF = "methods.gif"
+METHODS_VIDEO = "methods.mp4"
+FIGURE_SUFFIXES = (".pdf", ".png")
+# The names of the stages at which IL-Hybrid ends a query, in the labels of the animation.
+STAGE_WORDS = {"check": "candidate passed", "repair": "repaired", "fallback": "fell back"}
+# Below this planning time a label shows a tenth of a millisecond [ms].
+_FINE_MILLISECONDS = 100.0
+# Space between the text and the edge of its row, as a share of the font size.
+_TEXT_INSET = 0.5
+# Lines of text in the label of a panel: the method and its outcome.
+_LABEL_LINES = 2
 TRAIN_TITLE = "Training scenes"
 OOD_TITLE = "OOD scenes"
 
@@ -294,7 +322,9 @@ def read_direct_path(
     return image, shown, provenance
 
 
-def motion_palette(frames: list[np.ndarray], motion: MotionGifConfig) -> np.ndarray:
+def motion_palette(
+    frames: list[np.ndarray], motion: MotionGifConfig | MethodsAnimationConfig
+) -> np.ndarray:
     """Builds the one palette of an animation from the colours of its frames.
 
     A palette that follows the pixel counts gives nearly all of its colours
@@ -485,13 +515,40 @@ def write_motion(
                 )
             resized = image.convert("RGB").resize((motion.width, height), Image.Resampling.LANCZOS)
             pictures.append(np.asarray(resized))
-    palette = motion_palette(pictures, motion)
-    offsets = motion.dither_strength * dither_pattern(height, motion.width)
+    written = write_gif(pictures, durations, target, motion)
+    return {"final_hold_s": hold_ms / MILLISECONDS, **written}
+
+
+def write_gif(
+    pictures: list[np.ndarray],
+    durations: list[int],
+    target: Path,
+    settings: MotionGifConfig | MethodsAnimationConfig,
+) -> dict[str, Any]:
+    """Writes pictures as an animated picture that plays in a loop, with one palette for all.
+
+    Args:
+        pictures: The frames, RGB arrays of one size; at least one.
+        durations: Time for which every frame is shown [ms], whole hundredths
+            of a second.
+        target: File of the animation.
+        settings: The palette and the dither.
+
+    Returns:
+        ``width``, ``height``, ``frames``, ``stored_frames``, ``duration_s``,
+        ``palette_colors`` and the colour errors, as ``write_motion`` describes them.
+
+    Raises:
+        OSError: If the animation cannot be written.
+    """
+    height, width = pictures[0].shape[:2]
+    palette = motion_palette(pictures, settings)
+    offsets = settings.dither_strength * dither_pattern(height, width)
     written, errors, patch_error = [], [], 0.0
     for picture in pictures:
         dithered = np.clip(np.rint(picture + offsets), 0, _WHITE).astype(np.uint8)
         indices = nearest_palette_indices(dithered, palette)
-        image = Image.frombytes("P", (motion.width, height), indices.tobytes())
+        image = Image.frombytes("P", (width, height), indices.tobytes())
         image.putpalette(palette.tobytes())
         written.append(image)
         # Against the frame itself, not against the frame with the pattern on it.
@@ -503,12 +560,11 @@ def write_motion(
         stored_frames = stored.n_frames
     errors = np.concatenate(errors)
     return {
-        "width": motion.width,
+        "width": width,
         "height": height,
         "frames": len(written),
         "stored_frames": stored_frames,
         "duration_s": sum(durations) / MILLISECONDS,
-        "final_hold_s": hold_ms / MILLISECONDS,
         "palette_colors": len(palette),
         "mean_color_error": float(errors.mean()),
         "p99_color_error": float(np.percentile(errors, _P99)),
@@ -570,6 +626,439 @@ def survey_data(run: str, metrics: dict[str, Any]) -> tuple[dict[Passage, float]
             f"a scene survey ({type(err).__name__}: {err})"
         ) from err
     return shares, classes
+
+
+def read_result_figures(
+    runs_dir: Path, results: ResultFiguresAssetConfig
+) -> tuple[list[tuple[Path, str]], dict[str, Any], dict[str, Any]]:
+    """Finds the figures of the results that the README shows.
+
+    Args:
+        runs_dir: Directory of all runs.
+        results: Which run of ``scripts/plot_results.py`` and which of its figures.
+
+    Returns:
+        Every file that is copied with the name it gets in the assets
+        (``results_<figure>.pdf`` and ``.png``), what the figures show (the
+        report run and the runs of every figure) and the provenance of the run.
+
+    Raises:
+        AssetError: If the run is not a finished run of the script, or lacks a figure.
+    """
+    config, metrics, provenance = read_run(runs_dir, results.run, PLOT_RESULTS_SCRIPT)
+    run_dir = runs_dir / results.run
+    drawn = metrics.get("figures") if isinstance(metrics, dict) else None
+    if not isinstance(drawn, dict):
+        raise AssetError(f"{run_dir} does not list its figures")
+    files, shown = [], {"report_run": config.get("report_run"), "figures": {}}
+    for figure in results.figures:
+        if figure not in drawn:
+            raise AssetError(f"{run_dir} did not draw the figure {figure}")
+        for suffix in FIGURE_SUFFIXES:
+            source = run_dir / f"{figure}{suffix}"
+            if not source.is_file():
+                raise AssetError(f"{run_dir} has no {source.name}")
+            files.append((source, f"{RESULTS_PREFIX}{figure}{suffix}"))
+        shown["figures"][figure] = drawn[figure]
+    return files, shown, provenance
+
+
+def read_training(
+    runs_dir: Path, training: TrainingCurvesConfig
+) -> tuple[list[TrainingHistory], dict[str, Any], list[dict[str, Any]]]:
+    """Reads the histories of the training runs that the figure of the training shows.
+
+    Args:
+        runs_dir: Directory of all runs.
+        training: Which runs, and their colours.
+
+    Returns:
+        The history of every run, CVAE first; what the figure shows of each
+        (the selected epoch, its any-of-N rate, the epochs); and the
+        provenance of the runs.
+
+    Raises:
+        AssetError: If a run is not a finished training run of its kind, or
+            its record lacks the history or the selection.
+    """
+    histories, shown, sources = [], {}, []
+    for kind, run, color in (
+        ("cvae", training.cvae_run, training.cvae_color),
+        ("mse", training.mse_run, training.mse_color),
+    ):
+        config, metrics, provenance = read_run(runs_dir, run, TRAIN_SCRIPT)
+        try:
+            if config["training"]["model"] != kind:
+                raise AssetError(f"{run} is not a training run of the {kind.upper()} model")
+            history = metrics["history"]
+            passes = [entry for entry in history if entry["validation"] is not None]
+            selected = metrics["selected"]
+            label = "MSE baseline" if kind == "mse" else kind.upper()
+            histories.append(
+                TrainingHistory(
+                    label=label,
+                    color=color,
+                    epochs=np.array([entry["epoch"] for entry in history]),
+                    train_loss=np.array([entry["train_loss"] for entry in history], dtype=float),
+                    validation_loss=np.array(
+                        [entry["validation_loss"] for entry in history], dtype=float
+                    ),
+                    validation_epochs=np.array([entry["epoch"] for entry in passes]),
+                    any_of_n=np.array(
+                        [entry["validation"]["any_of_n_success"] for entry in passes], dtype=float
+                    ),
+                    samples=int(selected["validation"]["requested_samples"]),
+                    selected_epoch=int(selected["epoch"]),
+                )
+            )
+            shown[label] = {
+                "run": run,
+                "epochs": len(history),
+                "validation_passes": len(passes),
+                "selected_epoch": int(selected["epoch"]),
+                "selected_any_of_n_success": selected["validation"]["any_of_n_success"],
+                "samples": int(selected["validation"]["requested_samples"]),
+            }
+        except (KeyError, TypeError, ValueError) as err:
+            raise AssetError(
+                f"{run} does not record a history and a selection ({type(err).__name__}: {err})"
+            ) from err
+        sources.append(provenance)
+    return histories, shown, sources
+
+
+@dataclasses.dataclass(frozen=True)
+class MethodPanel:
+    """The frames of one method in one clip of the animation of the methods.
+
+    Attributes:
+        method: The method.
+        name: Its name for readers.
+        outcome: What its query gave, for the label: the planning time and,
+            for IL-Hybrid, the stage; or that it found no path.
+        frames: The image files of its frames, in their order.
+        frames_per_second: The frame rate of its run.
+    """
+
+    method: str
+    name: str
+    outcome: str
+    frames: list[Path]
+    frames_per_second: int
+
+
+def outcome_text(query: dict[str, Any]) -> str:
+    """The second line of the label of a panel, from what the evaluation run recorded."""
+    milliseconds = MILLISECONDS * float(query["planning_time"])
+    time = (
+        f"{milliseconds:.1f} ms" if milliseconds < _FINE_MILLISECONDS else f"{milliseconds:.0f} ms"
+    )
+    if not query.get("success"):
+        return f"no path ({str(query.get('status')).replace('_', ' ')}) after {time}"
+    stage = query.get("stage")
+    return f"planned in {time}" + (f", {STAGE_WORDS[stage]}" if stage in STAGE_WORDS else "")
+
+
+def read_method_panel(
+    runs_dir: Path, run: str, method: str, scene_seed: int
+) -> tuple[MethodPanel, dict[str, Any], dict[str, Any]]:
+    """Reads the frames of one method in one scene from a frames run of a stored query.
+
+    Args:
+        runs_dir: Directory of all runs.
+        run: Run folder of ``scripts/replay.py --mode frames --evaluation-run``.
+        method: The method that the run must show.
+        scene_seed: The scene.
+
+    Returns:
+        The panel; what it shows (the evaluation run, setting, model, scene
+        and the recorded outcome of the query); and the provenance of the
+        frames run and of its evaluation run.
+
+    Raises:
+        AssetError: If the run is not such a frames run of the method, does
+            not hold the scene, or lacks a frame.
+    """
+    config, metrics, provenance = read_run(runs_dir, run, REPLAY_SCRIPT)
+    run_dir = runs_dir / run
+    try:
+        if config["mode"] != FRAMES_MODE or "evaluation_run" not in config:
+            raise AssetError(f"{run_dir} is not a frames run of an evaluation run")
+        measured = config["evaluation_run"]
+        if measured["method"] != method:
+            raise AssetError(f"{run_dir} shows {measured['method']}, not {method}")
+        kind = None
+        if method != "rrt_connect":
+            evaluation, _, _ = read_run(runs_dir, measured["run"], EVALUATION_SCRIPT)
+            training_run = Path(evaluation["planner"]["training_run"]).name
+            training, _, _ = read_run(runs_dir, training_run, TRAIN_SCRIPT)
+            kind = training["training"]["model"]
+        _, _, evaluation_source = read_run(runs_dir, measured["run"], EVALUATION_SCRIPT)
+        scenes = [scene for scene in metrics["scenes"] if scene["scene_seed"] == scene_seed]
+        if len(scenes) != 1:
+            raise AssetError(f"{run_dir} does not hold scene {scene_seed}")
+        (scene,) = scenes
+        rate = int(config["render"]["playback"]["frames_per_second"])
+        directory = run_dir / scene["frames"]["directory"]
+        count = int(scene["frames"]["count"])
+        query = scene["evaluation_query"]
+        outcome = outcome_text(query)
+    except (KeyError, TypeError, ValueError) as err:
+        raise AssetError(
+            f"{run_dir} does not describe the frames of a stored query "
+            f"({type(err).__name__}: {err})"
+        ) from err
+    frames = [directory / f"frame_{index:04d}.png" for index in range(count)]
+    missing = [frame.name for frame in frames if not frame.is_file()]
+    if count < 1 or missing:
+        raise AssetError(f"{directory} lacks frames")
+    panel = MethodPanel(method, display_name(method, kind), outcome, frames, rate)
+    shown = {
+        "frames_run": run,
+        "evaluation_run": measured["run"],
+        "setting": measured.get("setting"),
+        "model": measured.get("model"),
+        "name": panel.name,
+        "query": query,
+        "frames": count,
+    }
+    return panel, shown, {"frames": provenance, "evaluation": evaluation_source}
+
+
+def read_methods(
+    runs_dir: Path, methods: MethodsAnimationConfig
+) -> tuple[list[tuple[MethodClip, list[MethodPanel]]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Reads the panels of every clip of the animation of the methods.
+
+    Returns:
+        Every clip with its panels in the order of the methods; what every
+        clip shows; and the provenance of every run.
+
+    Raises:
+        AssetError: If a run does not fit, or the runs differ in frame rate,
+            or the frame rate cannot be played exactly in a GIF.
+    """
+    clips, shown, sources, rates = [], [], [], set()
+    for clip in methods.clips:
+        panels, clip_shown = [], {"title": clip.title, "scene_seed": clip.scene_seed, "panels": []}
+        for method in METHODS:
+            panel, panel_shown, source = read_method_panel(
+                runs_dir, getattr(clip.frames_runs, method), method, clip.scene_seed
+            )
+            panels.append(panel)
+            clip_shown["panels"].append(panel_shown)
+            sources += [source["frames"], source["evaluation"]]
+            rates.add(panel.frames_per_second)
+        clips.append((clip, panels))
+        shown.append(clip_shown)
+    if len(rates) != 1:
+        raise AssetError(f"the frames runs differ in their frame rate: {sorted(rates)}")
+    (rate,) = rates
+    frame_time = 1.0 / rate / GIF_TIME_UNIT
+    if not math.isclose(frame_time, round(frame_time)) or round(frame_time) < 1:
+        raise AssetError(
+            f"a frame at {rate} frames per second is not a whole number of hundredths of a "
+            "second: a GIF cannot play it in real time"
+        )
+    unique = {(source["run"]): source for source in sources}
+    return clips, shown, list(unique.values())
+
+
+def _text_row(
+    width: int, height: int, texts: list[tuple[int, list[str]]], methods: MethodsAnimationConfig
+) -> np.ndarray:
+    """A row of text: every block of lines starts at its left edge [px]."""
+    image = Image.new("RGB", (width, height), _rgb(methods.background))
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=methods.font_size)
+    inset = round(_TEXT_INSET * methods.font_size)
+    line_height = (height - 2 * inset) / max(len(lines) for _, lines in texts)
+    for left, lines in texts:
+        for number, line in enumerate(lines):
+            top = inset + number * line_height
+            draw.text((left + inset, top), line, font=font, fill=_rgb(methods.text_color))
+    return np.asarray(image)
+
+
+def _rgb(color: str) -> tuple[int, int, int]:
+    return tuple(round(_WHITE * channel) for channel in hex_to_rgb(color))
+
+
+def methods_pictures(
+    clips: list[tuple[MethodClip, list[MethodPanel]]], methods: MethodsAnimationConfig
+) -> tuple[list[np.ndarray], list[int]]:
+    """Builds the frames of the animation of the methods and the frame of every clip end.
+
+    Every frame holds the title of its clip, the label of every method and
+    the pictures of the methods side by side, at the same moment of their
+    motions; a motion that has ended shows its last frame.
+
+    Returns:
+        The frames, RGB arrays of one size with an even width and height,
+        and the index of the last frame of every clip.
+
+    Raises:
+        OSError: If a frame cannot be read.
+        ValueError: If the frames of a clip differ in size.
+    """
+    pictures, ends, panel_height = [], [], None
+    width = methods.panel_width * len(METHODS)
+    for clip, panels in clips:
+        loaded = []
+        for panel in panels:
+            frames = []
+            for frame in panel.frames:
+                with Image.open(frame) as image:
+                    if panel_height is None:
+                        panel_height = round(methods.panel_width * image.height / image.width)
+                    frames.append(
+                        np.asarray(
+                            image.convert("RGB").resize(
+                                (methods.panel_width, panel_height), Image.Resampling.LANCZOS
+                            )
+                        )
+                    )
+            loaded.append(frames)
+        title = _text_row(width, methods.title_height, [(0, [clip.title])], methods)
+        labels = _text_row(
+            width,
+            methods.label_height,
+            [
+                (index * methods.panel_width, [panel.name, panel.outcome])
+                for index, panel in enumerate(panels)
+            ],
+            methods,
+        )
+        height = methods.title_height + methods.label_height + panel_height
+        # H.264 in 4:2:0 needs an even height; a last row of the background makes it so.
+        canvas_height = height + height % 2
+        for index in range(max(len(frames) for frames in loaded)):
+            canvas = np.empty((canvas_height, width, 3), dtype=np.uint8)
+            canvas[:] = _rgb(methods.background)
+            canvas[: methods.title_height] = title
+            canvas[methods.title_height : methods.title_height + methods.label_height] = labels
+            top = methods.title_height + methods.label_height
+            for column, frames in enumerate(loaded):
+                left = column * methods.panel_width
+                canvas[top : top + panel_height, left : left + methods.panel_width] = frames[
+                    min(index, len(frames) - 1)
+                ]
+            pictures.append(canvas)
+        ends.append(len(pictures) - 1)
+    return pictures, ends
+
+
+def write_video(
+    pictures: list[np.ndarray],
+    ends: list[int],
+    frames_per_second: int,
+    hold_frames: int,
+    target: Path,
+    methods: MethodsAnimationConfig,
+) -> dict[str, Any]:
+    """Encodes the frames as an H.264 video with ffmpeg, the end of every clip held.
+
+    Returns:
+        What was written: frame count, frame rate, duration and the version of ffmpeg.
+
+    Raises:
+        AssetError: If ffmpeg is not on the PATH or fails.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise AssetError("the video of the methods needs ffmpeg on the PATH")
+    version = subprocess.run(
+        [ffmpeg, "-version"], capture_output=True, text=True, check=False
+    ).stdout.splitlines()
+    count = 0
+    with tempfile.TemporaryDirectory() as folder:
+        for index, picture in enumerate(pictures):
+            for _ in range(1 + (hold_frames if index in ends else 0)):
+                Image.fromarray(picture).save(Path(folder) / f"{count:05d}.png")
+                count += 1
+        command = [
+            ffmpeg,
+            "-loglevel",
+            "error",
+            "-framerate",
+            str(frames_per_second),
+            "-i",
+            str(Path(folder) / "%05d.png"),
+            "-c:v",
+            "libx264",
+            "-crf",
+            str(methods.video_crf),
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+            str(target),
+        ]
+        done = subprocess.run(command, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise AssetError(f"ffmpeg failed: {done.stderr.strip()}")
+    return {
+        "frames": count,
+        "frames_per_second": frames_per_second,
+        "duration_s": count / frames_per_second,
+        "crf": methods.video_crf,
+        "encoder": version[0] if version else "ffmpeg",
+    }
+
+
+def write_methods_animation(
+    runs_dir: Path,
+    assets_dir: Path,
+    methods: MethodsAnimationConfig,
+    drafts: list[Path],
+    staged: list[tuple[Path, Path]],
+) -> dict[str, Any]:
+    """Writes the animation of the methods as drafts of a GIF and of a video.
+
+    Args:
+        runs_dir: Directory of all runs.
+        assets_dir: Directory of the assets.
+        methods: The clips and the settings of the animation.
+        drafts: The drafts of the script, which this extends.
+        staged: The drafts with their places, which this extends.
+
+    Returns:
+        The record of the asset: its files, runs and what it shows.
+
+    Raises:
+        AssetError: If a run does not fit, ffmpeg fails, or the GIF is larger
+            than the config allows.
+        OSError: If a frame cannot be read or a draft cannot be written.
+    """
+    clips, shown, sources = read_methods(runs_dir, methods)
+    pictures, ends = methods_pictures(clips, methods)
+    rate = clips[0][1][0].frames_per_second
+    frame_ms = round(1.0 / rate / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
+    hold_ms = round(methods.clip_hold / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
+    durations = [frame_ms + (hold_ms if index in ends else 0) for index in range(len(pictures))]
+    gif_draft = assets_dir / f".draft_{METHODS_GIF}"
+    video_draft = assets_dir / f".draft_{METHODS_VIDEO}"
+    drafts += [gif_draft, video_draft]
+    gif = write_gif(pictures, durations, gif_draft, methods)
+    size = gif_draft.stat().st_size
+    if size > methods.max_megabytes * BYTES_PER_MEGABYTE:
+        raise AssetError(
+            f"the animation of the methods would have {size / BYTES_PER_MEGABYTE:.2f} MB, more "
+            f"than the {methods.max_megabytes:g} MB that the config allows"
+        )
+    video = write_video(pictures, ends, rate, round(methods.clip_hold * rate), video_draft, methods)
+    staged += [(gif_draft, assets_dir / METHODS_GIF), (video_draft, assets_dir / METHODS_VIDEO)]
+    return {
+        "files": [METHODS_GIF, METHODS_VIDEO],
+        "runs": sources,
+        "data": {
+            "clips": shown,
+            "gif": {**gif, "clip_hold_s": hold_ms / MILLISECONDS, "bytes": size},
+            "video": {**video, "bytes": video_draft.stat().st_size},
+        },
+    }
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -685,6 +1174,38 @@ def main(argv: list[str] | None = None) -> int:
                     "runs": [motion_source],
                     "data": {**motion_data, **written, "bytes": size},
                 }
+            # The other assets are written beside their places too; staged maps every
+            # draft to its place.
+            staged: list[tuple[Path, Path]] = []
+            if assets.results is not None:
+                result_files, results_data, results_source = read_result_figures(
+                    args.runs_dir, assets.results
+                )
+                for source, name in result_files:
+                    draft = args.assets_dir / f".draft_{name}"
+                    drafts.append(draft)
+                    # The figure as the run holds it, byte for byte.
+                    shutil.copyfile(source, draft)
+                    staged.append((draft, args.assets_dir / name))
+                record["assets"]["results"] = {
+                    "files": [name for _, name in result_files],
+                    "runs": [results_source],
+                    "data": results_data,
+                }
+            histories = None
+            if assets.training is not None:
+                histories, training_data, training_sources = read_training(
+                    args.runs_dir, assets.training
+                )
+                record["assets"][TRAINING] = {
+                    "files": [f"{TRAINING}{suffix}" for suffix in FIGURE_SUFFIXES],
+                    "runs": training_sources,
+                    "data": training_data,
+                }
+            if assets.methods is not None:
+                record["assets"][METHODS_ANIMATION] = write_methods_animation(
+                    args.runs_dir, args.assets_dir, assets.methods, drafts, staged
+                )
             # The record of the assets before any asset is replaced: a number that it
             # cannot hold stops the script here.
             record_draft.write_text(
@@ -696,6 +1217,11 @@ def main(argv: list[str] | None = None) -> int:
                     (DISTINCT_CLASSES, plot_distinct_classes(classes, palette)),
                 ):
                     files = save_figure(figure_of_stem, args.assets_dir / stem)
+                    logger.info("wrote %s", ", ".join(str(file) for file in files))
+                if histories is not None:
+                    files = save_figure(
+                        plot_training_history(histories), args.assets_dir / TRAINING
+                    )
                     logger.info("wrote %s", ", ".join(str(file) for file in files))
             if assets.motion is not None:
                 os.replace(motion_draft, motion_file)
@@ -711,6 +1237,24 @@ def main(argv: list[str] | None = None) -> int:
             elif direct_file.exists():
                 direct_file.unlink()
                 logger.info("removed %s, which the config no longer asks for", direct_file)
+            for draft, place in staged:
+                os.replace(draft, place)
+                logger.info("wrote %s", place)
+            # An asset that the config no longer asks for would lie in the assets without a
+            # record of where it came from.
+            kept = {place.name for _, place in staged}
+            if histories is not None:
+                kept |= set(record["assets"][TRAINING]["files"])
+            stale = [
+                *args.assets_dir.glob(f"{RESULTS_PREFIX}*"),
+                *(args.assets_dir / f"{TRAINING}{suffix}" for suffix in FIGURE_SUFFIXES),
+                args.assets_dir / METHODS_GIF,
+                args.assets_dir / METHODS_VIDEO,
+            ]
+            for file in stale:
+                if file.name not in kept and file.exists():
+                    file.unlink()
+                    logger.info("removed %s, which the config no longer asks for", file)
             os.replace(record_draft, provenance_file)
         finally:
             for draft in drafts:

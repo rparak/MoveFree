@@ -8,6 +8,11 @@ the raw search path and of the path after shortcut and prune, and, if the
 planner runs with its post-processing, the tool path of the spline and the
 timed trajectory along it.
 
+``stored_for_display`` gathers the same for a path that any method returned
+in a stored evaluation run, with the timed trajectory that the run stored
+(``movefree.bench.stored``), without planning again: a picture then shows
+what was evaluated.
+
 Units: angles in radians, lengths in meters.
 """
 
@@ -27,8 +32,17 @@ from movefree.config import (
     RRTConnectPlannerConfig,
 )
 from movefree.optim import PostProcessStatus, Trajectory, spline_configurations
-from movefree.planning import PlanStatus, RRTConnectPlanner, path_length
+from movefree.planning import (
+    PlanningScene,
+    PlanStatus,
+    RRTConnectPlanner,
+    build_planning_scene,
+    path_length,
+)
 from movefree.scenes import Scene
+
+# A path is an array of shape (n, dof).
+_PATH_NDIM = 2
 
 
 @dataclass(frozen=True, eq=False)
@@ -60,9 +74,11 @@ class PlannedScene:
         planner_seed: Seed of the search and of the shortcut.
         status: Outcome of the search.
         iterations: Number of samples the search used.
-        raw: The path of the search; ``None`` unless the search succeeded.
-        shortened: That path after shortcut and prune; ``None`` unless the
-            search succeeded.
+        raw: The path of the search; ``None`` unless the search succeeded,
+            and for a stored path, whose search is not known.
+        shortened: That path after shortcut and prune, or the path that a
+            stored run holds of any method; ``None`` unless the search
+            succeeded or the run holds a path.
         postprocessing: Outcome of the post-processing of the shortened path;
             ``None`` if it did not run.
         spline_positions: Tool positions along the spline through the
@@ -119,15 +135,7 @@ def plan_for_display(
     prepared = planner_of_scene.prepare(scene)
 
     def display(waypoints: np.ndarray) -> DisplayPath:
-        dense = prepared.checker.path_configurations(waypoints)
-        tool_positions = tool_path(prepared.model, prepared.robot, dense)
-        return DisplayPath(
-            waypoints=waypoints,
-            length=path_length(waypoints),
-            tool_positions=tool_positions,
-            waypoint_positions=tool_path(prepared.model, prepared.robot, waypoints),
-            passages=homotopy_class(tool_positions, scene.obstacles),
-        )
+        return _display_path(prepared, scene, waypoints)
 
     result = planner_of_scene.plan(
         np.array(scene.q_start), np.array(scene.q_goal), scene, math.inf, seed=planner_seed
@@ -152,4 +160,89 @@ def plan_for_display(
         if spline_positions is None
         else homotopy_class(spline_positions, scene.obstacles),
         trajectory=result.trajectory,
+    )
+
+
+def stored_for_display(
+    robot_config: RobotConfig,
+    scene: Scene,
+    collision: CollisionConfig,
+    root: Path,
+    *,
+    path: np.ndarray | None,
+    trajectory: Trajectory | None,
+    status: PlanStatus,
+    postprocessing: PostProcessStatus | None,
+    planner_seed: int,
+) -> PlannedScene:
+    """Gathers what a picture needs of a path that a stored evaluation run holds.
+
+    Nothing is planned or post-processed again: the path is the one that the
+    method returned and the trajectory the one that the run stored, so the
+    picture shows what was evaluated, for any method.
+
+    Args:
+        robot_config: Robot config of the run.
+        scene: The scene of the query, generated again from its seed.
+        collision: Parameters of the collision checker of the run; its joint
+            step sets how densely the lines are sampled.
+        root: Directory that ``robot_config.mjcf_path`` is relative to.
+        path: Waypoints of the path that the run holds, shape ``(n, dof)``
+            [rad]; ``None`` if the method returned none.
+        trajectory: The timed trajectory that the run holds; ``None`` without one.
+        status: Outcome of the query as the run recorded it.
+        postprocessing: Outcome of its post-processing as the run recorded
+            it; ``None`` if it did not run.
+        planner_seed: Planner seed of the run.
+
+    Returns:
+        The scene with the path as its ``shortened`` path and no ``raw``
+        path, the tool path of the spline of the trajectory and the
+        trajectory; without a path, the scene alone.
+
+    Raises:
+        ValueError: If the path does not start at the start of the scene, or
+            the trajectory does not start there.
+    """
+    if path is None:
+        return PlannedScene(scene, planner_seed, status, 0, None, None, postprocessing)
+    waypoints = np.array(path, dtype=float)
+    q_start = np.array(scene.q_start)
+    if waypoints.ndim != _PATH_NDIM or waypoints.shape[1] != len(q_start):
+        raise ValueError(f"the path must have the shape (n, {len(q_start)}), got {waypoints.shape}")
+    if not np.array_equal(waypoints[0], q_start):
+        raise ValueError("the path does not start at the start of the scene")
+    if trajectory is not None and not np.allclose(trajectory.position(0.0), q_start):
+        raise ValueError("the trajectory does not start at the start of the scene")
+    prepared = build_planning_scene(robot_config, collision, tuple(scene.obstacles), root)
+    spline_positions = None
+    if trajectory is not None:
+        dense = spline_configurations(trajectory.spline, collision.max_joint_step)
+        spline_positions = tool_path(prepared.model, prepared.robot, dense)
+    return PlannedScene(
+        scene=scene,
+        planner_seed=planner_seed,
+        status=status,
+        iterations=0,
+        raw=None,
+        shortened=_display_path(prepared, scene, waypoints),
+        postprocessing=postprocessing,
+        spline_positions=spline_positions,
+        spline_passages=None
+        if spline_positions is None
+        else homotopy_class(spline_positions, scene.obstacles),
+        trajectory=trajectory,
+    )
+
+
+def _display_path(prepared: PlanningScene, scene: Scene, waypoints: np.ndarray) -> DisplayPath:
+    """The tool paths and the homotopy label of a path in a prepared scene."""
+    dense = prepared.checker.path_configurations(waypoints)
+    tool_positions = tool_path(prepared.model, prepared.robot, dense)
+    return DisplayPath(
+        waypoints=waypoints,
+        length=path_length(waypoints),
+        tool_positions=tool_positions,
+        waypoint_positions=tool_path(prepared.model, prepared.robot, waypoints),
+        passages=homotopy_class(tool_positions, scene.obstacles),
     )

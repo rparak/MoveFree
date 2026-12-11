@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import matplotlib
+import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
@@ -36,11 +37,14 @@ from matplotlib.ticker import (
     PercentFormatter,
 )
 
-from movefree.config import LEARNED_METHODS, METHODS, MethodColors, StageColors
+from movefree.config import LEARNED_METHODS, METHODS, MethodColors, StageColors, display_name
 from movefree.viz.plots import new_figure
 
-METHOD_NAMES = {"rrt_connect": "RRT-Connect", "il": "pure IL", "il_hybrid": "IL-Hybrid"}
-"""The name of every method in the figures."""
+METHOD_NAMES = {
+    method: display_name(method, "cvae" if method in LEARNED_METHODS else None)
+    for method in METHODS
+}
+"""The name of every method in the figures, whose learned runs are those of the CVAE."""
 
 METHOD_MARKERS = {"rrt_connect": "o", "il": "s", "il_hybrid": "^"}
 """The shape of the points of every method, so that a method is not told by its colour alone."""
@@ -88,6 +92,12 @@ _ROW_PAD = 0.5
 _LOG_TICKS = (1.0, 2.0, 5.0)
 # Transparency of the points of single runs on a curve, under the line of the means.
 _RUN_ALPHA = 0.55
+# The line of the validation loss, against the solid line of the training loss.
+_VALIDATION_STYLE = "--"
+# The line that marks the selected epoch.
+_SELECTED_STYLE = ":"
+# The colour of the keys of the line styles, which belong to no model.
+_KEY_GREY = "0.4"
 
 
 @dataclass(frozen=True)
@@ -536,3 +546,133 @@ def plot_stage_shares(runs: Sequence[tuple[str, Mapping[str, int]]], colors: Sta
 def _mean(values: Sequence[float | None]) -> float:
     present = [value for value in values if value is not None]
     return sum(present) / len(present)
+
+
+@dataclass(frozen=True, eq=False)
+class TrainingHistory:
+    """What a training run recorded over its epochs, for the figure of the training.
+
+    Attributes:
+        label: Name of the model in the figure.
+        color: Its colour, hex.
+        epochs: The epochs, from 1.
+        train_loss: The training loss of every epoch, in normalized units.
+        validation_loss: The validation loss of every epoch, in normalized units.
+        validation_epochs: The epochs with a validation pass.
+        any_of_n: The any-of-N success rate of every validation pass, within [0, 1].
+        samples: N, the candidates per scene of the validation.
+        selected_epoch: The epoch of the stored model.
+    """
+
+    label: str
+    color: str
+    epochs: np.ndarray
+    train_loss: np.ndarray
+    validation_loss: np.ndarray
+    validation_epochs: np.ndarray
+    any_of_n: np.ndarray
+    samples: int
+    selected_epoch: int
+
+    def __post_init__(self) -> None:
+        if not len(self.epochs) == len(self.train_loss) == len(self.validation_loss) > 0:
+            raise ValueError(f"{self.label}: every epoch needs a training and a validation loss")
+        if len(self.validation_epochs) != len(self.any_of_n) or not len(self.any_of_n):
+            raise ValueError(f"{self.label}: every validation pass needs a rate")
+        losses = np.concatenate([self.train_loss, self.validation_loss])
+        if not (np.isfinite(losses).all() and (losses > 0.0).all()):
+            raise ValueError(f"{self.label}: a loss must be positive and finite on a log axis")
+        if not ((self.any_of_n >= 0.0) & (self.any_of_n <= 1.0)).all():
+            raise ValueError(f"{self.label}: a rate must lie within [0, 1]")
+        if self.selected_epoch not in set(self.validation_epochs.tolist()):
+            raise ValueError(f"{self.label}: the selected epoch has no validation pass")
+
+
+def plot_training_history(histories: Sequence[TrainingHistory]) -> Figure:
+    """Plots the losses and the any-of-N success rate of training runs over their epochs.
+
+    Args:
+        histories: The training runs, one per model; all with the same N.
+
+    Returns:
+        The figure: on the left the training loss (solid) and the validation
+        loss (dashed) on a logarithmic axis, on the right the any-of-N
+        success rate of every validation pass; a dotted line marks the
+        selected epoch of each model, whose rate is ringed.
+
+    Raises:
+        ValueError: If there is no run, or the runs differ in N.
+    """
+    if not histories:
+        raise ValueError("there is no training run to plot")
+    samples = {history.samples for history in histories}
+    if len(samples) != 1:
+        raise ValueError(f"the runs must share N, got {sorted(samples)}")
+    figure = new_figure(height=_PANEL_HEIGHT)
+    losses, rates = figure.subplots(1, 2)
+    for history in histories:
+        losses.plot(history.epochs, history.train_loss, color=history.color, linewidth=_CURVE_WIDTH)
+        losses.plot(
+            history.epochs,
+            history.validation_loss,
+            color=history.color,
+            linewidth=_CURVE_WIDTH,
+            linestyle=_VALIDATION_STYLE,
+        )
+        rates.plot(
+            history.validation_epochs,
+            _PERCENT * history.any_of_n,
+            color=history.color,
+            linewidth=_CURVE_WIDTH,
+            marker=METHOD_MARKERS["il"],
+            markersize=_POINT_SIZE / 2,
+        )
+        chosen = list(history.validation_epochs).index(history.selected_epoch)
+        rates.plot(
+            history.selected_epoch,
+            _PERCENT * history.any_of_n[chosen],
+            linestyle="none",
+            marker="o",
+            markersize=_POINT_SIZE * 2,
+            markerfacecolor="none",
+            markeredgecolor=history.color,
+            markeredgewidth=_CURVE_WIDTH,
+        )
+        for panel in (losses, rates):
+            panel.axvline(
+                history.selected_epoch,
+                color=history.color,
+                linewidth=_ECDF_WIDTH,
+                linestyle=_SELECTED_STYLE,
+            )
+    losses.set_yscale("log")
+    losses.set_xlabel("epoch")
+    losses.set_ylabel("loss (normalized)")
+    rates.set_xlabel("epoch")
+    rates.set_ylabel(f"any-of-{samples.pop()} success $[\\%]$")
+    rates.yaxis.set_major_formatter(PercentFormatter(decimals=0, symbol=""))
+    handles = [
+        Line2D([], [], color=history.color, linewidth=_CURVE_WIDTH, label=history.label)
+        for history in histories
+    ]
+    handles += [
+        Line2D([], [], color=_KEY_GREY, linewidth=_CURVE_WIDTH, label="training loss"),
+        Line2D(
+            [],
+            [],
+            color=_KEY_GREY,
+            linewidth=_CURVE_WIDTH,
+            linestyle=_VALIDATION_STYLE,
+            label="validation loss",
+        ),
+        Line2D(
+            [],
+            [],
+            color=_KEY_GREY,
+            linewidth=_ECDF_WIDTH,
+            linestyle=_SELECTED_STYLE,
+            label="selected epoch",
+        ),
+    ]
+    figure.legend(handles=handles, loc="outside upper center", ncols=len(handles))
+    return figure

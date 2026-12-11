@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
@@ -16,11 +17,13 @@ from movefree.viz.results import (
     METHOD_MARKERS,
     CurvePoint,
     RunRate,
+    TrainingHistory,
     plot_planning_time_ecdf,
     plot_rate_curve,
     plot_stage_shares,
     plot_step_times,
     plot_success_rates,
+    plot_training_history,
 )
 
 COLORS = MethodColors(rrt_connect="#257de0", il="#f47230", il_hybrid="#00b894")
@@ -65,7 +68,11 @@ def test_success_rates_show_every_run_of_every_set_by_its_method() -> None:
     assert [line.get_marker() for line in marks] == [
         METHOD_MARKERS[method] for method in ("rrt_connect", "il", "il_hybrid")
     ]
-    assert legend_labels(figure) == ["RRT-Connect", "pure IL", "IL-Hybrid"]
+    assert legend_labels(figure) == [
+        "RRT-Connect (baseline)",
+        "MoveFree-IL (CVAE)",
+        "MoveFree-IL-Hybrid (CVAE)",
+    ]
     # A point at 100 % is not cut, and the axes are shared.
     low, high = panels[0].get_ylim()
     assert high > 100.0 and low < 85.0
@@ -100,7 +107,7 @@ def test_planning_times_are_one_curve_per_run_on_a_logarithmic_axis() -> None:
         "#257de0",
         "#00b894",
     ]
-    assert legend_labels(figure) == ["RRT-Connect", "IL-Hybrid"]
+    assert legend_labels(figure) == ["RRT-Connect (baseline)", "MoveFree-IL-Hybrid (CVAE)"]
     with pytest.raises(ValueError, match="positive"):
         plot_planning_time_ecdf([("il", [0.0])], COLORS)
     with pytest.raises(ValueError, match="expected one of"):
@@ -164,7 +171,7 @@ def test_a_rate_curve_has_a_point_per_run_and_a_line_through_the_means() -> None
     (pure, _) = means
     # The mean of the two seeds at every N, in percent.
     assert list(pure.get_ydata()) == pytest.approx([80.85, 81.65, 83.25])
-    assert legend_labels(figure) == ["pure IL", "IL-Hybrid"]
+    assert legend_labels(figure) == ["MoveFree-IL (CVAE)", "MoveFree-IL-Hybrid (CVAE)"]
     # The line through the mean median planning times, in milliseconds.
     (pure_time, _) = [line for line in times.lines if line.get_linestyle() == "-"]
     assert list(pure_time.get_ydata()) == pytest.approx([8.0, 16.0, 32.0])
@@ -241,3 +248,70 @@ def test_every_figure_saves_in_the_plot_style(tmp_path: Path) -> None:
         files = save_figure(figure, tmp_path / "stages")
 
     assert all(file.stat().st_size > 0 for file in files)
+
+
+def history(label: str = "CVAE", color: str = "#f47230", **changes: object) -> TrainingHistory:
+    values = {
+        "label": label,
+        "color": color,
+        "epochs": np.arange(1, 7),
+        "train_loss": np.array([1.0, 0.5, 0.3, 0.2, 0.15, 0.1]),
+        "validation_loss": np.array([1.1, 0.6, 0.4, 0.3, 0.3, 0.35]),
+        "validation_epochs": np.array([2, 4, 6]),
+        "any_of_n": np.array([0.5, 0.8, 0.7]),
+        "samples": 8,
+        "selected_epoch": 4,
+    }
+    return TrainingHistory(**(values | changes))
+
+
+def test_training_figure_shows_the_losses_the_rate_and_the_selected_epoch() -> None:
+    with plot_style():
+        figure = plot_training_history([history(), history("MSE baseline", "#8a63d2")])
+
+    losses, rates = figure.axes
+    assert losses.get_yscale() == "log"
+    assert rates.get_ylabel() == "any-of-8 success $[\\%]$"
+    assert legend_labels(figure) == [
+        "CVAE",
+        "MSE baseline",
+        "training loss",
+        "validation loss",
+        "selected epoch",
+    ]
+    # Per model: the training and the validation loss, and the line of the selected epoch.
+    cvae = [line for line in losses.get_lines() if to_hex(line.get_color()) == "#f47230"]
+    assert [line.get_linestyle() for line in cvae] == ["-", "--", ":"]
+    assert list(cvae[0].get_ydata()) == [1.0, 0.5, 0.3, 0.2, 0.15, 0.1]
+    assert list(cvae[2].get_xdata()) == [4, 4]
+    # The rate of every pass in percent, the selected one ringed.
+    marked = [line for line in rates.get_lines() if to_hex(line.get_color()) == "#f47230"]
+    assert list(marked[0].get_ydata()) == pytest.approx([50.0, 80.0, 70.0])
+    (ring,) = [
+        line
+        for line in rates.get_lines()
+        if line.get_markerfacecolor() == "none" and to_hex(line.get_markeredgecolor()) == "#f47230"
+    ]
+    assert list(ring.get_xdata()) == [4] and list(ring.get_ydata()) == [80.0]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"train_loss": np.array([1.0, 0.5])}, "every epoch"),
+        ({"any_of_n": np.array([0.5])}, "every validation pass"),
+        ({"validation_loss": np.array([1.0, 0.0, 1.0, 1.0, 1.0, 1.0])}, "positive"),
+        ({"any_of_n": np.array([0.5, 1.2, 0.7])}, "within"),
+        ({"selected_epoch": 3}, "selected epoch"),
+    ],
+)
+def test_a_training_history_must_fit_its_figure(changes: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        history(**changes)
+
+
+def test_training_figure_needs_runs_of_one_n() -> None:
+    with pytest.raises(ValueError, match="no training run"):
+        plot_training_history([])
+    with pytest.raises(ValueError, match="share N"):
+        plot_training_history([history(), history("MSE baseline", samples=16)])

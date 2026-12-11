@@ -22,7 +22,7 @@ from movefree.config import (
 from movefree.optim import PostProcessStatus
 from movefree.planning import PlanStatus
 from movefree.scenes import Obstacle, Scene
-from movefree.viz import plan_for_display
+from movefree.viz import plan_for_display, stored_for_display
 
 COLLISION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
 PLANNER = RRTConnectPlannerConfig(
@@ -67,19 +67,22 @@ def test_solved_scene_has_a_raw_and_a_shortened_path(
     assert planned.shortened.length > 1.0
 
 
+POSTPROCESSING = PostProcessingConfig(
+    spline=SplineConfig(max_refit_rounds=12, min_waypoint_distance=1e-4),
+    time_parametrization=TimeParametrizationConfig(
+        discretization="interpolation",
+        gridpoints=300,
+        limit_margin=0.02,
+        check_time_step=0.001,
+        max_slow_downs=5,
+    ),
+)
+
+
 def test_post_processing_adds_the_spline_and_the_timed_trajectory(
     arm3: RobotConfig, fixtures_root: Path
 ) -> None:
-    postprocessing = PostProcessingConfig(
-        spline=SplineConfig(max_refit_rounds=12, min_waypoint_distance=1e-4),
-        time_parametrization=TimeParametrizationConfig(
-            discretization="interpolation",
-            gridpoints=300,
-            limit_margin=0.02,
-            check_time_step=0.001,
-            max_slow_downs=5,
-        ),
-    )
+    postprocessing = POSTPROCESSING
     plain = plan_for_display(arm3, SCENE, COLLISION, PLANNER, fixtures_root, planner_seed=0)
 
     planned = plan_for_display(
@@ -139,3 +142,138 @@ def test_unsolved_scene_has_no_paths(arm3: RobotConfig, fixtures_root: Path) -> 
     assert planned.status is PlanStatus.ITERATION_LIMIT
     assert planned.iterations == 50
     assert planned.raw is None and planned.shortened is None
+
+
+def test_a_stored_path_is_drawn_as_it_was_evaluated(arm3: RobotConfig, fixtures_root: Path) -> None:
+    planned = plan_for_display(
+        arm3,
+        SCENE,
+        COLLISION,
+        PLANNER,
+        fixtures_root,
+        planner_seed=0,
+        postprocessing=POSTPROCESSING,
+    )
+
+    stored = stored_for_display(
+        arm3,
+        SCENE,
+        COLLISION,
+        fixtures_root,
+        path=planned.shortened.waypoints,
+        trajectory=planned.trajectory,
+        status=PlanStatus.SUCCESS,
+        postprocessing=PostProcessStatus.SUCCESS,
+        planner_seed=5,
+    )
+
+    # The path and the trajectory as given, with the lines that the planned scene had;
+    # no search, so no raw path.
+    assert stored.raw is None and stored.iterations == 0
+    assert stored.planner_seed == 5 and stored.status is PlanStatus.SUCCESS
+    assert stored.postprocessing is PostProcessStatus.SUCCESS
+    assert stored.trajectory is planned.trajectory
+    assert np.array_equal(stored.shortened.waypoints, planned.shortened.waypoints)
+    assert np.array_equal(stored.shortened.tool_positions, planned.shortened.tool_positions)
+    assert np.array_equal(stored.shortened.waypoint_positions, planned.shortened.waypoint_positions)
+    assert stored.shortened.passages == planned.shortened.passages
+    assert stored.shortened.length == planned.shortened.length
+    assert np.array_equal(stored.spline_positions, planned.spline_positions)
+    assert stored.spline_passages == planned.spline_passages
+
+
+def test_a_stored_path_without_a_trajectory_has_no_spline(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    planned = plan_for_display(arm3, SCENE, COLLISION, PLANNER, fixtures_root, planner_seed=0)
+
+    stored = stored_for_display(
+        arm3,
+        SCENE,
+        COLLISION,
+        fixtures_root,
+        path=planned.shortened.waypoints,
+        trajectory=None,
+        status=PlanStatus.SUCCESS,
+        postprocessing=PostProcessStatus.NOT_TIMED,
+        planner_seed=0,
+    )
+
+    assert np.array_equal(stored.shortened.tool_positions, planned.shortened.tool_positions)
+    assert stored.spline_positions is None and stored.spline_passages is None
+    assert stored.trajectory is None
+    assert stored.postprocessing is PostProcessStatus.NOT_TIMED
+
+
+def test_a_query_without_a_stored_path_shows_the_scene_alone(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    stored = stored_for_display(
+        arm3,
+        SCENE,
+        COLLISION,
+        fixtures_root,
+        path=None,
+        trajectory=None,
+        status=PlanStatus.NO_FREE_CANDIDATE,
+        postprocessing=None,
+        planner_seed=0,
+    )
+
+    assert stored.status is PlanStatus.NO_FREE_CANDIDATE
+    assert stored.raw is None and stored.shortened is None and stored.trajectory is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        np.array([[0.5, 0.0, 0.0], [0.5, 0.0, 0.0]]),
+        np.array([[-0.5, 0.0], [0.5, 0.0]]),
+        np.array([-0.5, 0.0, 0.0]),
+    ],
+)
+def test_a_stored_path_must_be_one_of_the_scene(
+    arm3: RobotConfig, fixtures_root: Path, path: np.ndarray
+) -> None:
+    with pytest.raises(ValueError, match="path"):
+        stored_for_display(
+            arm3,
+            SCENE,
+            COLLISION,
+            fixtures_root,
+            path=path,
+            trajectory=None,
+            status=PlanStatus.SUCCESS,
+            postprocessing=None,
+            planner_seed=0,
+        )
+
+
+def test_a_stored_trajectory_must_start_at_the_start(
+    arm3: RobotConfig, fixtures_root: Path
+) -> None:
+    planned = plan_for_display(
+        arm3,
+        SCENE,
+        COLLISION,
+        PLANNER,
+        fixtures_root,
+        planner_seed=0,
+        postprocessing=POSTPROCESSING,
+    )
+    reversed_scene = Scene(
+        q_start=SCENE.q_goal, q_goal=SCENE.q_start, obstacles=SCENE.obstacles, seed=7
+    )
+
+    with pytest.raises(ValueError, match="trajectory"):
+        stored_for_display(
+            arm3,
+            reversed_scene,
+            COLLISION,
+            fixtures_root,
+            path=planned.shortened.waypoints[::-1],
+            trajectory=planned.trajectory,
+            status=PlanStatus.SUCCESS,
+            postprocessing=PostProcessStatus.SUCCESS,
+            planner_seed=0,
+        )

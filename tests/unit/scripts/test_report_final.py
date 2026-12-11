@@ -456,3 +456,98 @@ def test_c5_needs_every_run_traced_and_a_matching_pair_of_every_method(
     assert not script.verdict_c5([{"traced": False}], checks)["passed"]
     failed = [*checks[:2], {"method": "il_hybrid", "passed": False}]
     assert not script.verdict_c5(traced, failed)["passed"]
+
+
+def _rate(count: int) -> dict:
+    return {"count": count, "total": 1000, "rate": count / 1000, "interval": [0.8, 0.9]}
+
+
+def test_report_names_the_methods_for_readers_and_shows_every_table(script: ModuleType) -> None:
+    verdicts = {
+        "C1": {
+            "seeds": [{"run": "x_s0", "rate": _rate(1000), "share_of_rrt": 1.0}],
+            "passed": True,
+        },
+        "C2": {"timings": [{"seeds": [{"run": "x_s0", "speedup": 16.42}]}], "passed": True},
+        "C3": {"seeds": [{"run": "x_s1", "rate": _rate(853)}], "passed": False},
+        "C4": {
+            "per_sample_success": {
+                "cvae": [{"run": "c4_cvae_s0", "rate": 0.5}],
+                "mse": [{"run": "c4_mse_s0", "rate": 0.15}],
+                "worst_cvae": 0.5,
+                "best_mse": 0.15,
+            },
+            "class_coverage": {
+                "cvae": [{"run": "c4_cvae_s0", "rate": 0.57}],
+                "mse": [{"run": "c4_mse_s0", "rate": 0.09}],
+                "worst_cvae": 0.57,
+                "best_mse": 0.09,
+            },
+            "passed": True,
+        },
+        "C5": script._missing(reproduction=["il"]),
+    }
+    row = {
+        "setting": "il_n1",
+        "success": _rate(153),
+        "planning_time_s": {"median": 0.015, "p95": 0.03},
+    }
+    tables = {
+        "final_test": [
+            row | {"run": "rrt", "method": "rrt_connect", "model": None, "model_kind": None},
+        ],
+        "mse_planner": [
+            row | {"run": "mse", "method": "il", "model": "mse_s0", "model_kind": "mse"}
+        ],
+        "coverage": [
+            {
+                "run": "coverage_s0",
+                "training_run": "train_s0",
+                "samples": 16,
+                "class_coverage": {"rate": 0.666, "interval": [0.636, 0.695], "scenes": 1000},
+            }
+        ],
+        "inference": [
+            {
+                "run": "inference_s0",
+                "model": "s0",
+                "samples": 16,
+                "devices": {
+                    "cpu": {"available": True, "time_s": {"median": 0.000193, "p95": 0.000199}},
+                    "mps": {"available": False},
+                },
+            }
+        ],
+    }
+    checks = [
+        {
+            "method": "il_hybrid",
+            "first": "first",
+            "repeat": "repeat",
+            "queries": 50,
+            "verdicts_differ": [],
+            "clock_cut": [121005, 121016],
+            "paths_differ_without_a_cut": [],
+            "passed": True,
+        }
+    ]
+
+    text = script.markdown(verdicts, tables, checks)
+
+    assert "| C1 | pass | s0 100.0 % (100.0 % of RRT-Connect) |" in text
+    assert "| C2 | pass | s0 16.42x |" in text
+    assert "| C3 | fail | s1 85.3 % |" in text
+    assert "worst CVAE 50.0 %, best MSE 15.0 %" in text
+    assert "| C5 | incomplete | – |" in text
+    assert "| rrt | RRT-Connect (baseline) | il_n1 | – | 153/1000 (15.3 %, 80.0–90.0) |" in text
+    assert "| mse | MoveFree-IL (MSE) | il_n1 | mse_s0 |" in text
+    assert "| CVAE | c4_cvae_s0 | 50.0 % | 57.0 % |" in text
+    assert "| MSE | c4_mse_s0 | 15.0 % | 9.0 % |" in text
+    assert "## Coverage of the homotopy classes by N = 16 candidates" in text
+    assert "| coverage_s0 | train_s0 | 66.6 % (63.6–69.5, 1000 scenes) |" in text
+    assert (
+        "| MoveFree-IL-Hybrid (CVAE) | first | repeat | 50 | 0 | 121005, 121016 | 0 | True |"
+        in text
+    )
+    assert "| inference_s0 | s0 | 16 | cpu | 0.193 / 0.199 | – |" in text
+    assert "| inference_s0 | s0 | 16 | mps | unavailable | – |" in text

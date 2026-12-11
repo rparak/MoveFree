@@ -18,6 +18,7 @@ from movefree.config import (
     PlannerSetting,
     PostProcessingConfig,
     TrainedModel,
+    display_name,
     from_dict,
     load_config,
 )
@@ -381,3 +382,27 @@ def test_final_sets_name_the_settings_and_models_of_phase_5(repo_root: Path) -> 
         ood = load_config(configs / f"{name}.yaml", EvaluationConfig)
         assert list(ood.settings) == [rrt(0), il(16), hybrid(16)]
         assert ood.models == choice.models
+
+
+def test_methods_have_their_names_for_readers() -> None:
+    # The names of the owner (docs/DECISIONS.md, 2026-12-11); the keys stay in code.
+    assert display_name("rrt_connect") == "RRT-Connect (baseline)"
+    assert display_name("il", "mse") == "MoveFree-IL (MSE)"
+    assert display_name("il", "cvae") == "MoveFree-IL (CVAE)"
+    assert display_name("il_hybrid", "cvae") == "MoveFree-IL-Hybrid (CVAE)"
+
+
+@pytest.mark.parametrize(
+    ("method", "kind", "message"),
+    [
+        ("rrt", None, "method"),
+        ("rrt_connect", "cvae", "has no model"),
+        ("il", None, "model_kind"),
+        ("il_hybrid", "gan", "model_kind"),
+    ],
+)
+def test_a_name_needs_a_known_method_and_the_kind_of_its_model(
+    method: str, kind: str | None, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        display_name(method, kind)

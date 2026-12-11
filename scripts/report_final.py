@@ -93,6 +93,7 @@ from movefree.config import (
     RolesConfig,
     RRTConnectPlannerConfig,
     SceneConfig,
+    display_name,
     load_config,
     to_data,
 )
@@ -337,14 +338,27 @@ def _identity(config: dict[str, Any]) -> tuple[Any, ...]:
 
 def _training_scene_fraction(config: dict[str, Any]) -> float | None:
     """The share of the training scenes of the model of a learned run, from its training run."""
+    return _of_training_run(config, ("data", "train_scene_fraction"))
+
+
+def _model_kind(config: dict[str, Any]) -> str | None:
+    """The kind of the model of a learned run (``mse`` or ``cvae``), from its training run."""
+    return _of_training_run(config, ("model",))
+
+
+def _of_training_run(config: dict[str, Any], keys: tuple[str, ...]) -> Any:  # noqa: ANN401
+    """A value of the training config of the model of a learned run; ``None`` for RRT-Connect."""
     training_run = (config.get("planner") or {}).get("training_run")
     if training_run is None:
         return None
     try:
         text = (REPO_ROOT / training_run / CONFIG_FILE).read_text(encoding="utf-8")
-        return yaml.safe_load(text)["training"]["data"]["train_scene_fraction"]
+        value = yaml.safe_load(text)["training"]
+        for key in keys:
+            value = value[key]
     except (OSError, yaml.YAMLError, KeyError, TypeError) as err:
         raise ReportError(f"cannot read the training run {training_run}: {err}") from err
+    return value
 
 
 def evaluation_row(
@@ -367,6 +381,7 @@ def evaluation_row(
         "method": config["method"],
         "setting": config.get("setting"),
         "model": config.get("model"),
+        "model_kind": _model_kind(config),
         "planner_seed": config["evaluation"]["planner_seed"],
         "candidates": planner.get("candidates"),
         "repair_budget": planner.get("repair_budget"),
@@ -710,10 +725,16 @@ def _state(verdict: dict[str, Any]) -> str:
     return "pass" if verdict["passed"] else "fail"
 
 
-def markdown(verdicts: dict[str, Any], tables: dict[str, Any]) -> str:
-    """The verdicts and the tables of the evaluation runs as Markdown, for reading."""
-    lines = ["# Final report", "", "| Criterion | Verdict |", "| --- | --- |"]
-    lines += [f"| {name} | {_state(verdict)} |" for name, verdict in verdicts.items()]
+def markdown(verdicts: dict[str, Any], tables: dict[str, Any], checks: list[dict[str, Any]]) -> str:
+    """The verdicts, their numbers per seed and every table as Markdown, for reading.
+
+    The methods have their names for readers (``movefree.config.display_name``).
+    """
+    lines = ["# Final report", "", "| Criterion | Verdict | Per seed |", "| --- | --- | --- |"]
+    lines += [
+        f"| {name} | {_state(verdict)} | {_details(name, verdict)} |"
+        for name, verdict in verdicts.items()
+    ]
     for set_name, rows in tables.items():
         if not rows or "success" not in rows[0]:
             continue
@@ -725,20 +746,176 @@ def markdown(verdicts: dict[str, Any], tables: dict[str, Any]) -> str:
             "| --- | --- | --- | --- | --- | --- |",
         ]
         for row in rows:
-            success = row["success"]
-            low, high = success["interval"]
             planning = row["planning_time_s"]
             times = (
                 "–"
                 if planning is None
                 else f"{planning['median'] * 1e3:.1f} / {planning['p95'] * 1e3:.1f}"
             )
+            method = display_name(row["method"], row.get("model_kind"))
             lines.append(
-                f"| {row['run']} | {row['method']} | {row['setting']} | {row['model']} | "
-                f"{success['count']}/{success['total']} ({success['rate'] * 100:.1f} %, "
-                f"{low * 100:.1f}–{high * 100:.1f}) | {times} |"
+                f"| {row['run']} | {method} | {row['setting']} | {row['model'] or '–'} | "
+                f"{_rate(row['success'])} | {times} |"
             )
+    lines += _c4_lines(verdicts.get("C4", {}))
+    lines += _coverage_lines(tables.get("coverage", []))
+    lines += _reproduction_lines(checks)
+    lines += _inference_lines(tables.get("inference", []))
     return "\n".join(lines) + "\n"
+
+
+def _rate(rate: dict[str, Any]) -> str:
+    low, high = rate["interval"]
+    return (
+        f"{rate['count']}/{rate['total']} ({rate['rate'] * 100:.1f} %, "
+        f"{low * 100:.1f}–{high * 100:.1f})"
+    )
+
+
+def _seed(run: str) -> str:
+    """The model or planner seed that ends the name of a run, for short labels."""
+    return run.rsplit("_", 1)[-1]
+
+
+def _details(name: str, verdict: dict[str, Any]) -> str:
+    """The numbers per seed behind a verdict, in one cell; a dash where there are none."""
+    try:
+        if name == "C1":
+            return ", ".join(
+                f"{_seed(seed['run'])} {seed['rate']['rate'] * 100:.1f} % "
+                f"({seed['share_of_rrt'] * 100:.1f} % of RRT-Connect)"
+                for seed in verdict["seeds"]
+            )
+        if name == "C2":
+            return "; ".join(
+                ", ".join(
+                    f"{_seed(seed['run'])} {seed['speedup']:.2f}x" for seed in timing["seeds"]
+                )
+                for timing in verdict["timings"]
+            )
+        if name == "C3":
+            return ", ".join(
+                f"{_seed(seed['run'])} {seed['rate']['rate'] * 100:.1f} %"
+                for seed in verdict["seeds"]
+            )
+        if name == "C4":
+            return "; ".join(
+                f"{label}: worst CVAE {verdict[key]['worst_cvae'] * 100:.1f} %, "
+                f"best MSE {verdict[key]['best_mse'] * 100:.1f} %"
+                for key, label in (
+                    ("per_sample_success", "per-sample success"),
+                    ("class_coverage", "class coverage"),
+                )
+            )
+        if name == "C5":
+            return f"traced: {verdict['traced']}, reproduced: {verdict['reproduced']}"
+    except (KeyError, TypeError):
+        pass
+    return "–"
+
+
+def _c4_lines(verdict: dict[str, Any]) -> list[str]:
+    """The table of C4: the rates of every model on the test split."""
+    try:
+        rows = [
+            (kind, success["run"], success["rate"], coverage["rate"])
+            for kind in ("cvae", "mse")
+            for success, coverage in zip(
+                verdict["per_sample_success"][kind],
+                verdict["class_coverage"][kind],
+                strict=True,
+            )
+        ]
+    except (KeyError, TypeError):
+        return []
+    lines = [
+        "",
+        "## C4: the CVAE and the MSE baseline on the test split",
+        "",
+        "| Model | Run | Per-sample success | Class coverage |",
+        "| --- | --- | --- | --- |",
+    ]
+    lines += [
+        f"| {kind.upper()} | {run} | {success * 100:.1f} % | {coverage * 100:.1f} % |"
+        for kind, run, success, coverage in rows
+    ]
+    return lines
+
+
+def _coverage_lines(rows: list[dict[str, Any]]) -> list[str]:
+    """The table of the coverage of the homotopy classes by the N candidates of the planners."""
+    if not rows:
+        return []
+    lines = [
+        "",
+        f"## Coverage of the homotopy classes by N = {rows[0]['samples']} candidates",
+        "",
+        "| Run | Training run | Class coverage |",
+        "| --- | --- | --- |",
+    ]
+    for row in rows:
+        coverage = row["class_coverage"]
+        low, high = coverage["interval"]
+        lines.append(
+            f"| {row['run']} | {row['training_run']} | {coverage['rate'] * 100:.1f} % "
+            f"({low * 100:.1f}–{high * 100:.1f}, {coverage['scenes']} scenes) |"
+        )
+    return lines
+
+
+def _reproduction_lines(checks: list[dict[str, Any]]) -> list[str]:
+    """The table of C5 (b): every reproduction pair compared query by query."""
+    if not checks:
+        return []
+    lines = [
+        "",
+        "## C5 (b): reproduction",
+        "",
+        "| Method | Run | Repeat | Queries | Verdicts differ | Clock cuts "
+        "| Paths differ without a cut | Passed |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for check in checks:
+        cuts = ", ".join(str(seed) for seed in check["clock_cut"]) or "none"
+        # The pairs plan with a model of the roles, a final CVAE.
+        kind = None if check["method"] == "rrt_connect" else "cvae"
+        lines.append(
+            f"| {display_name(check['method'], kind)}"
+            f" | {check['first']} | {check['repeat']} | {check['queries']} | "
+            f"{len(check['verdicts_differ'])} | {cuts} | "
+            f"{len(check['paths_differ_without_a_cut'])} | {check['passed']} |"
+        )
+    return lines
+
+
+def _inference_lines(rows: list[dict[str, Any]]) -> list[str]:
+    """The table of the timing of the inference, per device."""
+    if not rows:
+        return []
+    lines = [
+        "",
+        "## Inference of the model",
+        "",
+        "| Run | Model | N | Device | Median / p95 per call [ms] | Largest difference "
+        "from the CPU [rad] |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in rows:
+        for device, timing in row["devices"].items():
+            if not timing.get("available"):
+                lines.append(
+                    f"| {row['run']} | {row['model']} | {row['samples']} | {device} "
+                    "| unavailable | – |"
+                )
+                continue
+            times = timing["time_s"]
+            difference = timing.get("max_difference_from_cpu_rad")
+            lines.append(
+                f"| {row['run']} | {row['model']} | {row['samples']} | {device} | "
+                f"{times['median'] * 1e3:.3f} / {times['p95'] * 1e3:.3f} | "
+                f"{'–' if difference is None else f'{difference:.1e}'} |"
+            )
+    return lines
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -770,7 +947,7 @@ def main(argv: list[str] | None = None) -> int:
         ]
         checks = reproductions(report, args.runs_dir)
         verdicts["C5"] = verdict_c5(traces, checks)
-        text = markdown(verdicts, tables)
+        text = markdown(verdicts, tables, checks)
         metrics = {
             "criteria": verdicts,
             "traceability": traces,

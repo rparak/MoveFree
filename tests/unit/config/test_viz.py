@@ -12,11 +12,14 @@ import pytest
 from movefree.config import (
     CURVE_COLUMNS,
     ConfigError,
+    MethodsAnimationConfig,
     MseProblemFigureConfig,
     PlaybackConfig,
     ReadmeAssetsConfig,
     RenderConfig,
+    ResultFiguresAssetConfig,
     ResultsFiguresConfig,
+    TrainingCurvesConfig,
     from_dict,
     hex_to_rgb,
     load_config,
@@ -360,3 +363,100 @@ CURVE = {
 def test_invalid_results_figures_are_rejected(changes: dict, message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         from_dict(ResultsFiguresConfig, RESULTS | changes)
+
+
+RUN = "2026-01-01_0000_frames"
+
+
+def methods_animation(**changes: object) -> dict:
+    clip = {
+        "title": "Final test, scene 5",
+        "scene_seed": 5,
+        "frames_runs": {"rrt_connect": RUN, "il": RUN, "il_hybrid": RUN},
+    }
+    values = {
+        "clips": [clip],
+        "panel_width": 480,
+        "title_height": 30,
+        "label_height": 46,
+        "font_size": 16,
+        "background": "#0b0f17",
+        "text_color": "#e6e9ef",
+        "clip_hold": 1.0,
+        "max_megabytes": 8.0,
+        "video_crf": 20,
+        "dither_strength": 3.0,
+        "palette_frames": 10,
+        "palette_count_exponent": 0.5,
+        "palette_outlier_colors": 64,
+        "palette_refinements": 10,
+    }
+    return values | changes
+
+
+def test_animation_of_the_methods_is_read_from_its_config() -> None:
+    config = from_dict(MethodsAnimationConfig, methods_animation())
+
+    (clip,) = config.clips
+    assert clip.scene_seed == 5 and clip.frames_runs.il_hybrid == RUN
+    assert config.panel_width == 480 and config.video_crf == 20
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"clips": []}, "at least one clip"),
+        ({"panel_width": 481}, "even"),
+        ({"font_size": 0}, "at least 1"),
+        ({"background": "black"}, "background"),
+        ({"clip_hold": -1.0}, "clip_hold"),
+        ({"video_crf": 52}, "video_crf"),
+        ({"max_megabytes": 0.0}, "max_megabytes"),
+        ({"palette_outlier_colors": 256}, "palette_outlier_colors"),
+        (
+            {
+                "clips": [
+                    {
+                        "title": " ",
+                        "scene_seed": 5,
+                        "frames_runs": {"rrt_connect": RUN, "il": RUN, "il_hybrid": RUN},
+                    }
+                ]
+            },
+            "title",
+        ),
+        (
+            {
+                "clips": [
+                    {
+                        "title": "t",
+                        "scene_seed": 5,
+                        "frames_runs": {"rrt_connect": "frames", "il": RUN, "il_hybrid": RUN},
+                    }
+                ]
+            },
+            "run folder",
+        ),
+    ],
+)
+def test_animation_of_the_methods_refuses_values_it_cannot_play(
+    changes: dict, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(MethodsAnimationConfig, methods_animation(**changes))
+
+
+def test_figures_of_the_results_and_of_the_training_name_their_runs() -> None:
+    results = ResultFiguresAssetConfig(run=RUN, figures=("success", "candidates"))
+    assert results.figures == ("success", "candidates")
+    training = TrainingCurvesConfig(
+        cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="#8a63d2"
+    )
+    assert training.mse_color == "#8a63d2"
+    for bad in ((), ("success", "success"), ("Success",)):
+        with pytest.raises(ValueError, match="figure"):
+            ResultFiguresAssetConfig(run=RUN, figures=bad)
+    with pytest.raises(ValueError, match="run folder"):
+        ResultFiguresAssetConfig(run="figures", figures=("success",))
+    with pytest.raises(ValueError, match="mse_color"):
+        TrainingCurvesConfig(cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="purple")

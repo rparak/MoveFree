@@ -54,6 +54,7 @@ from movefree.config import (
 )
 from movefree.viz.plots import plot_style, save_figure
 from movefree.viz.results import (
+    METHOD_NAMES,
     STAGES,
     CurvePoint,
     RunRate,
@@ -260,7 +261,7 @@ def figures(
     if hybrid:
         counts = [
             (
-                f"IL-Hybrid {run_label(row)}",
+                f"{METHOD_NAMES['il_hybrid']} {run_label(row)}",
                 {stage: row["repairs"]["by_stage"].get(stage, 0) for stage in STAGES},
             )
             for row in hybrid

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -13,7 +14,7 @@ import yaml
 from matplotlib import image as mpl_image
 from PIL import Image
 
-from movefree.config import MotionGifConfig
+from movefree.config import MethodsAnimationConfig, MotionGifConfig, from_dict
 
 TRAIN_COMMIT = "1" * 40
 OOD_COMMIT = "2" * 40
@@ -972,3 +973,309 @@ def test_figure_of_the_direct_motion_that_cannot_be_made_leaves_the_assets_as_th
 
     assert message in caplog.text
     assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+def write_config_run(runs_dir: Path, name: str, config: dict, metrics: dict) -> Path:
+    """A hand-made finished run with a config, a commit and metrics."""
+    run_dir = runs_dir / name
+    run_dir.mkdir(parents=True)
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    (run_dir / "git_commit.txt").write_text(f"{FRAMES_COMMIT}\nwork tree clean\n", encoding="utf-8")
+    (run_dir / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+    return run_dir
+
+
+def with_assets(arguments: list[str], **assets: object) -> list[str]:
+    """The arguments with a config that also asks for these assets."""
+    config = Path(arguments[arguments.index("--config") + 1])
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    config.write_text(yaml.safe_dump(data | assets), encoding="utf-8")
+    return arguments
+
+
+FIGURES_RUN = "2026-01-01_0003_results_figures"
+
+
+def test_figures_of_the_results_are_copied_from_their_run_byte_for_byte(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    runs_dir = tmp_path / "runs"
+    run_dir = write_config_run(
+        runs_dir,
+        FIGURES_RUN,
+        {"script": "plot_results.py", "report_run": "2026-01-01_0004_final_report"},
+        {"figures": {"success": {"runs": ["a", "b"]}, "stages": {"runs": ["b"]}}},
+    )
+    for name in ("success", "stages"):
+        mpl_image.imsave(run_dir / f"{name}.png", np.full((4, 6, 3), 0.5))
+        (run_dir / f"{name}.pdf").write_bytes(f"%PDF {name}".encode())
+
+    results = {"run": FIGURES_RUN, "figures": ["success"]}
+    assert script.main(with_assets(arguments, results=results)) == 0
+
+    assets_dir = tmp_path / "assets"
+    for suffix in (".pdf", ".png"):
+        copied = assets_dir / f"results_success{suffix}"
+        assert copied.read_bytes() == (run_dir / f"success{suffix}").read_bytes()
+    assert not (assets_dir / "results_stages.png").exists()
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert recorded["results"] == {
+        "files": ["results_success.pdf", "results_success.png"],
+        "runs": [{"run": FIGURES_RUN, "git_commit": FRAMES_COMMIT, "work_tree_modified": False}],
+        "data": {
+            "report_run": "2026-01-01_0004_final_report",
+            "figures": {"success": {"runs": ["a", "b"]}},
+        },
+    }
+
+    # A figure that the config no longer asks for leaves the assets.
+    assert script.main(with_assets(arguments, results=None)) == 0
+    assert not list(assets_dir.glob("results_*"))
+
+    # A figure that the run did not draw makes no assets.
+    asked = {"run": FIGURES_RUN, "figures": ["candidates"]}
+    assert script.main(with_assets(arguments, results=asked)) == 1
+
+
+def training_run(runs_dir: Path, name: str, kind: str, selected: int) -> None:
+    history = [
+        {
+            "epoch": epoch,
+            "train_loss": 1.0 / epoch,
+            "validation_loss": 1.2 / epoch,
+            "validation": None if epoch % 2 else {"any_of_n_success": 0.1 * epoch},
+        }
+        for epoch in range(1, 7)
+    ]
+    write_config_run(
+        runs_dir,
+        name,
+        {"script": "train.py", "training": {"model": kind}},
+        {
+            "history": history,
+            "selected": {
+                "epoch": selected,
+                "validation": {"any_of_n_success": 0.1 * selected, "requested_samples": 8},
+            },
+        },
+    )
+
+
+def test_figure_of_the_training_is_drawn_from_the_histories_of_its_runs(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    runs_dir = tmp_path / "runs"
+    training_run(runs_dir, "2026-01-01_0005_cvae", "cvae", 4)
+    training_run(runs_dir, "2026-01-01_0006_mse", "mse", 6)
+    training = {
+        "cvae_run": "2026-01-01_0005_cvae",
+        "mse_run": "2026-01-01_0006_mse",
+        "cvae_color": "#f47230",
+        "mse_color": "#8a63d2",
+    }
+
+    assert script.main(with_assets(arguments, training=training)) == 0
+
+    assets_dir = tmp_path / "assets"
+    assert (assets_dir / "training_history.pdf").is_file()
+    assert (assets_dir / "training_history.png").is_file()
+    record = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    data = record["training_history"]["data"]
+    assert data["CVAE"]["selected_epoch"] == 4 and data["CVAE"]["validation_passes"] == 3
+    assert data["MSE baseline"]["selected_any_of_n_success"] == pytest.approx(0.6)
+    assert [run["run"] for run in record["training_history"]["runs"]] == [
+        "2026-01-01_0005_cvae",
+        "2026-01-01_0006_mse",
+    ]
+
+    # The runs must be of the kinds that they stand for.
+    swapped = training | {"cvae_run": "2026-01-01_0006_mse"}
+    assert script.main(with_assets(arguments, training=swapped)) == 1
+
+
+@pytest.mark.parametrize(
+    ("query", "text"),
+    [
+        ({"success": True, "planning_time": 0.3083}, "planned in 308 ms"),
+        (
+            {"success": True, "planning_time": 0.01706, "stage": "check"},
+            "planned in 17.1 ms, candidate passed",
+        ),
+        (
+            {"success": True, "planning_time": 0.054, "stage": "repair"},
+            "planned in 54.0 ms, repaired",
+        ),
+        (
+            {"success": True, "planning_time": 0.2, "stage": "fallback"},
+            "planned in 200 ms, fell back",
+        ),
+        (
+            {"success": False, "planning_time": 0.0027, "status": "no_free_candidate"},
+            "no path (no free candidate) after 2.7 ms",
+        ),
+    ],
+)
+def test_label_of_a_panel_says_what_its_query_gave(
+    script: ModuleType, query: dict, text: str
+) -> None:
+    assert script.outcome_text(query) == text
+
+
+METHOD_RUNS = {
+    "rrt_connect": ("2026-01-01_0010_frames_rrt", "2026-01-01_0020_eval_rrt", None),
+    "il": ("2026-01-01_0011_frames_il", "2026-01-01_0021_eval_il", "2026-01-01_0030_cvae"),
+    "il_hybrid": (
+        "2026-01-01_0012_frames_hybrid",
+        "2026-01-01_0022_eval_hybrid",
+        "2026-01-01_0030_cvae",
+    ),
+}
+
+
+def write_method_runs(runs_dir: Path, frames: dict[str, int], seed: int = 121005) -> None:
+    """Hand-made frames runs of stored queries of the three methods, of one scene."""
+    write_config_run(
+        runs_dir, "2026-01-01_0030_cvae", {"script": "train.py", "training": {"model": "cvae"}}, {}
+    )
+    for method, (frames_run, evaluation_run, training) in METHOD_RUNS.items():
+        planner = {} if training is None else {"training_run": f"runs/{training}"}
+        write_config_run(
+            runs_dir, evaluation_run, {"script": "evaluate.py", "planner": planner}, {}
+        )
+        run_dir = write_config_run(
+            runs_dir,
+            frames_run,
+            {
+                "script": "replay.py",
+                "mode": "frames",
+                "render": {"playback": {"frames_per_second": 20}},
+                "evaluation_run": {
+                    "run": evaluation_run,
+                    "method": method,
+                    "setting": method,
+                    "model": None if training is None else "s0",
+                },
+            },
+            {
+                "scenes": [
+                    {
+                        "scene_seed": seed,
+                        "frames": {"directory": "frames/scene", "count": frames[method]},
+                        "evaluation_query": {
+                            "success": method != "il",
+                            "status": "success" if method != "il" else "no_free_candidate",
+                            "planning_time": 0.2 if method == "rrt_connect" else 0.01,
+                            "stage": "repair" if method == "il_hybrid" else None,
+                        },
+                    }
+                ]
+            },
+        )
+        directory = run_dir / "frames" / "scene"
+        directory.mkdir(parents=True)
+        for index in range(frames[method]):
+            image = np.full((36, 64, 3), 0.1)
+            image[:, 8 * index : 8 * index + 8] = (0.2, 0.9, 0.4)
+            mpl_image.imsave(directory / f"frame_{index:04d}.png", image)
+
+
+def methods_asset(**changes: object) -> dict:
+    clip = {
+        "title": "Final test, scene 121005",
+        "scene_seed": 121005,
+        "frames_runs": {method: runs[0] for method, runs in METHOD_RUNS.items()},
+    }
+    values = {
+        "clips": [clip],
+        "panel_width": 64,
+        "title_height": 12,
+        "label_height": 25,
+        "font_size": 8,
+        "background": "#0b0f17",
+        "text_color": "#e6e9ef",
+        "clip_hold": 0.5,
+        "max_megabytes": 5.0,
+        "video_crf": 20,
+        "dither_strength": 3.0,
+        "palette_frames": 4,
+        "palette_count_exponent": 0.5,
+        "palette_outlier_colors": 16,
+        "palette_refinements": 2,
+    }
+    return values | changes
+
+
+def test_methods_play_side_by_side_with_their_names_and_outcomes(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    write_method_runs(tmp_path / "runs", {"rrt_connect": 6, "il": 1, "il_hybrid": 4})
+    settings = from_dict(MethodsAnimationConfig, methods_asset())
+
+    clips, shown, sources = script.read_methods(tmp_path / "runs", settings)
+
+    ((_, panels),) = clips
+    assert [panel.name for panel in panels] == [
+        "RRT-Connect (baseline)",
+        "MoveFree-IL (CVAE)",
+        "MoveFree-IL-Hybrid (CVAE)",
+    ]
+    assert [panel.outcome for panel in panels] == [
+        "planned in 200 ms",
+        "no path (no free candidate) after 10.0 ms",
+        "planned in 10.0 ms, repaired",
+    ]
+    assert shown[0]["panels"][2]["evaluation_run"] == "2026-01-01_0022_eval_hybrid"
+    # Every frames run and every evaluation run once.
+    assert len(sources) == 6
+    pictures, ends = script.methods_pictures(clips, settings)
+    # As long as the longest motion; a shorter one holds its last frame.
+    assert len(pictures) == 6 and ends == [5]
+    height, width = pictures[0].shape[:2]
+    assert width == 3 * 64 and height % 2 == 0 and height >= 12 + 25 + 36
+    panel_top = 12 + 25
+    assert np.array_equal(
+        pictures[5][panel_top : panel_top + 36, 128:], pictures[3][panel_top : panel_top + 36, 128:]
+    )
+    assert not np.array_equal(pictures[5][panel_top:, :64], pictures[3][panel_top:, :64])
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="the video needs ffmpeg")
+def test_animation_of_the_methods_is_a_gif_and_a_video_that_hold_the_end_of_a_clip(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_method_runs(tmp_path / "runs", {"rrt_connect": 6, "il": 1, "il_hybrid": 4})
+
+    assert script.main(with_assets(arguments, methods=methods_asset())) == 0
+
+    assets_dir = tmp_path / "assets"
+    with Image.open(assets_dir / "methods.gif") as gif:
+        durations = []
+        for index in range(gif.n_frames):
+            gif.seek(index)
+            durations.append(gif.info["duration"])
+    # 50 ms a frame; the last one of the clip held for 0.5 s more. Frames that do not
+    # change are merged by the writer, so only the total is fixed.
+    assert sum(durations) == 6 * 50 + 500
+    record = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    data = record["methods"]["data"]
+    assert record["methods"]["files"] == ["methods.gif", "methods.mp4"]
+    assert data["gif"]["frames"] == 6 and data["gif"]["clip_hold_s"] == 0.5
+    # The video holds the end of the clip with repeated frames: 6 + 10 at 20 per second.
+    assert data["video"]["frames"] == 16 and data["video"]["duration_s"] == pytest.approx(0.8)
+    assert (assets_dir / "methods.mp4").stat().st_size == data["video"]["bytes"] > 0
+
+    # Without the asset in the config the files leave the assets.
+    assert script.main(with_assets(arguments, methods=None)) == 0
+    assert not (assets_dir / "methods.gif").exists()
+    assert not (assets_dir / "methods.mp4").exists()
+
+
+def test_a_frames_run_of_another_method_makes_no_animation(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_method_runs(tmp_path / "runs", {"rrt_connect": 2, "il": 2, "il_hybrid": 2})
+    clip = methods_asset()["clips"][0]
+    clip["frames_runs"] = clip["frames_runs"] | {"il": METHOD_RUNS["il_hybrid"][0]}
+
+    assert script.main(with_assets(arguments, methods=methods_asset(clips=[clip]))) == 1
+    assert not (tmp_path / "assets" / "methods.gif").exists()
