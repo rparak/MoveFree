@@ -18,6 +18,7 @@ from movefree.config import (
     PlannerSetting,
     PostProcessingConfig,
     TrainedModel,
+    display_name,
     from_dict,
     load_config,
 )
@@ -154,7 +155,12 @@ def test_final_sets_differ_from_the_development_test_in_their_scenes_only(
     config = load_config(configs / f"{name}.yaml", EvaluationConfig)
 
     assert config == dataclasses.replace(
-        development, scenes=Path(scenes), first_scene_seed=first_scene_seed, scene_count=1000
+        development,
+        scenes=Path(scenes),
+        first_scene_seed=first_scene_seed,
+        scene_count=1000,
+        settings=config.settings,
+        models=config.models,
     )
 
 
@@ -195,6 +201,7 @@ def test_settings_and_models_are_named_once_and_found_by_their_name() -> None:
     )
     assert config.setting("il_hybrid_n8_b0p2").repair_budget == 0.2
     assert config.setting("rrt_connect").candidates is None
+    assert config.setting("rrt_connect").planner_seed is None
     assert config.model("s0") == TrainedModel("s0", Path("runs/a"))
     with pytest.raises(ValueError, match="no planner setting 'il_n8' .*it has rrt_connect, il_n16"):
         config.setting("il_n8")
@@ -216,6 +223,7 @@ def test_settings_and_models_are_named_once_and_found_by_their_name() -> None:
         ({"name": "il", "method": "il", "candidates": 0}, "candidates must be at least 1"),
         ({"name": "il", "method": "il", "repair_budget": 0.1}, "only IL-Hybrid has a repair"),
         ({"name": "h", "method": "il_hybrid", "repair_budget": 0.0}, "must be positive"),
+        ({"name": "r", "method": "rrt_connect", "planner_seed": -1}, "must not be negative"),
     ],
 )
 def test_invalid_setting_is_rejected(setting: dict, message: str) -> None:
@@ -319,3 +327,82 @@ def test_configs_of_the_ood_dry_run_are_the_development_sets_with_three_settings
             repair_budget=0.1,
         ),
     ]
+
+
+def test_final_sets_name_the_settings_and_models_of_phase_5(repo_root: Path) -> None:
+    configs = repo_root / "configs" / "evaluation"
+    choice = load_config(configs / "choice_validation.yaml", EvaluationConfig)
+    test = load_config(configs / "final_test.yaml", EvaluationConfig)
+
+    def rrt(seed: int) -> PlannerSetting:
+        planner = Path("planners/rrt_connect.yaml")
+        return PlannerSetting(f"rrt_connect_p{seed}", "rrt_connect", planner, planner_seed=seed)
+
+    def il(n: int) -> PlannerSetting:
+        return PlannerSetting(f"il_n{n}", "il", Path("planners/il.yaml"), candidates=n)
+
+    def hybrid(n: int) -> PlannerSetting:
+        planner = Path("planners/il_hybrid.yaml")
+        return PlannerSetting(
+            f"il_hybrid_n{n}_b0p05", "il_hybrid", planner, candidates=n, repair_budget=0.05
+        )
+
+    # The final test (owner, docs/DECISIONS.md, 2026-12-08): RRT-Connect with three
+    # planner seeds, the chosen setting of both learned methods, N = 1 for the MSE
+    # baseline as a planner, and the ablation of N.
+    assert list(test.settings) == [
+        rrt(0),
+        rrt(1),
+        rrt(2),
+        il(16),
+        hybrid(16),
+        il(1),
+        il(8),
+        il(32),
+        il(64),
+        hybrid(8),
+        hybrid(32),
+        hybrid(64),
+    ]
+    assert test.models[:3] == choice.models
+    assert [(model.name, model.training_run) for model in test.models[3:]] == [
+        ("mse_s0", Path("runs/2026-12-06_1830_final_mse_s0_base_s0")),
+        ("mse_s1", Path("runs/2026-12-06_1906_final_mse_s1_base_s1")),
+        ("mse_s2", Path("runs/2026-12-06_1941_final_mse_s2_base_s2")),
+        # The ablation of the size of the dataset (owner, docs/DECISIONS.md, 2026-12-08).
+        ("scenes5000_s0", Path("runs/2026-12-11_0343_final_cvae_scenes5000_s0_base_s0")),
+        ("scenes5000_s1", Path("runs/2026-12-11_0416_final_cvae_scenes5000_s1_base_s1")),
+        ("scenes5000_s2", Path("runs/2026-12-11_0449_final_cvae_scenes5000_s2_base_s2")),
+        ("scenes10000_s0", Path("runs/2026-12-11_0612_final_cvae_scenes10000_s0_base_s0")),
+        ("scenes10000_s1", Path("runs/2026-12-11_0648_final_cvae_scenes10000_s1_base_s1")),
+        ("scenes10000_s2", Path("runs/2026-12-11_0723_final_cvae_scenes10000_s2_base_s2")),
+    ]
+    # The final OOD sets: RRT-Connect with planner seed 0 and the chosen settings.
+    for name in ("ood_size_yaw_final", "ood_place_final"):
+        ood = load_config(configs / f"{name}.yaml", EvaluationConfig)
+        assert list(ood.settings) == [rrt(0), il(16), hybrid(16)]
+        assert ood.models == choice.models
+
+
+def test_methods_have_their_names_for_readers() -> None:
+    # The names of the owner (docs/DECISIONS.md, 2026-12-11); the keys stay in code.
+    assert display_name("rrt_connect") == "RRT-Connect (baseline)"
+    assert display_name("il", "mse") == "MoveFree-IL (MSE)"
+    assert display_name("il", "cvae") == "MoveFree-IL (CVAE)"
+    assert display_name("il_hybrid", "cvae") == "MoveFree-IL-Hybrid (CVAE)"
+
+
+@pytest.mark.parametrize(
+    ("method", "kind", "message"),
+    [
+        ("rrt", None, "method"),
+        ("rrt_connect", "cvae", "has no model"),
+        ("il", None, "model_kind"),
+        ("il_hybrid", "gan", "model_kind"),
+    ],
+)
+def test_a_name_needs_a_known_method_and_the_kind_of_its_model(
+    method: str, kind: str | None, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        display_name(method, kind)

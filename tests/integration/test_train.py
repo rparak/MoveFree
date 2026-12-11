@@ -36,6 +36,7 @@ from movefree.learning import (
     load_expert_paths,
     load_split,
     load_trained_run,
+    stream_seed,
 )
 from movefree.planning import PlanStatus, build_planning_scene
 from movefree.scenes import decode_scene
@@ -939,6 +940,45 @@ def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
     assert repairs["by_stage"]["check"] == measured["il"]["queries"]["successes"]
     assert list(measured["hybrid"]["step_time_s"]) == ["sampling", "check", "repair", "fallback"]
 
+    # The inference of the model timed on the CPU, on the GPU of a Mac where there is one,
+    # and on a device this machine lacks; N and the seed come from the setting.
+    timing_file = tmp_path / "inference.yaml"
+    timing_file.write_text(
+        yaml.safe_dump({"devices": ["cpu", "mps", "cuda"], "cpu_threads": 1}), encoding="utf-8"
+    )
+    timing_arguments = (
+        *("--config", str(benchmark_file), "--setting", "il", "--model", "tiny"),
+        *("--timing", str(timing_file), "--runs-dir", str(evaluations)),
+    )
+    loaded = run_script(
+        repo_root, "measure_inference.py", *timing_arguments, "--name", "loaded", "--max-load", "-1"
+    )
+    assert loaded.returncode == 3 and "not started" in loaded.stderr
+    assert not any(path.name.endswith("_loaded") for path in evaluations.iterdir())
+    timed = run_script(repo_root, "measure_inference.py", *timing_arguments, "--name", "inference")
+    assert timed.returncode == 0, timed.stderr
+    (timing_run,) = (path for path in evaluations.iterdir() if path.name.endswith("_inference"))
+    timing = json.loads((timing_run / "metrics.json").read_text(encoding="utf-8"))
+    assert timing["scenes"] == 3
+    # The warm-up query of the evaluation config is left out on every device.
+    on_cpu = timing["devices"]["cpu"]
+    assert on_cpu["available"] is True and on_cpu["timed_calls"] == 2
+    assert 0.0 < on_cpu["time_s"]["min"] <= on_cpu["time_s"]["median"] <= on_cpu["time_s"]["max"]
+    if torch.backends.mps.is_available():
+        on_gpu = timing["devices"]["mps"]
+        assert on_gpu["available"] is True and on_gpu["timed_calls"] == 2
+        assert 0.0 <= on_gpu["max_difference_from_cpu_rad"] < 1e-4
+    else:
+        assert timing["devices"]["mps"] == {"available": False}
+    if not torch.cuda.is_available():
+        assert timing["devices"]["cuda"] == {"available": False}
+    stored_timing = yaml.safe_load((timing_run / "config.yaml").read_text(encoding="utf-8"))
+    assert (stored_timing["setting"], stored_timing["model"]) == ("il", "tiny")
+    assert stored_timing["samples"] == SAMPLES
+    assert stored_timing["candidate_seed"] == stream_seed(benchmark["planner_seed"], "candidates")
+    assert stored_timing["torch_threads"] == 1
+    assert set(stored_timing["thread_environment"]) >= {"OMP_NUM_THREADS"}
+
     # A model of another robot config is refused.
     renamed = dataclasses.replace(ur5e, name="ur5e_copy")
     with pytest.raises(ILPlannerError, match="trained with another robot config"):
@@ -1419,6 +1459,29 @@ def test_model_is_judged_on_the_scenes_of_a_dataset_split_like_in_its_analysis(
     config = yaml.safe_load((runs["evaluation"] / "config.yaml").read_text(encoding="utf-8"))
     assert config["dataset"]["content_hash"] == expert.dataset_version
     assert config["dataset"]["split"] == "validation"
+
+    # Another N, as for the coverage of the candidates of a planner, is stored with the run.
+    more = run_script(
+        repo_root,
+        "evaluate_model.py",
+        *("--run", str(run_dir), *split, "--name", "more", "--samples", str(2 * SAMPLES)),
+        *directories,
+    )
+    assert more.returncode == 0, more.stderr
+    (more_dir,) = (path for path in (tmp_path / "runs").iterdir() if path.name.endswith("_more"))
+    assert json.loads((more_dir / "metrics.json").read_text(encoding="utf-8"))["samples"] == (
+        2 * SAMPLES
+    )
+    assert yaml.safe_load((more_dir / "config.yaml").read_text(encoding="utf-8"))["samples"] == (
+        2 * SAMPLES
+    )
+    zero = run_script(
+        repo_root,
+        "evaluate_model.py",
+        *("--run", str(run_dir), *split, "--name", "zero", "--samples", "0"),
+        *directories,
+    )
+    assert zero.returncode == 1 and "--samples must be at least 1" in zero.stderr
 
     # A dataset of another robot config is refused before a folder is made.
     other = tmp_path / "other_data" / dataset_dir.name

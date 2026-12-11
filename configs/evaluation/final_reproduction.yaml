@@ -1,0 +1,39 @@
+# The reproduction check of C5 (b) (owner, docs/DECISIONS.md, 2026-12-08): one
+# evaluation run of each method on 50 scenes, made twice from the same commit. The
+# scenes are the first 50 of the final test set, measured with its judge; the
+# settings and the model are those that judge C1 to C3 on the final test.
+# Schema: movefree.config.EvaluationConfig. Paths are relative to configs/.
+# Run by: python scripts/evaluate.py --config configs/evaluation/final_reproduction.yaml
+#   --setting <setting> [--model s0] --max-load <threshold> --name <name>
+
+method: rrt_connect
+
+robot: robots/ur5e.yaml
+# The first 50 scenes of the final test set (configs/evaluation/final_test.yaml).
+scenes: scenes/train.yaml
+first_scene_seed: 121000
+scene_count: 50
+
+collision: collision/checker.yaml
+
+planner: planners/rrt_connect.yaml
+postprocessing: planners/postprocessing.yaml
+
+planner_seed: 0
+
+# As on the final test set.
+warmup_queries: 5
+goal_tolerance: 1.0e-9
+trajectory_check_time_step: 0.00037
+
+# The first CVAE model of the final test.
+models:
+  - {name: s0, training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0}
+
+# RRT-Connect with planner seed 0, pure IL and IL-Hybrid as on the final test.
+settings:
+  - {name: rrt_connect_p0, method: rrt_connect, planner: planners/rrt_connect.yaml,
+     planner_seed: 0}
+  - {name: il_n16, method: il, planner: planners/il.yaml, candidates: 16}
+  - {name: il_hybrid_n16_b0p05, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 16, repair_budget: 0.05}

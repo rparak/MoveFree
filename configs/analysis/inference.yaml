@@ -1,0 +1,13 @@
+# The timing of the inference of a model on the CPU and on the GPU (phase 5; owner,
+# docs/DECISIONS.md, 2026-12-08): IL inference is reported on both; the CPU times
+# are those on the hardware of the timed runs of the planners (docs/PROJECT.md,
+# timing protocol). The time of the model alone, a lower bound of the sampling step
+# of a planner. The warm-up is that of the evaluation config.
+# Schema: movefree.config.InferenceTimingConfig.
+# Run by: python scripts/measure_inference.py --config configs/evaluation/final_test.yaml
+#   --setting il_n16 --model s0 --max-load <threshold> --name inference_final_test_s0
+
+# The CPU first, then the GPU of an Apple Silicon Mac (mps).
+devices: [cpu, mps]
+# One thread on the CPU, as in every timed run of the learned planners.
+cpu_threads: 1

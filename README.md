@@ -1,20 +1,56 @@
 # MoveFree: imitation learning for collision-free motion planning in MuJoCo
 
-![A planned motion of the UR5e around a box: the robot follows the timed trajectory from the start to the see-through robot at the goal](docs/assets/motion.gif)
+![The three methods side by side on two scenes of the final test and one out-of-distribution scene: RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid, each with its planning time](docs/assets/methods.gif)
 
-One planned motion in a training scene: RRT-Connect finds a path around the box, shortcut and prune shorten it, a spline smooths it, and TOPP-RA times it within the velocity and acceleration limits of the robot. The green line is the tool path, with a ring at its start, markers at the waypoints and at the goal, an arrow that points toward the goal, and the see-through robot at the goal.
+The three methods on the same scenes, each panel the stored path and timed trajectory of a run of the final evaluation, with its planning time: a test scene that all three solve, a test scene where MoveFree-IL finds no collision-free candidate and MoveFree-IL-Hybrid repairs one, and a scene of "OOD size and yaw", with a box larger and turned further than in training. The scenes are chosen by a rule, not by eye ([docs/DECISIONS.md](docs/DECISIONS.md), 2026-12-11). A sharper version is the video [docs/assets/methods.mp4](docs/assets/methods.mp4).
 
 MoveFree is an open-source Python library that plans collision-free motions of a UR5e robot arm from a configuration A to a configuration B in MuJoCo. A model learns from demonstrations of a classical planner (imitation learning), and the project compares three planners on the same scenes:
 
 | Method | What it does |
 | --- | --- |
-| RRT-Connect | classical planner, no learning; also the expert that generates the demonstrations |
-| IL | a CVAE generates the whole path in one forward pass; the path is only checked |
-| IL-Hybrid | the learned path is checked and repaired locally by RRT-Connect, with a full fallback |
+| RRT-Connect (baseline) | classical planner, no learning; also the expert that generates the demonstrations |
+| MoveFree-IL (CVAE) | a CVAE generates N candidate paths in one forward pass; they are checked shortest first, and the shortest collision-free one is the path; nothing is repaired |
+| MoveFree-IL-Hybrid (CVAE) | the candidates of MoveFree-IL; if none is free, RRT-Connect repairs the colliding stretches of the shortest one within a budget, and a full RRT-Connect search is the fallback |
+
+MoveFree-IL (MSE) is the same planner with a regression model that predicts one path per scene, the baseline of the CVAE. In code and configs the methods are `rrt_connect`, `il` and `il_hybrid`.
 
 The question is how much faster a learned model plans than RRT-Connect, and what success rate it keeps. Scope, methods, success criteria and the evaluation protocol are in [docs/PROJECT.md](docs/PROJECT.md).
 
-> **Status: pre-alpha, phase 2 of 5 (expert, dataset and benchmark) done.** The scene generator, the collision checker, the RRT-Connect planner with shortcut and prune, the homotopy labels, the scene survey, dataset generation, the spline with its collision recheck, the time parametrization with TOPP-RA, the benchmark script for RRT-Connect, and the rendering and replay of scenes work. The learned models (phases 3 and 4) are not implemented yet; see [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Status: all five phases done.** MoveFree-IL-Hybrid solves every scene of the final test set that RRT-Connect solves, 16 times faster at the median; all five success criteria pass with every seed. The results are below, the status and every run in [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## Results
+
+All numbers come from stored runs, named in the final report `runs/2026-12-11_1224_final_report` (`scripts/report_final.py` with `configs/report/final.yaml`), which checks every run against what it stands for and gives the verdicts on the success criteria of [docs/PROJECT.md](docs/PROJECT.md). The final test set has 1,000 scenes that no model and no choice of a setting has seen. Every learned method runs with three models, trained with seeds 0, 1 and 2; RRT-Connect runs with planner seeds 0, 1 and 2. A criterion passes only if every seed passes. The runs were made on one machine, an Apple Silicon Mac, with the PyTorch model on the CPU.
+
+| Criterion | Verdict | Measured, seeds 0 / 1 / 2 |
+| --- | --- | --- |
+| C1 | pass | MoveFree-IL-Hybrid (CVAE) solved 1,000 of 1,000 test scenes with each model, as RRT-Connect did with each planner seed |
+| C2 | pass | median planning time of MoveFree-IL-Hybrid 17.1 / 17.7 / 17.6 ms against 280 ms, the mean of the medians of RRT-Connect: 16.4 / 15.9 / 15.9 times lower; the repeat of the timed runs gives 16.5 / 15.8 / 15.9 |
+| C3 | pass | MoveFree-IL (CVAE) with 16 candidates solved 87.1 / 85.3 / 87.1 % of the test scenes |
+| C4 | pass | on the test split of the final dataset, per-sample success of the CVAE 49.9 / 43.2 / 42.2 % against 15.3 / 15.2 / 17.6 % of the MSE baseline; coverage of the homotopy classes that the expert found, 57.2 / 52.7 / 53.6 % against 9.5 / 9.6 / 11.5 % |
+| C5 | pass | every run finished from a clean tree at a commit in the history, with its seed and, for a model, its training run and dataset; three pairs of repeated runs on 50 scenes give the same verdicts and the same paths |
+
+![Success rate of every run with its 95 % Wilson interval on the final test and the two OOD sets](docs/assets/results_success.png)
+
+Success rate of every run with its 95 % Wilson interval: p0 to p2 are the planner seeds of RRT-Connect, s0 to s2 the models. On the out-of-distribution sets, "OOD size and yaw" (larger boxes, turned further) and "OOD place" (the box nearer to the start or the goal), MoveFree-IL falls to 43–54 % and 65–72 %, and MoveFree-IL-Hybrid keeps the success rate of RRT-Connect: 991 of 1,000 and 1,000 of 1,000. The 9 scenes of "OOD size and yaw" that no method solves are also unsolved by RRT-Connect with 200,000 samples.
+
+![Share of the test queries planned within a time, for every run on the final test](docs/assets/results_planning_time.png)
+
+Planning time on the final test, the time to the geometric path; one line per run. MoveFree-IL-Hybrid takes 17–18 ms at the median; its tail is the queries that need a repair or the fallback to RRT-Connect (p95 88–212 ms).
+
+![Success rate and median planning time of MoveFree-IL and MoveFree-IL-Hybrid along the number of candidates N](docs/assets/results_candidates.png)
+
+The number of candidates N: more candidates raise the success rate of MoveFree-IL from 79 % at N = 8 to 92 % at N = 64 and cost about 4 ms; MoveFree-IL-Hybrid solves every scene at every N. A point per model, a line through their mean.
+
+![Success rate of MoveFree-IL and MoveFree-IL-Hybrid along the share of the training scenes](docs/assets/results_training_scenes.png)
+
+The size of the training set: the CVAE trained on 5,000, 10,000 and all 20,000 training scenes. MoveFree-IL rises from 75–77 % to 81–85 % and 85–87 %; MoveFree-IL-Hybrid solves every scene with each model.
+
+![Training and validation loss and the validation any-of-8 rate over the epochs of the final CVAE and MSE models](docs/assets/training_history.png)
+
+Training of the final models of seed 0: the loss (solid for training, dashed for validation) and the share of the validation scenes in which at least one of 8 paths succeeds, with the selected epoch dotted (CVAE epoch 48 of 75, MSE epoch 108 of 300). The two losses are not comparable: that of the CVAE reconstructs a path from its encoding and adds the weighted KL term. The MSE baseline predicts one path, often between the ways around the box, and stays below 20 %.
+
+Further results in the report: the MSE model as a planner (MoveFree-IL (MSE), one candidate: 15.2–17.6 %), the coverage of the homotopy classes by 16 candidates (61–67 %), and the inference time of the CVAE, 0.19 ms per call for 16 candidates on the CPU and 0.8 ms with MPS. The status and every run are in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -22,6 +58,7 @@ The question is how much faster a learned model plans than RRT-Connect, and what
 - macOS on Apple Silicon (native arm64, no Rosetta) or Linux
 - MuJoCo 4.0.1, installed from PyPI as a dependency. The version is pinned exactly: every stored result was made with it, and a later release is taken up only on purpose
 - A C compiler: `toppra` is pinned to 0.6.3, which is built from source at install time (on macOS: `xcode-select --install`)
+- [ffmpeg](https://ffmpeg.org) on the `PATH` only to regenerate the README assets: `scripts/make_readme_assets.py` writes the MP4 video with it and, without it, stops and leaves the assets as they are
 
 ## Install
 
@@ -110,6 +147,10 @@ print(encode_scene(scene, generator.base_position).shape)  # (39,)
 
 The path gets the post-processing of every method: a smooth spline through its waypoints and a timed trajectory along it. The line is the tool path of that spline. A path that gets no timed trajectory is drawn as it is after shortcut and prune, with a corner at every waypoint, and a warning says so.
 
+![A planned motion of the UR5e around a box: the robot follows the timed trajectory from the start to the see-through robot at the goal](docs/assets/motion.gif)
+
+One planned motion in a training scene, made by `--mode frames`: RRT-Connect finds a path around the box, shortcut and prune shorten it, a spline smooths it, and TOPP-RA times it within the velocity and acceleration limits of the robot. The green line is the tool path, with a ring at its start, markers at the waypoints and at the goal, an arrow that points toward the goal, and the see-through robot at the goal.
+
 Still images, written to a new run folder under `runs/`:
 
 ```bash
@@ -119,7 +160,7 @@ python scripts/replay.py --mode image --name render_train --scene-seeds 7 8 --pl
 The motion as a sequence of frames, here for an out-of-distribution scene:
 
 ```bash
-python scripts/replay.py --mode frames --name frames_ood --scenes configs/scenes/ood.yaml --scene-seeds 388 --planner-seed 0
+python scripts/replay.py --mode frames --name frames_ood --scenes configs/scenes/ood.yaml --scene-seeds 130005 --planner-seed 0
 ```
 
 The motion in a viewer window, played in a loop until the window is closed:
@@ -131,11 +172,15 @@ python scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0     # Li
 
 **macOS needs `mjpython` for the window.** The MuJoCo viewer must run on the main thread there, which the `mjpython` launcher arranges; it is installed together with `mujoco` into the same environment as `python` and takes the same arguments. With plain `python` the window mode stops with an error that says so. The offscreen modes (`image`, `frames`) and everything else run with plain `python` on both systems.
 
-The motion that is played is the timed trajectory, in real time; a path without one is played at a constant joint-space speed along its straight segments, which is not a timed trajectory. Camera, lights, colours and the frame rate are set in `configs/viz/render.yaml`; `--frames-per-second` sets the frame rate for one run. Further options: `--direct-path` draws the straight joint-space motion on which the generator placed the box and reports where the box lies from it, a check of the scene generator; `--survey-run` writes still images of scenes of a finished scene survey into the folder of that survey.
+The motion that is played is the timed trajectory, in real time; a path without one is played at a constant joint-space speed along its straight segments, which is not a timed trajectory. Camera, lights, colours and the frame rate are set in `configs/viz/render.yaml`; `--frames-per-second` sets the frame rate for one run. Further options: `--direct-path` draws the straight joint-space motion on which the generator placed the box and reports where the box lies from it, a check of the scene generator; `--survey-run` writes still images of scenes of a finished scene survey into the folder of that survey; `--evaluation-run runs/<evaluation run>` draws the path and the timed trajectory that a run of `scripts/evaluate.py` stored for a scene, with the method, the model and the planner seed of that run, instead of planning again:
+
+```bash
+python scripts/replay.py --mode frames --name frames_evaluated --evaluation-run runs/<evaluation run> --scene-seeds 121005
+```
 
 ![Training scene 8 with the straight joint-space motion from the start to the goal as a dashed line, and a faint robot on it that reaches into the see-through box](docs/assets/direct_path.png)
 
-`--direct-path` on training scene 8, the scene of the animation at the top. Every scene is built around its direct motion: the generator places the box on the tool position of the configuration q(s) at a fraction s of the straight joint-space motion from the start to the goal. The dashed line is the tool path of that motion, the mark on it the tool position at q(s), here half way (s = 0.5), and the faint yellow robot stands at q(s). The box is drawn see-through in this mode. Measured from the finished scene: that tool position lies inside the box, at 0.22, 0.37 and −0.45 of its half extents from its center along thickness, width and height, and the robot at q(s) collides with the box, so the direct motion is blocked and the planner has to find a way around.
+`--direct-path` on training scene 8, the scene of the animation above. Every scene is built around its direct motion: the generator places the box on the tool position of the configuration q(s) at a fraction s of the straight joint-space motion from the start to the goal. The dashed line is the tool path of that motion, the mark on it the tool position at q(s), here half way (s = 0.5), and the faint yellow robot stands at q(s). The box is drawn see-through in this mode. Measured from the finished scene: that tool position lies inside the box, at 0.22, 0.37 and −0.45 of its half extents from its center along thickness, width and height, and the robot at q(s) collides with the box, so the direct motion is blocked and the planner has to find a way around.
 
 ## Generate a dataset
 
@@ -218,13 +263,18 @@ It draws one validation scene with the path of the baseline and the paths of the
 
 ## Benchmark a method
 
-`scripts/evaluate.py` gives the planner of a method one query per scene of a scene set, with the time limit of 5 s, and judges every result itself: the path must start at the start, reach the goal and be collision-free for a checker that the evaluation builds, and the timed trajectory is checked for collisions and against the velocity and acceleration limits of the robot. The planning time is the time to the geometric path, by step; the time of the spline and of the time parametrization is reported apart from it. So far the method is RRT-Connect; the learned methods join in later phases.
+`scripts/evaluate.py` gives the planner of a method one query per scene of a scene set, with the time limit of 5 s, and judges every result itself: the path must start at the start, reach the goal and be collision-free for a checker that the evaluation builds, and the timed trajectory is checked for collisions and against the velocity and acceleration limits of the robot. The planning time is the time to the geometric path, by step; the time of the spline and of the time parametrization is reported apart from it. The same judge and post-processing serve all three methods; an evaluation config may hold a grid of settings and models, each run as a run of its own.
 
 ```bash
 python scripts/evaluate.py --config configs/evaluation/development.yaml --name evaluation_development_rrt_connect
 ```
 
-The run folder under `runs/` holds one line per query in `queries.jsonl` and the metrics in `metrics.json`; the results so far are in [docs/PROGRESS.md](docs/PROGRESS.md).
+The run folder under `runs/` holds one line per query in `queries.jsonl`, the path and the timed trajectory of every query in `paths.npz`, and the metrics in `metrics.json`. The final report is made from named runs and gives the verdicts on the success criteria, with its figures:
+
+```bash
+python scripts/report_final.py --config configs/report/final.yaml --name final_report
+python scripts/plot_results.py --report runs/<final report run> --config configs/viz/results.yaml --name results_figures
+```
 
 ## Scenes and homotopy classes
 
@@ -238,7 +288,7 @@ Shares of the homotopy classes among the raw RRT-Connect paths, before shortcut 
 
 Number of scenes by the number of different homotopy classes among their five raw RRT-Connect paths, one per planner seed, from the same survey runs. A scene with 0 classes was solved by no seed.
 
-The figures and the animation at the top are regenerated from stored runs by `python scripts/make_readme_assets.py`; [docs/assets/assets.json](docs/assets/assets.json) records the runs and commits they came from.
+The figures and the animations of this README are regenerated from stored runs by `python scripts/make_readme_assets.py`; [docs/assets/assets.json](docs/assets/assets.json) records the runs and commits they came from.
 
 ## Configuration
 
@@ -259,7 +309,10 @@ All parameters live in YAML files under `configs/` and are loaded into typed, fr
 | `configs/training/mse.yaml` | training of the MSE baseline: dataset and splits, waypoints per path K, paths used per scene (one per homotopy class by default), share of the training scenes, seed, device, network size, learning rate, batch size and epochs, the samples per scene and the frequency of the validation |
 | `configs/analysis/model.yaml` | analysis of a stored model: level of the confidence intervals, bins of the smallest distance of a failed path to the box |
 | `configs/viz/render.yaml` | rendered scenes: image size, camera, lights, colour palette, floor, path overlay, playback speed; the colours of plots |
-| `configs/viz/readme_assets.yaml` | the stored runs that the README figures and the animation are made from, and the size and palette of the animation |
+| `configs/evaluation/final_test.yaml` | the final evaluation: the settings of every method (planner seed, N, repair budget) and the models; `final_ood_*.yaml` and `final_reproduction.yaml` are the same for the OOD sets and the reproduction of C5 |
+| `configs/report/final.yaml` | the runs that the final report reads, by role |
+| `configs/viz/results.yaml` | the figures of the results: colours of the methods and stages, scene sets, ablation curves |
+| `configs/viz/readme_assets.yaml` | the stored runs that the README figures and animations are made from, the scenes of the methods animation, and the size and palette of the animations |
 
 `configs/training/cvae.yaml` is the same for the CVAE, with the size of its latent variable, its encoder, and the weight of the KL term of its loss with its warm-up. Configs for the other planners are added in the phases that need them.
 

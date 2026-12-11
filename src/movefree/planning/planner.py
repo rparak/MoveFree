@@ -87,6 +87,13 @@ class PlanResult:
         details: Measurements of the query that belong to one method, by
             name, as plain values; empty for RRT-Connect and pure IL. IL-Hybrid
             reports how it came to its path here.
+        clock_cut: Whether the clock may have changed the outcome of the
+            query: true whenever the time budget of a search, a shortcut, a
+            check or a repair ran out, or the planning time reached the time
+            budget, where the judge's time limit makes the verdict depend on
+            the speed of the machine. Only then can the path or the verdict
+            depend on it; a repeat of a query that was not cut returns the
+            same path and the same verdict.
     """
 
     status: PlanStatus
@@ -101,6 +108,7 @@ class PlanResult:
     duration: float | None = None
     postprocessing: PostProcessResult | None = None
     details: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+    clock_cut: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -253,6 +261,7 @@ class RRTConnectPlanner:
                 min_clearance=None,
                 step_times={SEARCH_STEP: searched - started, SHORTCUT_STEP: 0.0},
                 scene_model_time=model_time,
+                clock_cut=search.status is PlanStatus.TIMEOUT,
             )
         remaining = max(0.0, time_budget - (searched - started))
         path = shortcut_and_prune(
@@ -279,4 +288,6 @@ class RRTConnectPlanner:
             trajectory=None if processed is None else processed.trajectory,
             duration=None if processed is None else processed.duration,
             postprocessing=processed,
+            # The shortcut stops when its budget, what the search left, runs out.
+            clock_cut=shortened - started >= time_budget,
         )

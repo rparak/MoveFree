@@ -30,11 +30,13 @@ The project uses a single UR5e robot in MuJoCo simulation, without a gripper, in
 
 **Out of scope:** gripper and object manipulation, dynamic obstacles, cameras, VLA and VLM models, multiple robots, deployment on a real robot. The code is written so that the robot and scene can be swapped via configuration.
 
-## Status (updated 2026-12-08)
+## Status (updated 2026-12-11)
 
 ### Current phase
 
-Phase 4 – IL-Hybrid: **done on 2026-12-08,** on the branch `phase-4-il-hybrid`, made from `main` at `e81db89`. It reaches `main` through a pull request that the owner opens as ready and merges with a merge commit after CI is green. Its output, a planner with the same interface as RRT-Connect, exists: pure IL and IL-Hybrid, measured by `scripts/evaluate.py`, with N = 16 and a repair budget of 0.05 s chosen on the validation scenes (see "The choice of N and the repair budget" and "The OOD dry run"). Next: phase 5 – Evaluation, not started (see "Next step").
+Phase 5 – Evaluation: **done on 2026-12-11,** on the branch `phase-5-evaluation`, made from `main` at `9b1c5e7`; it goes to `main` by a pull request that the owner merges after CI is green. Its output exists: the final report `runs/2026-12-11_1224_final_report` passes C1 to C5 with every seed (see "Latest results" and "The final results (phase 5)"), with the figures of the results, the ablations of N, of the size of the training set and of the MSE model as a planner, the inference time, the training figure, the three methods side by side as a GIF and a video, and the README with its results. All planned work of the project is done; further work starts only from `docs/BACKLOG.md` by a decision.
+
+Phase 4 – IL-Hybrid: **done on 2026-12-08** and merged into `main` by pull request #5 as `9b1c5e7`; CI on `main` passed (run 48005495683). Its output, a planner with the same interface as RRT-Connect, exists: pure IL and IL-Hybrid, measured by `scripts/evaluate.py`, with N = 16 and a repair budget of 0.05 s chosen on the validation scenes (see "The choice of N and the repair budget" and "The OOD dry run").
 
 Phase 3 – IL models: **done on 2026-12-06** and merged into `main` by pull request #4 as `e81db89` on 2026-12-07; CI on `main` passed (run 47765483206). Its output, the trained CVAE and the picture of the MSE problem, exists: the final training of the CVAE and of the MSE baseline on the final dataset (see "The end of phase 3"). The final test split and the final OOD sets stay untouched until phase 5 (`docs/DECISIONS.md`, 2026-12-06).
 
@@ -48,53 +50,24 @@ The history of phase 3: started on 2026-12-02. The work was on the branch `phase
 | 1. Scene and collision checker | done | merged into `main` by pull request #1 (`d59985c`) |
 | 2. Expert, dataset and benchmark | done | merged into `main` by pull request #2 (`4f06258`); CI passed on the merge commit, see "CI of the merge of phase 2". RRT-Connect, shortcut and prune, homotopy labels with over and under, run folders, scene survey and its analysis, the reachability test, the query-first scene generator with an endpoint clearance of 0.02 m, the planner with the shared interface, dataset generation with an expert margin of 0.02 m and targets made at load time, the spline with its recheck, TOPP-RA with the dense limit check (a unit test fails by itself if a timed trajectory exceeds a limit), the benchmark with its own judge, scene rendering and replay, the plot style, the README assets, the experiments skill. Stored: the surveys, the development dataset, the first evaluation run of RRT-Connect. All of it reviewed by the reviewer agent in increments |
 | 3. IL models | done | branch `phase-3-il-models`; steps 1 and 2 are on `main` since the merge of pull request #3 (`8280a8f`), the rest follows through pull request #4, merged by the owner after CI is green. Training config, data module, torch pin; MSE baseline, training loop, checkpoint, `scripts/train.py`; validation metrics and model selection; the picture of the MSE problem; the CVAE; the tuning with the defaults after it; step 7, the box along the whole direct motion, with `development_v2`, the OOD development sets and `scripts/evaluate_model.py`; the selection after the KL warm-up on 300 scenes; the learning curve over scenes; the final dataset, the final OOD sets and the final training of both models. All of it reviewed by the reviewer agent |
-| 4. IL-Hybrid | done | branch `phase-4-il-hybrid` from `main` at `e81db89`, to `main` by a pull request after CI is green. Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run; pure IL as a planner (`movefree.hybrid.ILPlanner`); IL-Hybrid (`movefree.hybrid.ILHybridPlanner`); both learned methods in `scripts/evaluate.py` with `configs/evaluation/choice_validation.yaml`; the choice of N = 16 and a repair budget of 0.05 s; the OOD dry run |
-| 5. Evaluation | pending | final result plots and the GIF that compares the three methods stay here |
+| 4. IL-Hybrid | done | merged into `main` by pull request #5 (`9b1c5e7`). Done: CI by event; a trajectory judged at the samples of its spline; the load average with every evaluation run; pure IL as a planner (`movefree.hybrid.ILPlanner`); IL-Hybrid (`movefree.hybrid.ILHybridPlanner`); both learned methods in `scripts/evaluate.py` with `configs/evaluation/choice_validation.yaml`; the choice of N = 16 and a repair budget of 0.05 s; the OOD dry run |
+| 5. Evaluation | done | branch `phase-5-evaluation` from `main` at `9b1c5e7`, to `main` by a pull request. The stored paths, the clock cut, the final configs, the coverage and the inference timing, the final report with its verdicts from named runs, the figures of the results, the display names, `scripts/replay.py --evaluation-run`, the README assets of the results; the runs of five chains on the final sets; C1 to C5 pass. Reviewed by the reviewer agent; its findings are fixed or listed under "Open points" |
 
 ### Latest results (criteria in docs/PROJECT.md)
 
 | ID | Measured | Run |
 |---|---|---|
-| C1 | open; development result, not a pass: on the 700 validation report scenes, IL-Hybrid (N 16, 0.05 s) solved 700 of 700 with each of the three models, RRT-Connect (planner seed 0) 700 of 700 | `runs/2026-12-07_1838_choice_il_hybrid_n16_b0p05_s0`, `runs/2026-12-07_2001_choice_il_hybrid_n16_b0p05_s1`, `runs/2026-12-07_2049_choice_il_hybrid_n16_b0p05_s2`, `runs/2026-12-07_1757_choice_rrt_connect` |
-| C2 | open; development result, not a pass: median planning time of IL-Hybrid 17.4 / 18.5 / 18.4 ms (models of seeds 0 / 1 / 2) against 318 ms of RRT-Connect, 17 to 18 times lower; runs of the choice with the load stored, not the timed runs of C2 | the same runs |
-| C3 | open; development result, not a pass: pure IL with N = 16 solved 90.0 / 84.3 / 89.4 % (lower ends of the 95 % intervals 87.6 / 81.4 / 86.9 %) | `runs/2026-12-07_1811_choice_il_n16_s0`, `runs/2026-12-07_1945_choice_il_n16_s1`, `runs/2026-12-07_2031_choice_il_n16_s2` |
-| C4 | open; development result, not a pass: on the 699 report scenes of the validation split of the final dataset, per sample CVAE 45.3 % (spread 4.1) against MSE 16.3 % (1.1), class coverage 56.2 % (6.1) against 10.3 % (0.8); mean of three seeds each, the MSE at 300 epochs | `runs/2026-12-06_2104_summary_end_of_phase_3` (settings `final_cvae` and `final_mse`; training and analysis runs `runs/2026-12-06_1439_final_cvae_s0` to `runs/2026-12-06_2017_analysis_final_mse_s2_base_s2`) |
-| C5 | open | |
-
-The criteria are measured on the final test set in phase 5; until then a number here is a development result (`docs/DECISIONS.md`, 2026-12-06). How phase 5 judges them: `docs/DECISIONS.md`, 2026-12-08.
+| C1 | pass: MoveFree-IL-Hybrid (CVAE) solved 1,000 / 1,000 / 1,000 of the final test (models s0 / s1 / s2), 100.0 % of RRT-Connect, which solved 1,000 of 1,000 with each planner seed | `runs/2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0`, `runs/2026-12-08_1312_final_test_il_hybrid_n16_b0p05_s1`, `runs/2026-12-08_1317_final_test_il_hybrid_n16_b0p05_s2`; `runs/2026-12-08_1220_final_test_rrt_connect_p0`, `runs/2026-12-08_1230_final_test_rrt_connect_p1`, `runs/2026-12-08_1240_final_test_rrt_connect_p2`; verdict `runs/2026-12-11_1224_final_report` |
+| C2 | pass: median planning time 17.1 / 17.7 / 17.6 ms against 280.2 ms, the mean of the medians of RRT-Connect (308.3, 267.3, 265.1 ms): 16.42 / 15.87 / 15.90 times lower; the repeat gives 16.47 / 15.80 / 15.95 | the runs of C1; repeat `runs/2026-12-08_1322_final_test_repeat_rrt_connect_p0` to `runs/2026-12-08_1404_final_test_repeat_il_hybrid_n16_b0p05_s2`; verdict `runs/2026-12-11_1224_final_report` |
+| C3 | pass: MoveFree-IL (CVAE) with N = 16 solved 87.1 / 85.3 / 87.1 % of the final test (Wilson 95 %: 84.9–89.0, 83.0–87.4, 84.9–89.0) | `runs/2026-12-08_1250_final_test_il_n16_s0`, `runs/2026-12-08_1255_final_test_il_n16_s1`, `runs/2026-12-08_1302_final_test_il_n16_s2`; verdict `runs/2026-12-11_1224_final_report` |
+| C4 | pass: on the test split of the final dataset, per-sample success CVAE 49.9 / 43.2 / 42.2 % against MSE 15.3 / 15.2 / 17.6 %, class coverage 57.2 / 52.7 / 53.6 % against 9.5 / 9.6 / 11.5 %; the worst CVAE beats the best MSE in both | `runs/2026-12-11_1106_c4_final_cvae_s0`, `runs/2026-12-11_1111_c4_final_cvae_s1`, `runs/2026-12-11_1115_c4_final_cvae_s2`, `runs/2026-12-11_1119_c4_final_mse_s0`, `runs/2026-12-11_1119_c4_final_mse_s1`, `runs/2026-12-11_1120_c4_final_mse_s2`; verdict `runs/2026-12-11_1224_final_report` |
+| C5 | pass: (a) every run of the report is finished, from a clean tree at a commit in the history, and names its seed, and a model its training run and dataset; (b) three reproduction pairs on 50 scenes: no verdict differs, no path differs outside the 4 queries of MoveFree-IL-Hybrid with a clock cut | `runs/2026-12-11_0039_final_reproduction_rrt_connect_p0` to `runs/2026-12-11_0047_final_reproduction_repeat_il_hybrid_n16_b0p05_s0`; verdict `runs/2026-12-11_1224_final_report` |
 
 ### Next step
 
-Phase 4 is done. The owner opens the pull request of `phase-4-il-hybrid` into `main` as ready and merges it with a merge commit after CI is green. Phase 5 starts on a new branch from `main` after that.
+The pull request of `phase-5-evaluation` into `main`, opened as ready by the owner and merged with a merge commit after CI is green. After it the planned work of the project is done; any further work starts from `docs/BACKLOG.md` by a decision of the owner.
 
-Phase 5 – Evaluation, as proposed by the session on 2026-12-07 and accepted by the owner, with the rules of judging of `docs/DECISIONS.md`, 2026-12-08:
-
-1. **Preparation:**
-   - evaluation configs of the final test set and the two final OOD sets, with the settings and the models;
-   - a script that times the inference on CPU and on GPU (MPS);
-   - a summary script with Wilson intervals and the verdicts on C1 to C5;
-   - the coverage of the homotopy classes of the N = 16 candidates on the test split (owner, 2026-12-08), by `scripts/evaluate_model.py` with an option for N, since `scripts/evaluate.py` measures no coverage;
-   - the plot script.
-2. **The final test set** (1,000 scenes): RRT-Connect with planner seeds 0, 1 and 2; pure IL and IL-Hybrid (N 16, 0.05 s) with the three models.
-3. **The repeat** of the timed runs of C2.
-4. **The final OOD sets:** RRT-Connect with planner seed 0; pure IL and IL-Hybrid with the three models.
-5. **C4** on the test split of the final dataset: CVAE and MSE, three seeds each; and the coverage of the N = 16 candidates of each CVAE model.
-6. **Ablations on the final test set:**
-   - N = 8, 32 and 64 for pure IL and IL-Hybrid;
-   - the CVAE trained on 5,000 and 10,000 scenes of the final dataset, three seeds each;
-   - the MSE baseline as a pure-IL planner.
-7. **The inference time** on CPU and GPU.
-8. **Plots and video.**
-9. **The report:** the verdicts on C1 to C5 with their runs, the README, the combined review.
-
-Open questions for the owner, before the summary script is written: how C4 pairs the seeds of the two models (seed with seed, or each CVAE seed against the mean of the MSE); whether C3 is judged on the rate or on the lower end of its 95 % interval; and how the rule "all three model seeds" applies to C5, which has no model seed.
-
-Parts 2 to 7 are long computations: the session gives the owner the chains with their durations, from a clean tree at a named commit.
-
-Notes of the session, not part of the owner's plan:
-
-- The final test split and the final OOD sets stay untouched until phase 5; their evaluation configs are not run before then.
-- Owner: push each reviewed commit when the session says it is ready.
+- Owner: push the branch, open the pull request, merge it when CI is green.
 
 ### Known issues
 
@@ -109,7 +82,6 @@ Notes of the session, not part of the owner's plan:
 - Shortcut and prune changes the homotopy class of about one path in ten, mostly toward "over". The dataset is labelled after shortcut and prune; the raw labels are stored next to them.
 - "Under" is rare: 5.4 % of the paths of the development dataset, 272 paths, 5.9 % of the large development dataset and 5.1 % of `development_v2`. The models of step 7 cover it in about 11 % of the report scenes where the expert found it, against 46 to 56 % for the other classes (base and `tool_frame`); the final CVAE in 13.9 %, against 54 to 57 %.
 - The training loss of a model and its judged success diverge: in step 6 a wider decoder and longer training lowered the training loss without raising success; the validation loss did not fall (`docs/BACKLOG.md`, a loss that accounts for the clearance to the box).
-- **The OOD example of the README** (`scripts/replay.py --mode frames ... --scenes configs/scenes/ood.yaml --scene-seeds 388`) uses a seed chosen under the OOD definition before step 7. It still renders an OOD scene, but a different one.
 - **The models generalize poorly to the OOD sets:** with the box along the whole motion the true box now adds 29 points over no box at all (step 7; 1 to 3 points with the box at the middle, step 6). But any of 8 falls from 80.9 % on the report scenes to 60.6 % on "OOD place" and to 42.9 % on "OOD size and yaw", and more of the failed samples have a link through the box.
 - The classic renderer has no soft shadows; shadows are lightened and the picture is averaged down from twice its size. In the viewer window an edge of the box shows through a ghost in front of it. The Filament renderer stays out (`docs/BACKLOG.md`).
 - CI and rendering: the rendering tests need a graphics context and are skipped on the Linux runners (16 integration tests: 7 of `tests/integration/test_replay.py` and 9 of `tests/integration/test_scene_rendering.py`), so the pictures, the three-pass composite, the frames of a motion and the images of survey scenes are tested on macOS only, and only locally, since the macOS runner runs the unit tests alone. `toppra` 0.6.3 has no wheel for either runner and is built from source; the jobs of run #1 built it, on ubuntu-latest and on macOS 26; the later jobs took a wheel from the pip cache, on macos-15 the one of the macOS 26 cache, and it imported. Locally the integration tests take 4.5 minutes with the rendering tests and the unit tests 1 minute; on the runners the unit tests took 1.4 to 1.5 minutes (macos-15) and 1.3 to 2.7 minutes (Linux) and the integration tests 5.2 to 7.2 minutes, against limits of 20 and 30 minutes. The tests that compare a number that depends on the platform to a tight tolerance, the limit share of a slowed trajectory to 1e-4 and the colours of the GIF palette, passed on Linux and on macos-15.
@@ -264,3 +236,13 @@ Titles only; rationale in `docs/DECISIONS.md`.
 - 2026-12-07 – The choice of N and the repair budget: N = 16, a repair budget of 0.05 s
 - 2026-12-07 – The OOD dry run before the end of phase 4
 - 2026-12-08 – The end of phase 4, and how phase 5 judges C1 to C5
+- 2026-12-08 – The verdicts on C3, C4 and C5
+- 2026-12-08 – Evaluation runs store the paths and the timed trajectories of their queries
+- 2026-12-08 – The settings of the final sets, a planner seed per setting, and the schedule of the dataset-size ablation
+- 2026-12-08 – The coverage of the N = 16 candidates and the timing of the inference
+- 2026-12-08 – The final report: the verdicts from named runs
+- 2026-12-08 – The figures of the results of phase 5
+- 2026-12-11 – Only RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid are compared
+- 2026-12-11 – Display names of the methods
+- 2026-12-11 – The README assets of phase 5: the figures of the results, the training figure and the three methods side by side
+- 2026-12-11 – The end of phase 5

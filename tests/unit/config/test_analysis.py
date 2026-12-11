@@ -10,6 +10,7 @@ from movefree.config import (
     ClassSpreadConfig,
     CollisionConfig,
     ConfigError,
+    InferenceTimingConfig,
     ModelAnalysisConfig,
     OverfitCheckConfig,
     TrainingConfig,
@@ -145,3 +146,33 @@ def test_shipped_class_spread_measures_every_split_at_the_waypoints_of_the_train
 def test_invalid_class_spread_config_is_rejected(changes: dict, message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         from_dict(ClassSpreadConfig, class_spread(**changes))
+
+
+def test_shipped_inference_timing_measures_the_cpu_with_one_thread_and_the_gpu(
+    repo_root: Path,
+) -> None:
+    config = load_config(
+        repo_root / "configs" / "analysis" / "inference.yaml", InferenceTimingConfig
+    )
+
+    # IL inference on the CPU and on the GPU of the Mac (owner, docs/DECISIONS.md,
+    # 2026-12-08); one thread on the CPU, as in every timed run of the learned planners.
+    assert config.devices == ("cpu", "mps")
+    assert config.cpu_threads == 1
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"devices": []}, "at least one device and none twice"),
+        ({"devices": ["cpu", "cpu"]}, "at least one device and none twice"),
+        ({"devices": ["tpu"]}, "expected one of"),
+        ({"devices": ["mps", "cpu"]}, "the first device must be cpu"),
+        ({"cpu_threads": 0}, "cpu_threads must be at least 1"),
+        ({"warmup_scenes": 5}, "unknown key"),
+    ],
+)
+def test_invalid_inference_timing_config_is_rejected(changes: dict, message: str) -> None:
+    data = {"devices": ["cpu", "mps"], "cpu_threads": 1} | changes
+    with pytest.raises(ConfigError, match=message):
+        from_dict(InferenceTimingConfig, data)

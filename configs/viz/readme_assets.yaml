@@ -55,3 +55,72 @@ motion:
 direct_path:
   run: 2026-12-01_1728_direct_path_train
   scene_seed: 8
+
+# The figures of the results of phase 5: copied from a run of scripts/plot_results.py,
+# drawn from the final report runs/2026-12-11_1224_final_report; null if there is none.
+results:
+  run: 2026-12-11_1224_results_figures
+  figures: [success, planning_time, candidates, training_scenes]
+
+# The training figure of the final models of seed 0: the training and validation loss
+# and the validation any-of-8 rate over the epochs, with the selected epoch. The
+# CVAE in the orange of MoveFree-IL, the MSE baseline in #8a63d2, which passes the
+# colour checks of the dataviz skill next to the three colours of the methods.
+training:
+  cvae_run: 2026-12-06_1632_final_cvae_s0_base_s0
+  mse_run: 2026-12-06_1830_final_mse_s0_base_s0
+  cvae_color: "#f47230"
+  mse_color: "#8a63d2"
+
+# The three methods side by side on the same scenes, as a GIF and an MP4 (the MP4
+# needs ffmpeg). Each panel is a run of scripts/replay.py --mode frames
+# --frames-per-second 20 --evaluation-run <evaluation run>, which draws the stored
+# path and trajectory of that run, not a new plan. The runs are those of planner seed
+# 0 and of the models of seed 0. The scenes are chosen by a rule, not by eye: on the
+# final test the lowest seed after the warm-up queries that all three methods solve
+# with MoveFree-IL-Hybrid ending at the check (121006), and the lowest seed where
+# MoveFree-IL fails and MoveFree-IL-Hybrid repairs a candidate (121005); on "OOD size
+# and yaw" the lowest seed after the warm-up queries that all three methods solve
+# (130005).
+methods:
+  clips:
+    - title: "Final test, scene 121006"
+      scene_seed: 121006
+      frames_runs:
+        rrt_connect: 2026-12-11_1224_readme_frames_test_rrt_connect
+        il: 2026-12-11_1228_readme_frames_test_il
+        il_hybrid: 2026-12-11_1231_readme_frames_test_il_hybrid
+    - title: "Final test, scene 121005: MoveFree-IL finds no free candidate"
+      scene_seed: 121005
+      frames_runs:
+        rrt_connect: 2026-12-11_1224_readme_frames_test_rrt_connect
+        il: 2026-12-11_1228_readme_frames_test_il
+        il_hybrid: 2026-12-11_1231_readme_frames_test_il_hybrid
+    - title: "OOD size and yaw, scene 130005"
+      scene_seed: 130005
+      frames_runs:
+        rrt_connect: 2026-12-11_1234_readme_frames_ood_rrt_connect
+        il: 2026-12-11_1237_readme_frames_ood_il
+        il_hybrid: 2026-12-11_1239_readme_frames_ood_il_hybrid
+  # Each panel 480 px wide, 16:9 like the frames: 480 x 270 px.
+  panel_width: 480
+  # The heights of the row with the title of the clip and of the row with the
+  # method and its outcome, both above the panels [px].
+  title_height: 30
+  label_height: 48
+  font_size: 16
+  # The colours of the dark scene.
+  background: "#0b0f17"
+  text_color: "#e6e9ef"
+  # The end of every clip is shown this much longer [s].
+  clip_hold: 1.0
+  # A larger GIF is not written [MB].
+  max_megabytes: 8.0
+  # The quality of the H.264 video, 0 (lossless) to 51.
+  video_crf: 20
+  # The palette of the GIF as for the motion above.
+  dither_strength: 3.0
+  palette_frames: 10
+  palette_count_exponent: 0.5
+  palette_outlier_colors: 64
+  palette_refinements: 10

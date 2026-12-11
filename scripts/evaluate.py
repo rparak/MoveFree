@@ -25,12 +25,12 @@ The methods are RRT-Connect, pure IL and IL-Hybrid. A learned method loads its
 model once, when its planner is built, before the first query; loading is not
 part of any time. An evaluation config may name planner settings and trained
 models: ``--setting`` measures one setting in place of the method and planner
-of the config, ``--model`` uses one model in place of the training run of the
-planner config (and is needed for a learned method when the config names
-models), and the run stores both names, the config with the method and planner
-it measured, and the resolved planner config. For IL-Hybrid the metrics add
-the frequency of local repairs and fallbacks and the fraction of the paths
-repaired. With ``--max-load`` a run
+of the config (and, where it names one, the planner seed), ``--model`` uses one
+model in place of the training run of the planner config (and is needed for a
+learned method when the config names models), and the run stores both names,
+the config with the method and planner it measured, and the resolved planner
+config. For IL-Hybrid the metrics add the frequency of local repairs and
+fallbacks and the fraction of the paths repaired. With ``--max-load`` a run
 does not start, and writes nothing, while the 1-minute load average of the
 machine is above that value; its exit code is ``EXIT_LOADED``, so that a chain
 of runs can start it again later; a run stores the value it was given
@@ -42,10 +42,12 @@ on. A scene whose construction check fails ends the run: that is an error of
 the scene generator, not of a method.
 
 The run folder under ``runs/`` holds the resolved configuration, the git
-commit, the environment, one line per finished query in ``queries.jsonl``
-and, last, ``metrics.json``. An existing run is never overwritten. A run that
-was interrupted has no ``metrics.json`` and is started again under a new
-name: its times would not be those of one uninterrupted run.
+commit, the environment, one line per finished query in ``queries.jsonl``,
+the path and the timed trajectory of every query in ``paths.npz``
+(``movefree.bench.stored``) and, last, ``metrics.json``. An existing run is
+never overwritten. A run that was interrupted has no ``metrics.json`` and is
+started again under a new name: its times would not be those of one
+uninterrupted run.
 
 Comparing methods means comparing their runs on the same scenes. The verdict
 on the success criteria C1 to C5 needs the final runs of all three methods.
@@ -64,7 +66,6 @@ import argparse
 import dataclasses
 import datetime
 import logging
-import os
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -78,7 +79,16 @@ from movefree.bench.evaluation import (
     run_benchmark,
     summarize_evaluation,
 )
-from movefree.bench.runs import METRICS_FILE, RunError, create_run, load_average, write_json
+from movefree.bench.runs import (
+    EXIT_LOADED,
+    METRICS_FILE,
+    RunError,
+    create_run,
+    load_average,
+    thread_environment,
+    write_json,
+)
+from movefree.bench.stored import PATHS_FILE, PathStore
 from movefree.bench.survey import QueryLog
 from movefree.config import (
     LEARNED_METHODS,
@@ -104,18 +114,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIGS_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 QUERIES_FILE = "queries.jsonl"
-# Environment variables that set how many threads numerical libraries use; their values
-# are stored with a run. Planning and collision checks run in one thread whatever they say.
-THREAD_VARIABLES = (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "VECLIB_MAXIMUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-)
 
-EXIT_LOADED = 3
-"""Exit code of a run that did not start because the machine was loaded."""
 LearnedConfig = TypeVar("LearnedConfig", ILPlannerConfig, ILHybridPlannerConfig)
 
 logger = logging.getLogger("evaluate")
@@ -304,8 +303,12 @@ def main(argv: list[str] | None = None) -> int:
         # A setting replaces the method and the planner of the config for this run.
         measured = evaluation
         if choice.setting is not None:
+            seed = choice.setting.planner_seed
             measured = dataclasses.replace(
-                evaluation, method=choice.setting.method, planner=choice.setting.planner
+                evaluation,
+                method=choice.setting.method,
+                planner=choice.setting.planner,
+                planner_seed=evaluation.planner_seed if seed is None else seed,
             )
         robot_config = load_config(CONFIGS_DIR / evaluation.robot, RobotConfig)
         scenes = load_config(CONFIGS_DIR / evaluation.scenes, SceneConfig)
@@ -330,7 +333,8 @@ def main(argv: list[str] | None = None) -> int:
             "time_limit": time_limit,
             # The largest load at which the run was allowed to start; None without a limit.
             "max_load": args.max_load,
-            "thread_environment": {name: os.environ.get(name) for name in THREAD_VARIABLES},
+            # Planning and collision checks run in one thread whatever these variables say.
+            "thread_environment": thread_environment(),
             # The threads of PyTorch, which a learned method sets when it is built.
             "torch_threads": (
                 torch.get_num_threads() if measured.method in LEARNED_METHODS else None
@@ -342,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("error: %s", err)
         return 1
 
+    paths = PathStore(len(robot_config.joints))
     with QueryLog(run_dir / QUERIES_FILE, EvaluationRecord) as log:
         run_benchmark(
             planner,
@@ -353,8 +358,10 @@ def main(argv: list[str] | None = None) -> int:
             root=REPO_ROOT,
             time_limit=time_limit,
             logger=logger,
+            paths=paths,
         )
         metrics = summarize_evaluation(log.read())
+    paths.write(run_dir / PATHS_FILE)
     load_at_end = load_average()
     metrics["load_average"] = {"start": load_at_start, "end": load_at_end}
     write_json(run_dir / METRICS_FILE, metrics)

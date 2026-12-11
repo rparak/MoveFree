@@ -1113,3 +1113,139 @@ Log of project decisions with their rationale. Newest entries at the bottom.
     - the coverage of the N = 16 candidates is measured by `scripts/evaluate_model.py`, which gets an option for N.
   - Open, for the owner before the summary script: how C4 pairs the seeds of the CVAE and of the MSE; whether C3 is judged on the rate or on the lower end of its interval; how the rule of all three model seeds applies to C5.
   - The final test split and the final OOD sets are used for the first time in phase 5 (2026-12-06).
+
+## 2026-12-08 – The verdicts on C3, C4 and C5
+- **Decision:** the owner settled the three points that "The end of phase 4, and how phase 5 judges C1 to C5" (2026-12-08) left open, before the summary script is written:
+  1. **C4** passes if the worst of the three CVAE seeds beats the best of the three MSE seeds, both in the per-sample success rate and in the class coverage. "Beats" means strictly greater: a tie fails. The seeds are not paired: they are independent trainings.
+  2. **C3** is judged on the success rate itself: pure IL with N = 16 reaches at least 80 % with each of the three model seeds. The Wilson intervals are reported with it. The lower end of the interval was a margin for the choice of N, not the criterion.
+  3. **C5** passes if both of these hold:
+     - (a) every number of the final report traces to a stored run with its commit, config, seed and dataset hash, which the summary script checks;
+     - (b) a reproduction check matches: one evaluation run of each method on 50 scenes, made twice from the same commit, gives the same verdicts for every query, times excluded, and the same path for every query without a clock cut (`clock_cut` false). Every record says whether the clock may have changed its outcome (`clock_cut`). It is true whenever the time budget of a search, a shortcut, a check or a repair ran out, or the planning time reached the time budget, where the time limit of the judge makes the verdict depend on the speed of the machine. So it may mark a query that the clock did not change, but never misses one. The owner named the search and the repair; the shortcut, the check and the time limit are the same kind of cut, added by the session. The check lists the cut queries. This holds for RRT-Connect as for the learned methods, since its search and its shortcut can be cut by the 5 s limit.
+
+     The rule of all three model seeds does not apply to C5.
+- **Rationale:** decided by the owner; the owner's reason for C4 is that the seeds are independent trainings. A stage that the clock stops ends at a point that depends on the speed of the machine: a search or a repair gives up, a shortcut returns the path as far as it got. Whether such a query has a path, and which, may differ in a repeat; its verdict must still match, so a query near the limit, solved in one run and not in the other, fails C5 (b). C3 asks for a success rate of at least 80 % (`docs/PROJECT.md`). C5 asks that every reported number can be made again.
+- **Alternatives considered:** for C4, seed against seed, or each CVAE seed against the mean of the MSE; for C3, the lower end of the interval; for C5, the rule of all three seeds.
+- **Consequences:**
+  - The summary script computes the verdicts on C1 to C5 by this entry and by "The end of phase 4, and how phase 5 judges C1 to C5".
+  - C5 (b) needs the paths of the queries. Evaluation runs store them from phase 5 on: the backlog entry "Evaluation runs store the waypoints of every returned path" (decided 2026-12-02 and 2026-12-03) was due before the first evaluation run of an IL model and was not done in phase 4. The runs of the choice and of the OOD dry run have no paths.
+
+## 2026-12-08 – Evaluation runs store the paths and the timed trajectories of their queries
+- **Decision:** a run of `scripts/evaluate.py` stores, for every query, the waypoints of the returned path and its timed trajectory in `paths.npz`, next to `queries.jsonl`, written at the end of the run before `metrics.json` (`movefree.bench.stored`).
+  - The compact form of a trajectory is:
+    - the knots of its spline with their path parameters;
+    - the gridpoints of the path parameter;
+    - the velocity along the path at each gridpoint;
+    - the factor by which it was slowed down.
+  - `read_paths` builds the trajectory again from these, bit for bit, without the scene or a collision checker. A test on the test arm shows it, also for a slowed-down trajectory, and shows that the judge and the use of the limits find the same about the stored path and trajectory as about the result of the planner.
+  - A query without a path or a trajectory is stored as one with empty arrays. A path that is not an array of waypoints of the robot, which the judge refuses, is stored as no path, so that a malformed result fails its query and not the run.
+- **Rationale:** the backlog entry "Evaluation runs store the waypoints of every returned path", decided by the owner on 2026-12-02 and 2026-12-03, was due before the first evaluation run of an IL model. It was not done in phase 4, so the runs of the choice and of the OOD dry run have no paths. C5 (b) compares the paths of two runs, and the video of phase 5 renders stored motions.
+  - The form decided on 2026-12-03 built the spline again from the waypoints with the post-processing config of the run. Storing its knots instead needs no scene and no checker, and cannot differ from the spline that was timed.
+- **Alternatives considered:** the paths and trajectories in `queries.jsonl`, as text; the spline built again from the waypoints, as decided on 2026-12-03.
+- **Consequences:** the backlog entry is done and removed. A file of about 7 MB is added to a run of 1,000 queries (274 kB for 40 queries of IL-Hybrid, throwaway). Runs made before this change have no `paths.npz`.
+
+## 2026-12-08 – The settings of the final sets, a planner seed per setting, and the schedule of the dataset-size ablation
+- **Decision:**
+  1. **A planner setting may name a planner seed** (`planner_seed`), which replaces the seed of the evaluation config for its runs. One config then holds RRT-Connect with the planner seeds 0, 1 and 2.
+  2. **The final evaluation configs name the settings and models of phase 5.**
+     - `configs/evaluation/final_test.yaml`:
+       - `rrt_connect_p0`, `p1` and `p2`;
+       - `il_n16` and `il_hybrid_n16_b0p05`, the chosen settings;
+       - `il_n1`, under which pure IL measures the MSE baseline as a planner;
+       - the ablation of N: `il_n8`, `il_n32`, `il_n64`, `il_hybrid_n8_b0p05`, `il_hybrid_n32_b0p05` and `il_hybrid_n64_b0p05`;
+       - the models `s0` to `s2` (the final CVAE) and `mse_s0` to `mse_s2` (the final MSE baseline).
+     - `ood_size_yaw_final.yaml` and `ood_place_final.yaml` hold `rrt_connect_p0`, `il_n16` and `il_hybrid_n16_b0p05` with the models `s0` to `s2`.
+     - Their scenes, seeds, judge settings and post-processing config are as written on 2026-12-06; only their settings and models are added.
+  3. **The ablation of the size of the dataset** trains the CVAE of the final training on 5,000 and on 10,000 of the 20,000 training scenes of the final dataset, three seeds each (`configs/tuning/final_scenes/`). As in the learning curve of phase 3, every size trains for the optimizer steps of the final training:
+     - 10,000 scenes: 150 epochs, a KL warm-up of 26 epochs, a validation pass every 6;
+     - 5,000 scenes: 300 epochs, 52 and 12;
+     - every run has 25 validation passes.
+
+     Everything else is the final training of the same seed. The models are added to `final_test.yaml` once they are trained, since their run folders are named when they are made.
+- **Rationale:** the answers of the owner on phase 5 (2026-12-08). The schedule follows the rule of the learning curve over scenes (2026-12-05): equal optimizer steps separate the amount of data from the length of the training.
+- **Alternatives considered:** one evaluation config per planner seed or per ablation; 75 epochs at every size.
+- **Consequences:** the runs of phase 5 name a setting, and for a learned method a model. The C2 repeat runs the same settings again under other run names.
+
+## 2026-12-08 – The coverage of the N = 16 candidates and the timing of the inference
+- **Decision:**
+  1. **`scripts/evaluate_model.py --samples N`** asks the model for N samples per scene in place of the N of its validation. The coverage of the homotopy classes of the N = 16 candidates of pure IL and IL-Hybrid on the test split (owner, 2026-12-08) is its class coverage with `--samples 16`. Its 16 samples per scene come from the validation stream of the training seed, not from the candidate stream of the planners, and only the scenes with an expert path are judged: the same distribution as the candidates of the planners, not the same candidates, so it is not compared query by query with the benchmark runs. C4 keeps the N of the validation, 8, as in phase 3: its per-sample success rate estimates the CVAE at n = 1, and its class coverage is that of C4 in phase 3.
+  2. **`scripts/measure_inference.py`** times the inference of a model on the devices of `configs/analysis/inference.yaml` (`InferenceTimingConfig`):
+     - It times the CPU first, with one thread, then the GPU of the Mac (MPS), on the scenes of an evaluation config.
+     - Each call asks the model for the N candidates of a learned setting of that config, with its seed, as in the benchmark, without the encoding of the scene. It is the time of the model alone, a lower bound of the sampling step of a planner, which also encodes the scene and orders the candidates.
+     - The warm-up queries of the evaluation config are left out on every device.
+     - The load average and the thread environment are stored, and `--max-load` works as in `scripts/evaluate.py`.
+     - The run reports the time of a call per device, and the largest difference of the candidates of the GPU from those of the CPU.
+     - A device that the machine lacks is reported as unavailable.
+- **Rationale:** the answers of the owner on phase 5 (2026-12-08): the coverage of the N = 16 candidates, and MPS for the GPU timing with the CPU as the comparable numbers: the CPU is the hardware of the timed runs of the planners and of RRT-Connect.
+  - A throwaway run on the first 40 validation report scenes with the final CVAE of seed 0 and N = 16 (development machine, a 1-minute load of 1.5):
+    - a call took 0.20 ms at the median on the CPU and 0.93 ms on MPS;
+    - the candidates differed by at most 1.0e-6 rad.
+- **Alternatives considered:** a device option for `scripts/evaluate.py`; the coverage through `scripts/evaluate.py`, which has no expert paths.
+- **Consequences:** phase 5 runs `scripts/evaluate_model.py` twice per CVAE model on the test split: with N = 8 for C4 and with N = 16 for the coverage. The MSE models run once, for C4.
+
+## 2026-12-08 – The final report: the verdicts from named runs
+- **Decision:** `scripts/report_final.py` writes the final report from the runs that `configs/report/final.yaml` (`FinalReportConfig`) names by their role:
+  - the final test set by method (RRT-Connect by planner seed, pure IL and IL-Hybrid by model seed);
+  - the repeat of the timed runs;
+  - the final OOD sets;
+  - the runs of `scripts/evaluate_model.py` of C4 (CVAE and MSE seeds) and of the coverage;
+  - the reproduction pairs;
+  - the ablations and the timing of the inference.
+
+  The config is filled as the chains of phase 5 make the runs. Its section `roles` says what every role expects: the evaluation config of the final test, the three settings of RRT-Connect (`rrt_connect_p0..p2`), the settings of pure IL (`il_n16`) and IL-Hybrid (`il_hybrid_n16_b0p05`), the CVAE models `s0..s2` and the MSE models `mse_s0..s2`, N = 8 for C4 and N = 16 for the coverage on the test split, and the reproduction set `configs/evaluation/final_reproduction.yaml`: the first 50 scenes of the final test with its judge, RRT-Connect with planner seed 0, pure IL and IL-Hybrid with the settings above and the model `s0`.
+  1. **Incomplete criteria:** a criterion is judged only when all of its runs are there: C1 needs every RRT-Connect setting and every IL-Hybrid model, C2 also all of the repeat, C3 every pure-IL model, C4 every CVAE and MSE model, C5 a reproduction pair of each of the three methods. Until then it is reported as incomplete and does not pass.
+  2. **The verdicts** are computed by `movefree.bench.report` by the rules of the owner (2026-12-08), each seed by the name of its run. The thresholds are those of `docs/PROJECT.md` (0.99, 5, 0.8), with Wilson intervals at 95 %. C1 and C3 compare the counts as exact fractions, so that a rate on the threshold passes.
+     - C2 uses the median planning time over the timed queries, warm-up left out, of every run.
+     - C4 uses the per-sample success rate and the class coverage of the runs of `scripts/evaluate_model.py` on the scenes with an expert path.
+  3. **The checks of the roles,** before anything is written:
+     - A run of `scripts/evaluate.py` must be of its method and of a setting and model of the roles, each at most once. It must have measured the scenes of the evaluation config of its set with its judge: the stored evaluation config apart from method, planner, planner seed, settings and models, and the stored robot, scene, collision and post-processing configs, must equal those of the config. It must also have measured what its setting and model stand for in that config: the planner config built as `scripts/evaluate.py` builds it (the file of the setting with its N and repair budget and the training run of the model) and the planner seed of the setting.
+     - The repeat of the timed runs are other runs than the first, checked in the same way, so that a complete repeat measures what the first runs did; the lists of settings and models of the evaluation config may grow in between.
+     - A run of C4 or of the coverage must be of `scripts/evaluate_model.py` on the split and with the N of the roles, of a model of the right kind, and judge the training run of one of the CVAE models (or, for the MSE side of C4, of the MSE models) of the roles in the final test, each once, on the test split of the dataset that the model was trained on (not that of an OOD set), the runs of C4 and of the coverage all on one dataset.
+     - A run of the inference timing must time the setting of pure IL or of IL-Hybrid of the roles with a CVAE model of the roles, on the scenes of the final test, with the N of the setting and the training run of the model.
+     - A reproduction pair is two different runs of its method, of a setting of its role and the model of the roles, checked against the reproduction set as above, on the number of scenes of the roles, measuring the same, one pair per method.
+  4. **C5 (a):** every named run is traced. It must be finished, from a clean work tree, at a commit in the history of `HEAD`, and name its seed. Where it uses a model, its training run must be finished, clean, in the history and name its seed and dataset hash; a run of `evaluate_model.py` must also store a dataset hash, and the model it judged must have been trained on the dataset of its training run.
+  5. **C5 (b):** a reproduction pair compares the two runs from the same commit query by query. It compares the verdicts of the judge (success, path valid, over the time limit, and the four verdicts on the trajectory) for all queries, and the stored path and trajectory bit for bit for every query without a clock cut in either run, listing the cut queries.
+  6. **The output:** the run holds the report config, `metrics.json` (the verdicts, the traceability of every run, the reproduction checks, one row per evaluation run, the coverage and the inference timing) and `report.md` (each criterion as pass, fail or incomplete, and the tables).
+- **Rationale:** the rules of the owner for C1 to C5 (2026-12-08). A report config written after the runs names each number's run, which C5 (a) asks for. The roles refuse a run in the wrong place, and an incomplete criterion cannot pass, so that a report written after the first chain shows no premature verdict.
+- **Alternatives considered:** extending `scripts/summarize_runs.py`; finding the runs by their names.
+- **Consequences:** after each chain of phase 5 the session adds its runs to `configs/report/final.yaml` and commits it, and the report is written again.
+
+## 2026-12-08 – The figures of the results of phase 5
+- **Decision:** `scripts/plot_results.py` draws the figures of the results from a run of `scripts/report_final.py` and the runs it names, by `configs/viz/results.yaml` (`ResultsFiguresConfig`) and `movefree.viz.results`, into a run folder:
+  - `success`: the success rate of every run of every scene set with its Wilson interval, one panel per set;
+  - `planning_time`: the distribution of the planning times of the timed queries, solved or not, of every run on the final test, on a logarithmic axis;
+  - `step_time`: the mean time of every step of every method (the search and shortcut of RRT-Connect, sampling, check, repair and fallback of the learned methods, the post-processing of all), a step never run left out;
+  - `stages`: the share of the queries of every run of IL-Hybrid that ended with a passing candidate, a repair or the fallback;
+  - `candidates` and `training_scenes`: the success rate of pure IL and IL-Hybrid along N and along the share of the training scenes, a point per run with its interval and a line through the mean of the models, with the median planning time along N. The runs of the MSE models of the report stand on no curve.
+
+  A figure whose tables are not in the report yet is left out and named in the run, so that the figures can be drawn after every chain. The colours: RRT-Connect `#257de0`, pure IL `#f47230`, IL-Hybrid `#00b894`; the stages a ramp of one hue, `#36c4a0`, `#008f73`, `#005446`. The validator of the dataviz skill passes both on white; pure IL and IL-Hybrid have less than 3:1 contrast, so every figure has a legend, every method a point shape of its own, and `report.md` holds the numbers.
+- **Rationale:** the plan of phase 5 asks for plots of the results; drawn from the report, every figure traces to the runs that the report traced (C5 a). The validator decides the colours instead of the eye.
+- **Alternatives considered:** grey for RRT-Connect as the reference, refused by the validator as a categorical colour; the time by step as stacked bars, which would need a colour per step; one figure per OOD set.
+- **Consequences:** the session draws the figures after each chain with the report; the README figures of phase 5 are made from these runs.
+
+## 2026-12-11 – Only RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid are compared
+- **Decision:** the project compares three methods: RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid. No other method is planned; the other learned planners and a second classical baseline stay in `docs/BACKLOG.md` as unplanned ideas (owner, 2026-12-11).
+- **Rationale:** the scope in `docs/PROJECT.md` names these three methods, with the MSE baseline only for C4 and as an ablation of MoveFree-IL.
+- **Alternatives considered:** an extension after phase 5 with MPNet, Motion Policy Networks, a diffusion planner and PRM (`docs/BACKLOG.md`, 2026-12-04).
+- **Consequences:** the backlog entry says that it is not planned; phase 5 ends the planned work.
+
+## 2026-12-11 – Display names of the methods
+- **Decision:** the final report, its tables, the figures and the README name the methods "RRT-Connect (baseline)", "MoveFree-IL (MSE)", "MoveFree-IL (CVAE)" and "MoveFree-IL-Hybrid (CVAE)" (owner, 2026-12-11). `movefree.config.display_name(method, model_kind)` makes them from the method key and the kind of the model. The keys in code, configs and stored runs stay `rrt_connect`, `il` and `il_hybrid`. In the report the kind is read from the training run of each evaluation run; in the figures of the results the learned methods are the CVAE, since the runs of the MSE models stand on no curve.
+- **Rationale:** the names say which model a learned method uses and that RRT-Connect is the reference; the stored runs keep their keys, so the scripts still read them.
+- **Alternatives considered:** renaming the keys, which would break every stored run.
+- **Consequences:** `report.md`, `scripts/plot_results.py`, `movefree.viz.results` and `scripts/make_readme_assets.py` use the display names.
+
+## 2026-12-11 – The README assets of phase 5: the figures of the results, the training figure and the three methods side by side
+- **Decision:** `scripts/make_readme_assets.py` makes three more assets from stored runs, by `configs/viz/readme_assets.yaml`:
+  - `results_<figure>.{pdf,png}`: the figures `success`, `planning_time`, `candidates` and `training_scenes` copied byte for byte from a run of `scripts/plot_results.py`;
+  - `training_history.{pdf,png}`: the training and validation loss (log scale) and the validation any-of-8 rate over the epochs of the final CVAE and MSE models of seed 0, with a dotted line at the selected epoch (`movefree.viz.results.plot_training_history`); the MSE baseline in `#8a63d2`, which passes the validator of the dataviz skill next to the three method colours;
+  - `methods.gif` and `methods.mp4`: the three methods side by side on three scenes, each panel the frames of a run of `scripts/replay.py --mode frames --evaluation-run`, with the title of the clip and, above each panel, the method and its outcome as stored (planning time, stage, or the status of a failure). The new option `--evaluation-run` draws the stored path and timed trajectory of a query of an evaluation run (`movefree.viz.stored_for_display`), so the picture shows what was judged, not a new plan. The MP4 is written by ffmpeg (libx264, `crf` 20), which is a system tool and not a dependency; without it the script stops with an error that says so.
+  - **The scenes, chosen by a rule and not by eye:** on the final test, of the scenes after the 5 warm-up queries, the lowest seed that all three methods solve with MoveFree-IL-Hybrid ending at the check (121006), and the lowest seed where MoveFree-IL finds no free candidate and MoveFree-IL-Hybrid repairs one (121005); on "OOD size and yaw" the lowest seed after the warm-up queries that all three solve (130005). The evaluation runs are those of planner seed 0 and of the models of seed 0. Scene 130005 replaces the OOD example of the README, seed 388, chosen under the OOD definition before step 7.
+- **Rationale:** the plan of phase 5 asks for plots and a video of the three methods; drawn from the evaluation runs, the animation shows the measured outcome of each query and traces to the report.
+- **Alternatives considered:** planning the scenes again for the picture, which would show another path than the one judged; a GIF only, which loses quality on the dark scene; a training figure in a new `docs/SPEC.md`, which the repository does not have (the figure is in the README).
+- **Consequences:** `docs/assets/assets.json` records the runs and commits of the new assets; a stale asset is removed when the config drops it.
+
+## 2026-12-11 – The end of phase 5
+- **Decision:** phase 5 is done. The final report `runs/2026-12-11_1224_final_report`, from a clean tree at `8b21b55`, passes C1 to C5 with every seed; its figures are `runs/2026-12-11_1224_results_figures`. The branch `phase-5-evaluation` goes to `main` by a pull request, merged by the owner with a merge commit after CI is green.
+- **Rationale:** every criterion has its runs, checked against the roles of the report (`docs/DECISIONS.md`, 2026-12-08, "The final report").
+- **Alternatives considered:** none.
+- **Consequences:** the planned work of the project is done; further work starts only from `docs/BACKLOG.md` by a decision.

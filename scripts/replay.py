@@ -28,6 +28,15 @@ generator itself asks for less than a collision at q(s): the direct motion
 has to come closer to the box than the safety margin somewhere along it. The
 box is drawn see-through in this mode, since the mark lies inside it.
 
+``--evaluation-run`` draws, instead of planning, the paths that a finished run
+of ``scripts/evaluate.py`` stored, of any method: the path that the method
+returned and the timed trajectory that the run judged, for the scene seeds
+given, with the robot, scene, collision and post-processing configs of that
+run and its planner seed. Nothing is planned or post-processed again. A query
+without a path is drawn as a scene without a path. ``metrics.json`` gives for
+every scene what the run recorded of the query: its outcome, its planning
+time and, for IL-Hybrid, the stage at which it ended.
+
 If a path gets no timed trajectory, the scene is drawn with the path after
 shortcut and prune, which has corners at its waypoints, and a warning says so:
 the line that is drawn is always the curve of the motion that is played.
@@ -77,6 +86,8 @@ Usage:
         --scenes configs/scenes/ood.yaml --scene-seeds 3 --planner-seed 0 --raw-path
     python scripts/replay.py --mode image --survey-run runs/<date>_survey_train
         --scene-seeds 4 17 --planner-seed 0
+    python scripts/replay.py --mode frames --name frames_final_test_il
+        --evaluation-run runs/<date>_final_test_il_n16_s0 --scene-seeds 121005
     mjpython scripts/replay.py --mode window --scene-seeds 0 --planner-seed 0
 """
 
@@ -85,6 +96,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+import json
 import logging
 import shutil
 import sys
@@ -106,6 +118,7 @@ from movefree.bench.runs import (
     stored_git_state,
     write_json,
 )
+from movefree.bench.stored import PATHS_FILE, StoredPathsError, read_paths
 from movefree.bench.survey import QueryLogError, QueryRecord, read_queries
 from movefree.config import (
     CollisionConfig,
@@ -118,7 +131,9 @@ from movefree.config import (
     load_config,
     to_data,
 )
-from movefree.scenes import SceneGenerationError, SceneGenerator
+from movefree.optim import PostProcessStatus, Trajectory
+from movefree.planning import PlanStatus
+from movefree.scenes import Scene, SceneGenerationError, SceneGenerator
 from movefree.viz import (
     DirectMotion,
     GhostOverlay,
@@ -132,6 +147,7 @@ from movefree.viz import (
     planned_path_overlay,
     playback_frames,
     raw_path_overlay,
+    stored_for_display,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -164,6 +180,10 @@ SURVEY_QUERIES = "queries.jsonl"
 FIGURES_WORK_DIR = ".figures_in_progress"
 # The configs that a survey stored and that decide its scenes and its searches.
 SURVEY_CONFIGS = ("robot", "scenes", "collision", "planner")
+EVALUATION_SCRIPT = "evaluate.py"
+EVALUATION_QUERIES = "queries.jsonl"
+# The configs that an evaluation run stored and that decide its scenes and its motions.
+EVALUATION_CONFIGS = ("robot", "scenes", "collision", "postprocessing")
 
 logger = logging.getLogger("replay")
 
@@ -184,7 +204,7 @@ def overlays_of(
 
     Returns:
         The overlays, the raw path first so that the planned one is drawn
-        over it; empty if the search found no path. The line of the planned
+        over it; empty if there is no path. A stored path has no raw path. The line of the planned
         path is the curve of the motion that is played: the spline if the
         path has a timed trajectory, and the path after shortcut and prune
         otherwise, also if it has a spline that could not be timed. Its
@@ -192,10 +212,10 @@ def overlays_of(
         colours it has the colour of the label of that path, which is the
         label that a dataset stores.
     """
-    if planned.raw is None or planned.shortened is None:
+    if planned.shortened is None:
         return []
     overlays = []
-    if with_raw_path:
+    if with_raw_path and planned.raw is not None:
         overlays.append(raw_path_overlay(render, planned.raw.tool_positions))
     # A scene has one box; the label against it colours the path.
     passage = planned.shortened.passages[0] if planned.shortened.passages else None
@@ -553,6 +573,136 @@ def survey_mismatch(planned: PlannedScene, query: QueryRecord) -> str | None:
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class EvaluatedQuery:
+    """What a run of ``scripts/evaluate.py`` holds of one query.
+
+    Attributes:
+        record: Its line of ``queries.jsonl``.
+        path: The waypoints of the returned path [rad]; ``None`` without one.
+        trajectory: The timed trajectory that the run judged; ``None`` without one.
+    """
+
+    record: dict[str, Any]
+    path: np.ndarray | None
+    trajectory: Trajectory | None
+
+
+def evaluation_configs(evaluation_run: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Reads the configs that decide the scenes and the motions of a finished evaluation run.
+
+    Args:
+        evaluation_run: Folder of the run of ``scripts/evaluate.py``.
+
+    Returns:
+        The robot, scene, collision and post-processing configs that the run
+        stored, as typed configs by their option names; and what it measured:
+        its ``method``, ``setting``, ``model`` and ``planner_seed``.
+
+    Raises:
+        ReplayError: If the folder is not a finished evaluation run, or does
+            not store these configs.
+        ConfigError: If the stored configs do not match the schemas of today.
+    """
+    try:
+        stored = yaml.safe_load((evaluation_run / CONFIG_FILE).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as err:
+        raise ReplayError(f"cannot read the evaluation run {evaluation_run}: {err}") from err
+    if not isinstance(stored, dict) or stored.get("script") != EVALUATION_SCRIPT:
+        raise ReplayError(f"{evaluation_run} is not a run of {EVALUATION_SCRIPT}")
+    if not (evaluation_run / METRICS_FILE).is_file():
+        raise ReplayError(f"{evaluation_run} is not finished: it has no {METRICS_FILE}")
+    missing = [option for option in EVALUATION_CONFIGS if option not in stored]
+    if missing or not isinstance(stored.get("evaluation"), dict):
+        raise ReplayError(
+            f"{evaluation_run} does not store its {', '.join(missing) or 'evaluation'} config"
+        )
+    configs = {
+        option: from_dict(DEFAULT_CONFIGS[option][1], stored[option], source=str(evaluation_run))
+        for option in EVALUATION_CONFIGS
+    }
+    measured = {
+        "method": stored.get("method"),
+        "setting": stored.get("setting"),
+        "model": stored.get("model"),
+        "planner_seed": stored["evaluation"].get("planner_seed"),
+    }
+    if not isinstance(measured["planner_seed"], int):
+        raise ReplayError(f"{evaluation_run} does not store its planner seed")
+    return configs, measured
+
+
+def evaluation_queries(
+    evaluation_run: Path, scene_seeds: Sequence[int]
+) -> dict[int, EvaluatedQuery]:
+    """Finds what an evaluation run holds of the queries of some scenes.
+
+    Args:
+        evaluation_run: Folder of the run of ``scripts/evaluate.py``.
+        scene_seeds: Seeds of the scenes that are drawn.
+
+    Returns:
+        The record, the path and the trajectory of the query of every scene seed.
+
+    Raises:
+        ReplayError: If the queries or the paths of the run cannot be read,
+            or the run holds no query of a seed.
+    """
+    try:
+        lines = (evaluation_run / EVALUATION_QUERIES).read_text(encoding="utf-8").splitlines()
+        records = [json.loads(line) for line in lines if line.strip()]
+        paths = read_paths(evaluation_run / PATHS_FILE)
+    except (OSError, ValueError, StoredPathsError) as err:
+        raise ReplayError(f"cannot read the queries of {evaluation_run}: {err}") from err
+    by_seed = {}
+    for record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("scene_seed"), int):
+            raise ReplayError(f"{evaluation_run}: a query without a scene seed")
+        by_seed[record["scene_seed"]] = record
+    missing = [seed for seed in scene_seeds if seed not in by_seed or seed not in paths]
+    if missing:
+        raise ReplayError(f"{evaluation_run} holds no query of scene seed(s) {missing}")
+    return {
+        seed: EvaluatedQuery(by_seed[seed], paths[seed].path, paths[seed].trajectory)
+        for seed in scene_seeds
+    }
+
+
+def evaluated_scene(
+    configs: dict[str, Any], scene: Scene, query: EvaluatedQuery, planner_seed: int
+) -> PlannedScene:
+    """The planned scene of a stored query, for drawing.
+
+    Raises:
+        ReplayError: If the recorded outcome is not one that the planners
+            give, or the stored path does not belong to the scene.
+    """
+    record = query.record
+    try:
+        status = PlanStatus(record.get("status"))
+        processed = record.get("postprocessing_status")
+        postprocessing = None if processed is None else PostProcessStatus(processed)
+        return stored_for_display(
+            configs["robot"],
+            scene,
+            configs["collision"],
+            REPO_ROOT,
+            path=query.path,
+            trajectory=query.trajectory,
+            status=status,
+            postprocessing=postprocessing,
+            planner_seed=planner_seed,
+        )
+    except ValueError as err:
+        raise ReplayError(f"scene {scene.seed}: the stored query does not fit: {err}") from err
+
+
+def evaluation_outcome(record: dict[str, Any]) -> dict[str, Any]:
+    """What ``metrics.json`` repeats of the record of a stored query."""
+    keys = ("success", "status", "planning_time", "stage", "path_valid", "trajectory_valid")
+    return {key: record.get(key) for key in keys}
+
+
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mode", choices=MODES, required=True, help="what to produce")
@@ -563,7 +713,9 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         "--scene-seeds", type=int, nargs="+", required=True, metavar="SEED", help="scene seeds"
     )
     parser.add_argument(
-        "--planner-seed", type=int, required=True, help="seed of the search and of the shortcut"
+        "--planner-seed",
+        type=int,
+        help="seed of the search and of the shortcut; not with --evaluation-run",
     )
     parser.add_argument(
         "--raw-path", action="store_true", help="also draw the raw RRT-Connect path"
@@ -595,6 +747,13 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         "with its robot, scene and collision configs, instead of a new run",
     )
     parser.add_argument(
+        "--evaluation-run",
+        type=Path,
+        metavar="RUN_DIR",
+        help="image and frames mode: draw the paths and trajectories that this finished run "
+        "of scripts/evaluate.py stored, with its configs and planner seed, instead of planning",
+    )
+    parser.add_argument(
         "--loops",
         type=int,
         help="window mode: close the window after this many playbacks "
@@ -608,7 +767,9 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
 
 def _check_arguments(args: argparse.Namespace) -> None:
     """Checks the combination of the arguments."""
-    if any(seed < 0 for seed in args.scene_seeds) or args.planner_seed < 0:
+    if args.evaluation_run is None and args.planner_seed is None:
+        raise ReplayError("--planner-seed is needed, unless --evaluation-run gives it")
+    if any(seed < 0 for seed in args.scene_seeds) or (args.planner_seed or 0) < 0:
         raise ReplayError("seeds must not be negative")
     if len(set(args.scene_seeds)) != len(args.scene_seeds):
         raise ReplayError("--scene-seeds names a seed twice")
@@ -631,6 +792,28 @@ def _check_arguments(args: argparse.Namespace) -> None:
             raise ReplayError("--frames-per-second belongs to a motion: the frames or window mode")
         if args.frames_per_second < 1:
             raise ReplayError("--frames-per-second must be at least 1")
+    if args.evaluation_run is not None:
+        if args.mode == "window":
+            raise ReplayError("--evaluation-run draws images or frames: not the window mode")
+        given = [
+            f"--{option}"
+            for option in (*EVALUATION_CONFIGS, "planner", "planner_seed")
+            if getattr(args, option) is not None
+        ]
+        flags = [
+            flag
+            for flag, value in (
+                ("--survey-run", args.survey_run is not None),
+                ("--raw-path", args.raw_path),
+                ("--direct-path", args.direct_path),
+            )
+            if value
+        ]
+        if given or flags:
+            raise ReplayError(
+                "--evaluation-run draws what the run stored, with its configs and planner seed: "
+                f"it cannot be combined with {', '.join([*given, *flags]).replace('_', '-')}"
+            )
     if args.survey_run is not None:
         if args.mode != "image":
             raise ReplayError("--survey-run takes still images: use it with the image mode")
@@ -736,6 +919,13 @@ def main(argv: list[str] | None = None) -> int:
             for option, (default, schema) in DEFAULT_CONFIGS.items()
         }
         queries: dict[int, QueryRecord] = {}
+        evaluated: dict[int, EvaluatedQuery] = {}
+        measured: dict[str, Any] | None = None
+        if args.evaluation_run is not None:
+            stored_configs, measured = evaluation_configs(args.evaluation_run)
+            configs |= stored_configs
+            evaluated = evaluation_queries(args.evaluation_run, args.scene_seeds)
+            args.planner_seed = measured["planner_seed"]
         if args.survey_run is not None:
             configs |= survey_configs(args.survey_run)
             queries = survey_queries(args.survey_run, args.scene_seeds, args.planner_seed)
@@ -767,6 +957,10 @@ def main(argv: list[str] | None = None) -> int:
                 "time_limit_applied": False,
                 **{option: to_data(loaded) for option, loaded in configs.items()},
             }
+            if args.evaluation_run is not None:
+                # Nothing is planned: the planner config plays no part.
+                del config["planner"], config["time_limit_applied"]
+                config["evaluation_run"] = {"run": args.evaluation_run.name, **measured}
             if args.survey_run is None:
                 run_dir = create_run(
                     args.runs_dir, args.name, datetime.datetime.now(), config, REPO_ROOT
@@ -791,7 +985,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        return _render(args, configs, generator, run_dir, image_dir, queries, survey_record)
+        return _render(
+            args, configs, generator, run_dir, image_dir, queries, survey_record, evaluated
+        )
     finally:
         # Whatever went wrong on the way, a survey keeps no half-made figures.
         if work_dir is not None and work_dir.exists():
@@ -806,8 +1002,9 @@ def _render(
     image_dir: Path | None,
     queries: dict[int, QueryRecord],
     record_of_survey: dict[str, Any] | None,
+    evaluated: dict[int, EvaluatedQuery],
 ) -> int:
-    """Plans and draws every scene; returns the exit code of the process."""
+    """Plans, or takes from an evaluation run, and draws every scene; returns the exit code."""
     robot, render = configs["robot"], configs["render"]
     outcomes = []
     for scene_seed in args.scene_seeds:
@@ -816,16 +1013,25 @@ def _render(
         except SceneGenerationError as err:
             logger.error("error: %s", err)
             return 1
-        planned = plan_for_display(
-            robot,
-            scene,
-            configs["collision"],
-            configs["planner"],
-            REPO_ROOT,
-            planner_seed=args.planner_seed,
-            postprocessing=configs["postprocessing"],
-        )
+        if scene_seed in evaluated:
+            try:
+                planned = evaluated_scene(configs, scene, evaluated[scene_seed], args.planner_seed)
+            except ReplayError as err:
+                logger.error("error: %s", err)
+                return 1
+        else:
+            planned = plan_for_display(
+                robot,
+                scene,
+                configs["collision"],
+                configs["planner"],
+                REPO_ROOT,
+                planner_seed=args.planner_seed,
+                postprocessing=configs["postprocessing"],
+            )
         outcome = outcome_of(planned)
+        if scene_seed in evaluated:
+            outcome["evaluation_query"] = evaluation_outcome(evaluated[scene_seed].record)
         if scene_seed in queries:
             mismatch = survey_mismatch(planned, queries[scene_seed])
             if mismatch is not None:
@@ -839,7 +1045,14 @@ def _render(
                 "iterations": query.iterations,
                 "raw_path_passages": None if query.passages is None else list(query.passages),
             }
-        if planned.shortened is None:
+        if planned.shortened is None and scene_seed in evaluated:
+            logger.warning(
+                "warning: scene %d: no path (%s in the evaluation run); it is drawn without "
+                "a path and without a motion",
+                scene_seed,
+                planned.status.value,
+            )
+        elif planned.shortened is None:
             logger.warning(
                 "warning: scene %d: no path (%s after %d samples); it is drawn without a "
                 "path and without a motion",

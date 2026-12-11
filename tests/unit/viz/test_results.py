@@ -1,0 +1,317 @@
+"""Tests of the figures of the results of phase 5; no display and no TeX needed."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+from matplotlib.colors import to_hex
+from matplotlib.figure import Figure
+
+from movefree.config import MethodColors, StageColors
+from movefree.learning import rate_with_interval
+from movefree.viz.plots import plot_style, save_figure
+from movefree.viz.results import (
+    METHOD_MARKERS,
+    CurvePoint,
+    RunRate,
+    TrainingHistory,
+    plot_planning_time_ecdf,
+    plot_rate_curve,
+    plot_stage_shares,
+    plot_step_times,
+    plot_success_rates,
+    plot_training_history,
+)
+
+COLORS = MethodColors(rrt_connect="#257de0", il="#f47230", il_hybrid="#00b894")
+STAGES = StageColors(check="#36c4a0", repair="#008f73", fallback="#005446")
+
+
+def rate(label: str, method: str, count: int, total: int = 1000) -> RunRate:
+    low, high = rate_with_interval(count, total, 0.95)["interval"]
+    return RunRate(label, method, count, total, low, high)
+
+
+def legend_labels(figure: Figure) -> list[str]:
+    (legend,) = figure.legends
+    return [text.get_text() for text in legend.get_texts()]
+
+
+def test_a_run_rate_must_be_a_rate_inside_its_interval() -> None:
+    assert rate("s0", "il", 850).rate == 0.85
+    with pytest.raises(ValueError, match="expected one of"):
+        RunRate("s0", "prm", 1, 2, 0.1, 0.9)
+    with pytest.raises(ValueError, match="is not a rate"):
+        RunRate("s0", "il", 3, 2, 0.1, 0.9)
+    with pytest.raises(ValueError, match="must hold the rate"):
+        RunRate("s0", "il", 1, 2, 0.6, 0.9)
+    with pytest.raises(ValueError, match="whole numbers"):
+        RunRate("s0", "il", 1.0, 2, 0.1, 0.9)
+
+
+def test_success_rates_show_every_run_of_every_set_by_its_method() -> None:
+    final = [rate("p0", "rrt_connect", 1000), rate("s0", "il", 850), rate("s0", "il_hybrid", 995)]
+    ood = [rate("p0", "rrt_connect", 980), rate("s0", "il_hybrid", 960)]
+
+    with plot_style():
+        figure = plot_success_rates([("final test", final), ("OOD place", ood)], COLORS)
+
+    panels = figure.axes
+    assert [panel.get_title() for panel in panels] == ["final test", "OOD place"]
+    assert [label.get_text() for label in panels[0].get_xticklabels()] == ["p0", "s0", "s0"]
+    # One mark per run, in the colour and shape of its method.
+    marks = [line for line in panels[0].lines if line.get_marker() != "_"]
+    assert [to_hex(line.get_color()) for line in marks] == ["#257de0", "#f47230", "#00b894"]
+    assert [line.get_marker() for line in marks] == [
+        METHOD_MARKERS[method] for method in ("rrt_connect", "il", "il_hybrid")
+    ]
+    assert legend_labels(figure) == [
+        "RRT-Connect (baseline)",
+        "MoveFree-IL (CVAE)",
+        "MoveFree-IL-Hybrid (CVAE)",
+    ]
+    # A point at 100 % is not cut, and the axes are shared.
+    low, high = panels[0].get_ylim()
+    assert high > 100.0 and low < 85.0
+    assert panels[1].get_ylim() == (low, high)
+    # The whiskers end at the bounds of the interval, also for a skewed one.
+    skewed = rate("s0", "il", 1, 20)
+    with plot_style():
+        single = plot_success_rates([("skewed", [skewed])], COLORS)
+    (whiskers,) = [c for c in single.axes[0].collections if len(c.get_segments())]
+    ((_, bottom), (_, top)) = whiskers.get_segments()[0]
+    assert (bottom, top) == pytest.approx((100.0 * skewed.low, 100.0 * skewed.high))
+    assert top - 100.0 * skewed.rate > 2.0 * (100.0 * skewed.rate - bottom)
+    with pytest.raises(ValueError, match="no scene set"):
+        plot_success_rates([], COLORS)
+    with pytest.raises(ValueError, match="no run"):
+        plot_success_rates([("empty", [])], COLORS)
+
+
+def test_planning_times_are_one_curve_per_run_on_a_logarithmic_axis() -> None:
+    runs = [("rrt_connect", [0.2, 0.3, 0.5]), ("rrt_connect", [0.25]), ("il_hybrid", [0.01, 0.02])]
+
+    with plot_style():
+        figure = plot_planning_time_ecdf(runs, COLORS)
+
+    (panel,) = figure.axes
+    assert panel.get_xscale() == "log"
+    assert len(panel.lines) == len(runs)
+    # In milliseconds, in the colour of the method; the legend names each method once.
+    assert max(panel.lines[0].get_xdata()) == pytest.approx(500.0)
+    assert [to_hex(line.get_color()) for line in panel.lines] == [
+        "#257de0",
+        "#257de0",
+        "#00b894",
+    ]
+    assert legend_labels(figure) == ["RRT-Connect (baseline)", "MoveFree-IL-Hybrid (CVAE)"]
+    with pytest.raises(ValueError, match="positive"):
+        plot_planning_time_ecdf([("il", [0.0])], COLORS)
+    with pytest.raises(ValueError, match="expected one of"):
+        plot_planning_time_ecdf([("prm", [0.1])], COLORS)
+
+
+def test_step_times_are_a_row_per_step_with_a_point_per_method() -> None:
+    steps = [
+        ("search", {"rrt_connect": 0.08}),
+        ("check", {"il": 0.02, "il_hybrid": 0.017}),
+        ("post-processing", {"rrt_connect": 0.03, "il": 0.034, "il_hybrid": 0.034}),
+    ]
+
+    with plot_style():
+        figure = plot_step_times(steps, COLORS)
+
+    (panel,) = figure.axes
+    assert [label.get_text() for label in panel.get_yticklabels()] == [
+        "search",
+        "check",
+        "post-processing",
+    ]
+    assert len(panel.lines) == 6
+    # Every method in its colour, the methods of a row apart, around the row.
+    row = {to_hex(line.get_color()): line.get_ydata()[0] for line in panel.lines[3:]}
+    assert set(row) == {"#257de0", "#f47230", "#00b894"}
+    assert row["#257de0"] < row["#f47230"] < row["#00b894"]
+    assert sum(row.values()) / 3.0 == pytest.approx(2.0)
+    assert [to_hex(line.get_color()) for line in panel.lines[1:3]] == [
+        "#f47230",
+        "#00b894",
+    ]  # The first step on top.
+    bottom, top = panel.get_ylim()
+    assert top < bottom
+    assert panel.get_xscale() == "log"
+    with pytest.raises(ValueError, match="must be positive"):
+        plot_step_times([("repair", {"il_hybrid": 0.0})], COLORS)
+    with pytest.raises(ValueError, match="no step time"):
+        plot_step_times([("repair", {})], COLORS)
+
+
+def curve(method: str, with_time: bool) -> list[CurvePoint]:
+    return [
+        CurvePoint(n, rate(f"s{seed}", method, 800 + n + seed), 0.001 * n if with_time else None)
+        for n in (8, 16, 32)
+        for seed in (0, 1)
+    ]
+
+
+def test_a_rate_curve_has_a_point_per_run_and_a_line_through_the_means() -> None:
+    curves = [("il", curve("il", True)), ("il_hybrid", curve("il_hybrid", True))]
+
+    with plot_style():
+        figure = plot_rate_curve(curves, COLORS, label="$N$", log_scale=True, with_time=True)
+        single = plot_rate_curve(curves, COLORS, label="$N$", log_scale=False, with_time=False)
+
+    rates, times = figure.axes
+    assert rates.get_xscale() == "log" and times.get_yscale() == "log"
+    assert [tick.get_text() for tick in rates.get_xticklabels()] == ["8", "16", "32"]
+    means = [line for line in rates.lines if line.get_linestyle() == "-"]
+    (pure, _) = means
+    # The mean of the two seeds at every N, in percent.
+    assert list(pure.get_ydata()) == pytest.approx([80.85, 81.65, 83.25])
+    assert legend_labels(figure) == ["MoveFree-IL (CVAE)", "MoveFree-IL-Hybrid (CVAE)"]
+    # The line through the mean median planning times, in milliseconds.
+    (pure_time, _) = [line for line in times.lines if line.get_linestyle() == "-"]
+    assert list(pure_time.get_ydata()) == pytest.approx([8.0, 16.0, 32.0])
+    assert len(single.axes) == 1
+    with pytest.raises(ValueError, match="median planning time"):
+        plot_rate_curve(
+            [("il", curve("il", False))], COLORS, label="N", log_scale=False, with_time=True
+        )
+    with pytest.raises(ValueError, match="at least one run"):
+        plot_rate_curve([("il", [])], COLORS, label="N", log_scale=False, with_time=False)
+
+
+@pytest.mark.parametrize(
+    ("curves", "log_scale", "message"),
+    [
+        ([("il", curve("il_hybrid", True))], False, "a run of another method"),
+        ([("il", curve("il", True)), ("il", curve("il", True))], False, "two curves"),
+        ([("rrt_connect", curve("rrt_connect", True))], False, "expected one of"),
+        ([("il", [CurvePoint(0.0, rate("s0", "il", 900), 0.01)])], True, "cannot be shown"),
+        (
+            [("il", [CurvePoint(math.inf, rate("s0", "il", 900), 0.01)])],
+            False,
+            "cannot be shown",
+        ),
+        ([("il", [CurvePoint(8.0, rate("s0", "il", 900), math.inf)])], False, "must be positive"),
+    ],
+)
+def test_a_curve_that_would_be_drawn_wrongly_is_refused(
+    curves: list, log_scale: bool, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        plot_rate_curve(curves, COLORS, label="N", log_scale=log_scale, with_time=True)
+
+
+def test_stage_shares_split_a_bar_per_run_and_label_the_wide_segments() -> None:
+    runs = [
+        ("s0", {"check": 700, "repair": 221, "fallback": 79}),
+        ("s1", {"check": 900, "repair": 100, "fallback": 0}),
+    ]
+
+    with plot_style():
+        figure = plot_stage_shares(runs, STAGES)
+
+    (panel,) = figure.axes
+    # A segment per stage with queries; no segment of width 0.
+    assert len(panel.patches) == 5
+    assert [to_hex(patch.get_facecolor()) for patch in panel.patches[:3]] == [
+        "#36c4a0",
+        "#008f73",
+        "#005446",
+    ]
+    # 7.9 % is too narrow for its label.
+    assert [text.get_text() for text in panel.texts] == ["$70.0$", "$22.1$", "$90.0$", "$10.0$"]
+    # Dark text on the light stage, the colour of the surface on the dark ones.
+    surface = to_hex(figure.axes[0].get_facecolor())
+    assert [to_hex(text.get_color()) for text in panel.texts] == [
+        "#1a1a1a",
+        surface,
+        "#1a1a1a",
+        surface,
+    ]
+    assert legend_labels(figure) == ["candidate passed", "repaired", "fallback"]
+    with pytest.raises(ValueError, match="expected a count"):
+        plot_stage_shares([("s0", {"check": 1})], STAGES)
+    with pytest.raises(ValueError, match="expected a count"):
+        plot_stage_shares([("s0", {"check": 0.5, "repair": 0, "fallback": 0})], STAGES)
+    with pytest.raises(ValueError, match="no query"):
+        plot_stage_shares([("s0", {"check": 0, "repair": 0, "fallback": 0})], STAGES)
+
+
+def test_every_figure_saves_in_the_plot_style(tmp_path: Path) -> None:
+    with plot_style():
+        figure = plot_stage_shares([("s0", {"check": 1, "repair": 1, "fallback": 1})], STAGES)
+        files = save_figure(figure, tmp_path / "stages")
+
+    assert all(file.stat().st_size > 0 for file in files)
+
+
+def history(label: str = "CVAE", color: str = "#f47230", **changes: object) -> TrainingHistory:
+    values = {
+        "label": label,
+        "color": color,
+        "epochs": np.arange(1, 7),
+        "train_loss": np.array([1.0, 0.5, 0.3, 0.2, 0.15, 0.1]),
+        "validation_loss": np.array([1.1, 0.6, 0.4, 0.3, 0.3, 0.35]),
+        "validation_epochs": np.array([2, 4, 6]),
+        "any_of_n": np.array([0.5, 0.8, 0.7]),
+        "samples": 8,
+        "selected_epoch": 4,
+    }
+    return TrainingHistory(**(values | changes))
+
+
+def test_training_figure_shows_the_losses_the_rate_and_the_selected_epoch() -> None:
+    with plot_style():
+        figure = plot_training_history([history(), history("MSE baseline", "#8a63d2")])
+
+    losses, rates = figure.axes
+    assert losses.get_yscale() == "log"
+    assert rates.get_ylabel() == "any-of-8 success $[\\%]$"
+    assert legend_labels(figure) == [
+        "CVAE",
+        "MSE baseline",
+        "training loss",
+        "validation loss",
+        "selected epoch",
+    ]
+    # Per model: the training and the validation loss, and the line of the selected epoch.
+    cvae = [line for line in losses.get_lines() if to_hex(line.get_color()) == "#f47230"]
+    assert [line.get_linestyle() for line in cvae] == ["-", "--", ":"]
+    assert list(cvae[0].get_ydata()) == [1.0, 0.5, 0.3, 0.2, 0.15, 0.1]
+    assert list(cvae[2].get_xdata()) == [4, 4]
+    # The rate of every pass in percent, the selected one ringed.
+    marked = [line for line in rates.get_lines() if to_hex(line.get_color()) == "#f47230"]
+    assert list(marked[0].get_ydata()) == pytest.approx([50.0, 80.0, 70.0])
+    (ring,) = [
+        line
+        for line in rates.get_lines()
+        if line.get_markerfacecolor() == "none" and to_hex(line.get_markeredgecolor()) == "#f47230"
+    ]
+    assert list(ring.get_xdata()) == [4] and list(ring.get_ydata()) == [80.0]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"train_loss": np.array([1.0, 0.5])}, "every epoch"),
+        ({"any_of_n": np.array([0.5])}, "every validation pass"),
+        ({"validation_loss": np.array([1.0, 0.0, 1.0, 1.0, 1.0, 1.0])}, "positive"),
+        ({"any_of_n": np.array([0.5, 1.2, 0.7])}, "within"),
+        ({"selected_epoch": 3}, "selected epoch"),
+    ],
+)
+def test_a_training_history_must_fit_its_figure(changes: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        history(**changes)
+
+
+def test_training_figure_needs_runs_of_one_n() -> None:
+    with pytest.raises(ValueError, match="no training run"):
+        plot_training_history([])
+    with pytest.raises(ValueError, match="share N"):
+        plot_training_history([history(), history("MSE baseline", samples=16)])

@@ -1,0 +1,171 @@
+# The final report of phase 5: the verdicts on C1 to C5 and the tables, from the runs
+# that it names by their role (owner, docs/DECISIONS.md, 2026-12-08). The runs are
+# added here as the chains of phase 5 make them; a criterion whose runs are not all
+# there is reported as incomplete and cannot pass.
+# Schema: movefree.config.FinalReportConfig. Runs are folder names under runs/; the
+# evaluation configs are relative to configs/.
+# Run by: python scripts/report_final.py --config configs/report/final.yaml
+#   --name final_report
+# The figures (configs/viz/results.yaml) look for the final OOD sets under the names
+# ood_size_yaw and ood_place, and for the ablations under n_ablation (pure IL and
+# IL-Hybrid with N = 8, 32 and 64, the CVAE models) and dataset_size (the models
+# trained on 5,000 and 10,000 scenes). The MSE baseline as a planner (il_n1 with
+# mse_s0..2) goes into a table of its own, mse_planner, which no figure draws.
+
+# docs/PROJECT.md, "Success Criteria": C1 at least 99 % of the success rate of
+# RRT-Connect, C2 a median planning time at least 5 times lower, C3 at least 80 %;
+# the rates with Wilson intervals at 95 %, as every rate of the project.
+criteria:
+  c1_share: 0.99
+  c2_speedup: 5.0
+  c3_rate: 0.8
+  confidence_level: 0.95
+
+# What the runs of every role must be (owner, docs/DECISIONS.md, 2026-12-08):
+# RRT-Connect with the planner seeds 0, 1 and 2, the chosen settings of the learned
+# methods with the three final CVAE models, C4 against the three final MSE models with
+# the N of the validation (8) and the coverage with the N of the planners (16) on the
+# test split, reproduction on the first 50 scenes of the final test.
+roles:
+  final_test: evaluation/final_test.yaml
+  rrt_connect: [rrt_connect_p0, rrt_connect_p1, rrt_connect_p2]
+  il: il_n16
+  il_hybrid: il_hybrid_n16_b0p05
+  models: [s0, s1, s2]
+  mse_models: [mse_s0, mse_s1, mse_s2]
+  c4_samples: 8
+  coverage_samples: 16
+  split: test
+  reproduction: evaluation/final_reproduction.yaml
+  reproduction_scenes: 50
+
+# The first chain of phase 5 (runs/2026-12-08_1215_final_test_chain, commit ca38941):
+# the final test set with every method, and the repeat of the timed runs of C2.
+final_test:
+  rrt_connect:
+    - 2026-12-08_1220_final_test_rrt_connect_p0
+    - 2026-12-08_1230_final_test_rrt_connect_p1
+    - 2026-12-08_1240_final_test_rrt_connect_p2
+  il:
+    - 2026-12-08_1250_final_test_il_n16_s0
+    - 2026-12-08_1255_final_test_il_n16_s1
+    - 2026-12-08_1302_final_test_il_n16_s2
+  il_hybrid:
+    - 2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0
+    - 2026-12-08_1312_final_test_il_hybrid_n16_b0p05_s1
+    - 2026-12-08_1317_final_test_il_hybrid_n16_b0p05_s2
+timing_repeat:
+  rrt_connect:
+    - 2026-12-08_1322_final_test_repeat_rrt_connect_p0
+    - 2026-12-08_1333_final_test_repeat_rrt_connect_p1
+    - 2026-12-08_1343_final_test_repeat_rrt_connect_p2
+  il_hybrid:
+    - 2026-12-08_1353_final_test_repeat_il_hybrid_n16_b0p05_s0
+    - 2026-12-08_1358_final_test_repeat_il_hybrid_n16_b0p05_s1
+    - 2026-12-08_1404_final_test_repeat_il_hybrid_n16_b0p05_s2
+
+# The second chain (runs/2026-12-10_2239_ood_reproduction_inference_chain, commit
+# 010ea0c): the final OOD sets, the reproduction pairs of C5 (b) and the timing of
+# the inference.
+ood_sets:
+  - name: ood_size_yaw
+    evaluation: evaluation/ood_size_yaw_final.yaml
+    runs:
+      rrt_connect:
+        - 2026-12-10_2244_final_ood_size_yaw_rrt_connect_p0
+      il:
+        - 2026-12-10_2259_final_ood_size_yaw_il_n16_s0
+        - 2026-12-10_2307_final_ood_size_yaw_il_n16_s1
+        - 2026-12-10_2312_final_ood_size_yaw_il_n16_s2
+      il_hybrid:
+        - 2026-12-10_2318_final_ood_size_yaw_il_hybrid_n16_b0p05_s0
+        - 2026-12-10_2329_final_ood_size_yaw_il_hybrid_n16_b0p05_s1
+        - 2026-12-10_2342_final_ood_size_yaw_il_hybrid_n16_b0p05_s2
+  - name: ood_place
+    evaluation: evaluation/ood_place_final.yaml
+    runs:
+      rrt_connect:
+        - 2026-12-10_2352_final_ood_place_rrt_connect_p0
+      il:
+        - 2026-12-11_0005_final_ood_place_il_n16_s0
+        - 2026-12-11_0010_final_ood_place_il_n16_s1
+        - 2026-12-11_0014_final_ood_place_il_n16_s2
+      il_hybrid:
+        - 2026-12-11_0019_final_ood_place_il_hybrid_n16_b0p05_s0
+        - 2026-12-11_0026_final_ood_place_il_hybrid_n16_b0p05_s1
+        - 2026-12-11_0033_final_ood_place_il_hybrid_n16_b0p05_s2
+reproduction:
+  - method: rrt_connect
+    first: 2026-12-11_0039_final_reproduction_rrt_connect_p0
+    repeat: 2026-12-11_0044_final_reproduction_repeat_rrt_connect_p0
+  - method: il
+    first: 2026-12-11_0041_final_reproduction_il_n16_s0
+    repeat: 2026-12-11_0046_final_reproduction_repeat_il_n16_s0
+  - method: il_hybrid
+    first: 2026-12-11_0043_final_reproduction_il_hybrid_n16_b0p05_s0
+    repeat: 2026-12-11_0047_final_reproduction_repeat_il_hybrid_n16_b0p05_s0
+inference:
+  - 2026-12-11_0050_inference_final_test_il_n16_s0
+  - 2026-12-11_0052_inference_final_test_il_n16_s1
+  - 2026-12-11_0054_inference_final_test_il_n16_s2
+
+# The third chain (runs/2026-12-11_0054_ablation_n_mse_chain, commit 010ea0c): the
+# ablation of N, but for il_hybrid_n64_b0p05 with s1 and s2, which the load of the
+# machine stopped; those two, the MSE baseline as a planner and the ablation of the
+# size of the dataset come from the day chain
+# (runs/2026-12-11_0943_completion_dataset_size_c4_chain, commit 0896b58).
+ablations:
+  - name: n_ablation
+    runs:
+      - 2026-12-11_0059_final_test_il_n8_s0
+      - 2026-12-11_0104_final_test_il_n8_s1
+      - 2026-12-11_0108_final_test_il_n8_s2
+      - 2026-12-11_0112_final_test_il_n32_s0
+      - 2026-12-11_0117_final_test_il_n32_s1
+      - 2026-12-11_0122_final_test_il_n32_s2
+      - 2026-12-11_0126_final_test_il_n64_s0
+      - 2026-12-11_0131_final_test_il_n64_s1
+      - 2026-12-11_0136_final_test_il_n64_s2
+      - 2026-12-11_0143_final_test_il_hybrid_n8_b0p05_s0
+      - 2026-12-11_0148_final_test_il_hybrid_n8_b0p05_s1
+      - 2026-12-11_0156_final_test_il_hybrid_n8_b0p05_s2
+      - 2026-12-11_0201_final_test_il_hybrid_n32_b0p05_s0
+      - 2026-12-11_0209_final_test_il_hybrid_n32_b0p05_s1
+      - 2026-12-11_0214_final_test_il_hybrid_n32_b0p05_s2
+      - 2026-12-11_0221_final_test_il_hybrid_n64_b0p05_s0
+      - 2026-12-11_0948_final_test_il_hybrid_n64_b0p05_s1
+      - 2026-12-11_0954_final_test_il_hybrid_n64_b0p05_s2
+  - name: mse_planner
+    runs:
+      - 2026-12-11_0959_final_test_il_n1_mse_s0
+      - 2026-12-11_1002_final_test_il_n1_mse_s1
+      - 2026-12-11_1004_final_test_il_n1_mse_s2
+  - name: dataset_size
+    runs:
+      - 2026-12-11_1007_final_test_il_n16_scenes5000_s0
+      - 2026-12-11_1011_final_test_il_n16_scenes5000_s1
+      - 2026-12-11_1016_final_test_il_n16_scenes5000_s2
+      - 2026-12-11_1020_final_test_il_n16_scenes10000_s0
+      - 2026-12-11_1025_final_test_il_n16_scenes10000_s1
+      - 2026-12-11_1029_final_test_il_n16_scenes10000_s2
+      - 2026-12-11_1034_final_test_il_hybrid_n16_b0p05_scenes5000_s0
+      - 2026-12-11_1040_final_test_il_hybrid_n16_b0p05_scenes5000_s1
+      - 2026-12-11_1045_final_test_il_hybrid_n16_b0p05_scenes5000_s2
+      - 2026-12-11_1051_final_test_il_hybrid_n16_b0p05_scenes10000_s0
+      - 2026-12-11_1057_final_test_il_hybrid_n16_b0p05_scenes10000_s1
+      - 2026-12-11_1102_final_test_il_hybrid_n16_b0p05_scenes10000_s2
+
+# The day chain (runs/2026-12-11_0943_completion_dataset_size_c4_chain, commit
+# 0896b58): C4 and the coverage on the test split of the final dataset.
+c4_cvae:
+  - 2026-12-11_1106_c4_final_cvae_s0
+  - 2026-12-11_1111_c4_final_cvae_s1
+  - 2026-12-11_1115_c4_final_cvae_s2
+c4_mse:
+  - 2026-12-11_1119_c4_final_mse_s0
+  - 2026-12-11_1119_c4_final_mse_s1
+  - 2026-12-11_1120_c4_final_mse_s2
+coverage:
+  - 2026-12-11_1120_coverage_final_cvae_s0
+  - 2026-12-11_1129_coverage_final_cvae_s1
+  - 2026-12-11_1137_coverage_final_cvae_s2

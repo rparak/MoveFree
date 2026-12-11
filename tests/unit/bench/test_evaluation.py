@@ -23,6 +23,7 @@ from movefree.bench.evaluation import (
     summarize_evaluation,
     unplanned_record,
 )
+from movefree.bench.stored import PathStore, read_paths
 from movefree.bench.survey import NO_SCENE, QueryLog
 from movefree.collision import CollisionChecker
 from movefree.config import (
@@ -402,6 +403,7 @@ def benchmark(
     fixtures_root: Path,
     tmp_path: Path,
     collision: CollisionConfig = COLLISION,
+    paths: PathStore | None = None,
 ) -> list[EvaluationRecord]:
     """Runs the query loop on some scenes and reads the records back from the log."""
     with QueryLog(tmp_path / "queries.jsonl", EvaluationRecord) as log:
@@ -414,8 +416,37 @@ def benchmark(
             collision=collision,
             root=fixtures_root,
             time_limit=TIME_LIMIT,
+            paths=paths,
         )
         return log.read()
+
+
+def test_query_loop_stores_the_path_of_every_query_once(
+    arm3: RobotConfig, fixtures_root: Path, tmp_path: Path
+) -> None:
+    planner = StubPlanner(
+        [
+            claimed(OVER_THE_PLATE),
+            RuntimeError("out of ideas"),
+            claimed(None),
+            claimed(np.zeros((3, 2))),
+        ]
+    )
+    store = PathStore(dof=3)
+
+    records = benchmark(
+        planner, [SCENE, SCENE, None, SCENE, SCENE], arm3, fixtures_root, tmp_path, paths=store
+    )
+    store.write(tmp_path / "paths.npz")
+    stored = read_paths(tmp_path / "paths.npz")
+
+    # The claimed path, the exception, the seed without a scene, the result without a
+    # path, and a path of another robot, which fails its query and not the run.
+    assert [record.scene_seed for record in records] == sorted(stored) == [0, 1, 2, 3, 4]
+    assert np.array_equal(stored[0].path, OVER_THE_PLATE)
+    assert all(stored[seed].path is None for seed in (1, 2, 3, 4))
+    assert all(stored[seed].trajectory is None for seed in stored)
+    assert not records[4].path_valid
 
 
 def test_query_loop_judges_what_a_planner_claims(
@@ -621,7 +652,7 @@ RECORDS = [
     query(0, warmup=True, planning_time=4.0),
     query(1, planning_time=0.1, duration=1.0),
     query(2, planning_time=0.3, duration=3.0, free_in_time=False),
-    query(3, status="timeout", planning_time=5.0),
+    dataclasses.replace(query(3, status="timeout", planning_time=5.0), clock_cut=True),
     query(4, path_valid=False, planning_time=0.2, duration=50.0),
     query(5, planning_time=0.2, duration=None, postprocessing_status="no_spline"),
     query(6, planning_time=0.4, duration=2.0, time_scale=1.01, within_limits=False),
@@ -652,6 +683,8 @@ def test_metrics_follow_the_evaluation_protocol() -> None:
         "by_status": {"error": 1, "success": 8, "timeout": 1},
         "errors": 1,
         "over_time_limit": 1,
+        # The query that ran out of time is the one the clock may have cut short.
+        "clock_cut": 1,
         "successes": 6,
         "success_rate": 6 / 10,
     }
@@ -758,9 +791,19 @@ def test_record_carries_what_il_hybrid_reports_of_a_query(
         0.25,
     )
     assert (record.repair_iterations, record.fallback_iterations) == (40, 0)
+    # Whether the clock may have cut the query short comes from the result of every method.
+    assert record.clock_cut is False
+    cut = dataclasses.replace(reported, clock_cut=True)
+    assert record_of(cut, judged(cut, checker, robot), method="il_hybrid", **arguments).clock_cut
     # The other methods report nothing of the kind.
     plain = record_of(planned, judged(planned, checker, robot), method="rrt_connect", **arguments)
     assert plain.stage is plain.repaired_fraction is plain.repair_iterations is None
+    assert (
+        unplanned_record(
+            scene_seed=1, planner_seed=0, method="il", warmup=False, status=NO_SCENE
+        ).clock_cut
+        is None
+    )
     json.dumps(dataclasses.asdict(record), allow_nan=False)
 
 

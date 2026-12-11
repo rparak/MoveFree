@@ -5,15 +5,17 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Callable
+from pathlib import Path
 from types import ModuleType
 
 import numpy as np
 import pytest
 
 from movefree.bench.homotopy import Passage
+from movefree.bench.stored import PathStore
 from movefree.config import RenderConfig, from_dict
 from movefree.optim import PathSpline, PostProcessStatus, Trajectory
-from movefree.planning import PlanStatus
+from movefree.planning import PlanResult, PlanStatus
 from movefree.scenes import Obstacle, Scene
 from movefree.viz import DirectMotion, DisplayPath, PlannedScene
 
@@ -406,6 +408,7 @@ def test_outcome_of_an_unsolved_scene_has_no_paths(script: ModuleType) -> None:
         ),
         (("--mode", "image", "--survey-run", "runs/s", "--class-colors"), "takes plain images"),
         (("--mode", "image"), "writes a run and needs --name"),
+        (("--mode", "frames", "--name", "x", "--evaluation-run", "runs/e"), "cannot be combined"),
     ],
 )
 def test_options_that_do_not_fit_together_are_refused(
@@ -425,3 +428,125 @@ def test_frame_rate_and_survey_run_are_accepted_where_they_belong(script: Module
         ("--mode", "image", "--survey-run", "runs/s", "--raw-path"),
     ):
         script._check_arguments(script._parse_arguments([*arguments, *seeds]))
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (("--mode", "window"), "not the window mode"),
+        (("--mode", "frames", "--name", "x", "--raw-path"), "with --raw-path"),
+        (("--mode", "frames", "--name", "x", "--direct-path"), "with --direct-path"),
+        (("--mode", "image", "--name", "x", "--scenes", "ood.yaml"), "with --scenes"),
+        (("--mode", "image", "--name", "x", "--postprocessing", "p.yaml"), "--postprocessing"),
+        (("--mode", "image", "--survey-run", "runs/s"), "--survey-run"),
+    ],
+)
+def test_evaluation_run_draws_what_it_stored_with_its_own_configs(
+    script: ModuleType, arguments: tuple[str, ...], message: str
+) -> None:
+    args = script._parse_arguments([*arguments, "--evaluation-run", "runs/e", "--scene-seeds", "0"])
+
+    with pytest.raises(script.ReplayError, match=message):
+        script._check_arguments(args)
+
+
+def test_planner_seed_is_needed_unless_an_evaluation_run_gives_it(script: ModuleType) -> None:
+    without = script._parse_arguments(["--mode", "image", "--name", "x", "--scene-seeds", "0"])
+    with pytest.raises(script.ReplayError, match="--planner-seed is needed"):
+        script._check_arguments(without)
+
+    given = ["--mode", "frames", "--name", "x", "--scene-seeds", "0", "--evaluation-run", "r"]
+    script._check_arguments(script._parse_arguments(given))
+
+
+def write_evaluation_run(run_dir: Path, *, script_name: str = "evaluate.py") -> None:
+    """A hand-made evaluation run with a solved query of scene 4 and a failed one of scene 5."""
+    run_dir.mkdir(parents=True)
+    (run_dir / "config.yaml").write_text(f"script: {script_name}\n", encoding="utf-8")
+    (run_dir / "metrics.json").write_text("{}", encoding="utf-8")
+    records = [
+        {
+            "scene_seed": 4,
+            "status": "success",
+            "success": True,
+            "planning_time": 0.012,
+            "stage": "repair",
+            "path_valid": True,
+            "trajectory_valid": True,
+            "duration": 2.0,
+        },
+        {
+            "scene_seed": 5,
+            "status": "no_free_candidate",
+            "success": False,
+            "planning_time": 0.003,
+            "stage": None,
+            "path_valid": False,
+            "trajectory_valid": None,
+        },
+    ]
+    (run_dir / "queries.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+    )
+    store = PathStore(dof=2)
+    path = np.array([[0.0, 0.0], [1.0, 2.0]])
+    store.add(
+        4,
+        PlanResult(PlanStatus.SUCCESS, path, None, 0.012, 0, None, {}, trajectory=TRAJECTORY),
+    )
+    store.add(5, PlanResult(PlanStatus.NO_FREE_CANDIDATE, None, None, 0.003, 0, None, {}))
+    store.write(run_dir / "paths.npz")
+
+
+def test_queries_of_an_evaluation_run_are_read_with_their_paths(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    run_dir = tmp_path / "evaluation"
+    write_evaluation_run(run_dir)
+
+    queries = script.evaluation_queries(run_dir, [5, 4])
+
+    assert list(queries) == [5, 4]
+    solved, failed = queries[4], queries[5]
+    assert solved.record["stage"] == "repair"
+    assert solved.path.tolist() == [[0.0, 0.0], [1.0, 2.0]]
+    assert solved.trajectory.duration == pytest.approx(TRAJECTORY.duration)
+    assert failed.path is None and failed.trajectory is None
+    assert script.evaluation_outcome(solved.record) == {
+        "success": True,
+        "status": "success",
+        "planning_time": 0.012,
+        "stage": "repair",
+        "path_valid": True,
+        "trajectory_valid": True,
+    }
+    with pytest.raises(script.ReplayError, match=r"no query of scene seed\(s\) \[6\]"):
+        script.evaluation_queries(run_dir, [4, 6])
+
+
+def test_only_a_finished_evaluation_run_gives_its_configs(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    other = tmp_path / "survey"
+    write_evaluation_run(other, script_name="survey_scenes.py")
+    with pytest.raises(script.ReplayError, match="is not a run of evaluate.py"):
+        script.evaluation_configs(other)
+
+    unfinished = tmp_path / "unfinished"
+    write_evaluation_run(unfinished)
+    (unfinished / "metrics.json").unlink()
+    with pytest.raises(script.ReplayError, match="is not finished"):
+        script.evaluation_configs(unfinished)
+
+    bare = tmp_path / "bare"
+    write_evaluation_run(bare)
+    with pytest.raises(script.ReplayError, match="does not store its robot"):
+        script.evaluation_configs(bare)
+
+
+def test_stored_path_is_drawn_without_a_raw_path(script: ModuleType, render: RenderConfig) -> None:
+    stored = dataclasses.replace(TIMED, raw=None, iterations=0)
+
+    (overlay,) = script.overlays_of(stored, render, with_raw_path=True)
+
+    assert np.array_equal(overlay.tool_positions, SPLINE_POSITIONS)

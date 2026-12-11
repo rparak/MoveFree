@@ -290,7 +290,9 @@ class ILHybridPlanner(CandidatePlanner):
             FALLBACK_ITERATIONS: 0,
         }
 
-        def result(path: np.ndarray | None, status: PlanStatus, finished: float) -> PlanResult:
+        def result(
+            path: np.ndarray | None, status: PlanStatus, finished: float, *, cut: bool
+        ) -> PlanResult:
             return self._result(
                 prepared,
                 path,
@@ -300,28 +302,34 @@ class ILHybridPlanner(CandidatePlanner):
                 step_times=step_times,
                 scene_model_time=model_time,
                 details=details,
+                # A query that reaches its budget meets the time limit of the judge.
+                clock_cut=cut or finished - started >= time_budget,
             )
 
         if found is not None:
             details[REPAIRED_FRACTION] = 0.0
-            return result(candidates[found], PlanStatus.SUCCESS, checked_at)
+            return result(candidates[found], PlanStatus.SUCCESS, checked_at, cut=False)
         if timed_out:
-            return result(None, PlanStatus.TIMEOUT, checked_at)
+            return result(None, PlanStatus.TIMEOUT, checked_at, cut=True)
 
-        left = time_budget - (time.perf_counter() - started)
+        now = time.perf_counter()
+        left = time_budget - (now - started)
         if left <= 0.0:
-            return result(None, PlanStatus.TIMEOUT, checked_at)
+            return result(None, PlanStatus.TIMEOUT, checked_at, cut=True)
         # The shortest candidate is repaired (owner, 2026-12-07).
         details[STAGE] = REPAIR_STEP
+        repair_budget = min(self._planner.repair_budget, left)
         repair = repair_path(
             candidates[0],
             prepared.checker,
             prepared.robot,
             self._planner.rrt_connect,
             seed=seed,
-            time_budget=min(self._planner.repair_budget, left),
+            time_budget=repair_budget,
         )
         repaired_at = time.perf_counter()
+        # Only a repair whose budget ran out can have been cut by the clock.
+        repair_cut = repaired_at - now >= repair_budget
         step_times[REPAIR_STEP] = repaired_at - checked_at
         details[REPAIR_ITERATIONS] = repair.iterations
         if repair.path is not None:
@@ -329,11 +337,11 @@ class ILHybridPlanner(CandidatePlanner):
             details[REPAIRED_STRETCHES] = repair.stretches
             # A query whose start is its goal has a path without length.
             details[REPAIRED_FRACTION] = repair.repaired_length / length if length > 0.0 else 0.0
-            return result(repair.path, PlanStatus.SUCCESS, repaired_at)
+            return result(repair.path, PlanStatus.SUCCESS, repaired_at, cut=repair_cut)
 
         left = time_budget - (time.perf_counter() - started)
         if left <= 0.0:
-            return result(None, PlanStatus.TIMEOUT, repaired_at)
+            return result(None, PlanStatus.TIMEOUT, repaired_at, cut=True)
         details[STAGE] = FALLBACK_STEP
         fallback_seed = stream_seed(seed, FALLBACK_STREAM)
         search = rrt_connect(
@@ -358,7 +366,13 @@ class ILHybridPlanner(CandidatePlanner):
             details[REPAIRED_FRACTION] = 1.0
         finished = time.perf_counter()
         step_times[FALLBACK_STEP] = finished - repaired_at
-        return result(path, PlanStatus.SUCCESS if path is not None else search.status, finished)
+        fallback_cut = search.status is PlanStatus.TIMEOUT or finished - started >= time_budget
+        return result(
+            path,
+            PlanStatus.SUCCESS if path is not None else search.status,
+            finished,
+            cut=repair_cut or fallback_cut,
+        )
 
 
 def load_il_hybrid_planner(

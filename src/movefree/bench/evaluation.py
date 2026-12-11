@@ -52,6 +52,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from movefree.bench.stored import PathStore
 from movefree.bench.survey import NO_SCENE, QueryLog
 from movefree.collision import CollisionChecker
 from movefree.config import CollisionConfig, EvaluationConfig, RobotConfig
@@ -234,6 +235,9 @@ class EvaluationRecord:
             repair.
         fallback_iterations: For IL-Hybrid, the samples of the search of the
             fallback.
+        clock_cut: Whether the clock may have cut a search, a shortcut, a
+            check or a repair of the query short (``PlanResult.clock_cut``);
+            ``None`` without a result of the planner.
     """
 
     scene_seed: int
@@ -273,6 +277,7 @@ class EvaluationRecord:
     repaired_fraction: float | None = None
     repair_iterations: int | None = None
     fallback_iterations: int | None = None
+    clock_cut: bool | None = None
 
 
 def path_is_valid(
@@ -514,6 +519,7 @@ def record_of(
         repaired_fraction=result.details.get(_REPAIRED_FRACTION),
         repair_iterations=result.details.get(_REPAIR_ITERATIONS),
         fallback_iterations=result.details.get(_FALLBACK_ITERATIONS),
+        clock_cut=result.clock_cut,
     )
 
 
@@ -589,6 +595,7 @@ def run_benchmark(
     root: Path,
     time_limit: float,
     logger: logging.Logger | None = None,
+    paths: PathStore | None = None,
 ) -> None:
     """Gives a planner one query per scene and writes every judged outcome to a log.
 
@@ -613,6 +620,9 @@ def run_benchmark(
         time_limit: Time limit of every query [s], handed to the planner as
             its time budget and applied by the judge.
         logger: Logger for the progress and for exceptions of the planner.
+        paths: Store that keeps the path and the timed trajectory of every
+            query, or ``None``; a query without a result is kept as one
+            without a path.
     """
     report_every = max(1, evaluation.scene_count // _PROGRESS_REPORTS)
     planned = 0
@@ -624,6 +634,8 @@ def run_benchmark(
         }
         if scene is None:
             log.append(unplanned_record(**identity, warmup=False, status=NO_SCENE))
+            if paths is not None:
+                paths.add(scene_seed, None)
             continue
         warmup = planned < evaluation.warmup_queries
         planned += 1
@@ -642,6 +654,8 @@ def run_benchmark(
                     **identity, warmup=warmup, status=ERROR, error=message, wall_time=wall_time
                 )
             )
+            if paths is not None:
+                paths.add(scene_seed, None)
             continue
         wall_time = time.perf_counter() - started
         # The model and the checker of the evaluation, built here and not taken from the planner.
@@ -659,6 +673,8 @@ def run_benchmark(
             trajectory_check_time_step=evaluation.trajectory_check_time_step,
         )
         log.append(record_of(result, judgement, **identity, warmup=warmup, wall_time=wall_time))
+        if paths is not None:
+            paths.add(scene_seed, result)
         if logger is not None and index % report_every == 0:
             logger.info("%d of %d queries", index, evaluation.scene_count)
 
@@ -675,8 +691,9 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
         * ``queries``: their number, how many gave no scene, the counts of
           what the planner reported (``by_status``), how many raised an
           exception (``errors``), how many returned a valid path too late
-          (``over_time_limit``), the number of successes and the
-          ``success_rate`` over all scenes with a scene;
+          (``over_time_limit``), how many the clock may have cut short
+          (``clock_cut``), the number of successes and the ``success_rate``
+          over all scenes with a scene;
         * ``claimed_but_rejected``: queries for which the planner reported a
           success whose path the evaluation did not accept;
         * ``timed_queries``: the queries behind the timing statistics, which
@@ -739,6 +756,7 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
             "over_time_limit": sum(
                 record.path_valid and record.over_time_limit for record in with_scene
             ),
+            "clock_cut": sum(bool(record.clock_cut) for record in with_scene),
             "successes": len(solved),
             "success_rate": len(solved) / len(with_scene) if with_scene else None,
         },

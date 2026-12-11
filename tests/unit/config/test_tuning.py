@@ -145,7 +145,7 @@ def test_tuning_configs_of_stored_runs_still_select_from_the_first_pass(repo_roo
     shipped = sorted(
         file
         for file in (configs / "tuning").rglob("*.yaml")
-        if file.parent.name not in {"scene_curve", "final"}
+        if file.parent.name not in {"scene_curve", "final", "final_scenes"}
     )
     base = {name: load_yaml(configs / "training" / name) for name in ("cvae.yaml", "mse.yaml")}
 
@@ -360,3 +360,51 @@ def test_final_training_is_the_curve_at_20000_scenes_and_the_baseline_trains_lon
             assert to_data(mse)["optimization"] == to_data(baseline)["optimization"] | {
                 "epochs": epochs
             }
+
+
+def test_ablation_of_the_dataset_size_is_the_final_training_on_fewer_scenes(
+    repo_root: Path,
+) -> None:
+    configs = repo_root / "configs"
+
+    def training_of(file: Path) -> object:
+        config = load_config(file, TuningConfig)
+        # The dataset is given by tune.py --dataset, as for the final training.
+        assert "data.dataset" not in {value.key for value in config.fixed}, file.name
+        (setting,) = expand_settings(load_yaml(configs / config.base), config, file.name)
+        return setting.training
+
+    files = sorted((configs / "tuning" / "final_scenes").glob("*.yaml"))
+    # 5,000 and 10,000 scenes, three seeds each (owner, docs/DECISIONS.md, 2026-12-08).
+    assert sorted(file.stem for file in files) == sorted(
+        f"cvae_scenes{scenes}_s{seed}" for scenes in (5000, 10000) for seed in range(3)
+    )
+    for file in files:
+        scenes = int(file.stem.split("scenes")[1].split("_")[0])
+        seed = int(file.stem[-1])
+        training = training_of(file)
+        final = training_of(configs / "tuning" / "final" / f"cvae_s{seed}.yaml")
+        share = training.data.train_scene_fraction
+        assert share * 20_000 == scenes
+        # The optimizer steps of the final training, with 25 validation passes and a
+        # warm-up of the same share of the training.
+        assert training.optimization.epochs * share == final.optimization.epochs == 75
+        assert training.optimization.epochs // training.validation.every_epochs == 25
+        assert training.cvae.beta_warmup_epochs * share == final.cvae.beta_warmup_epochs
+        # Everything else is the final training of the same seed.
+        assert to_data(training) | {
+            "data": None,
+            "optimization": None,
+            "validation": None,
+            "cvae": None,
+        } == to_data(final) | {"data": None, "optimization": None, "validation": None, "cvae": None}
+        assert to_data(training)["data"] == to_data(final)["data"] | {"train_scene_fraction": share}
+        assert to_data(training)["validation"] == to_data(final)["validation"] | {
+            "every_epochs": training.validation.every_epochs
+        }
+        assert to_data(training)["cvae"] == to_data(final)["cvae"] | {
+            "beta_warmup_epochs": training.cvae.beta_warmup_epochs
+        }
+        assert to_data(training)["optimization"] == to_data(final)["optimization"] | {
+            "epochs": training.optimization.epochs
+        }

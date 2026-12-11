@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-from movefree.config.training import NAME
+from movefree.config.training import NAME, Device
 
 
 @dataclass(frozen=True)
@@ -145,3 +145,36 @@ class OverfitCheckConfig:
         for field in ("scenes", "expert_classes", "epochs", "validation_every_epochs"):
             if getattr(self, field) < 1:
                 raise ValueError(f"{field} must be at least 1, got {getattr(self, field)}")
+
+
+@dataclass(frozen=True)
+class InferenceTimingConfig:
+    """The timing of the inference of a model on the CPU and on a GPU (``docs/PROJECT.md``).
+
+    The model is asked for its candidates of every scene of an evaluation
+    config once per device; the time of each call is measured. It is the time
+    of the model alone, a lower bound of the sampling step of a learned
+    planner, which also encodes the scene and orders the candidates. The CPU
+    times are those on the hardware of the timed runs of the planners.
+
+    Attributes:
+        devices: The devices, in the order in which they are measured, each
+            at most once and the CPU first, so that the candidates of a GPU
+            are compared with those of the CPU; a device that the machine
+            lacks is reported as unavailable, not refused.
+        cpu_threads: Number of threads of PyTorch on the CPU, as in the timed
+            runs of the learned planners.
+    """
+
+    devices: tuple[Device, ...]
+    cpu_threads: int
+
+    def __post_init__(self) -> None:
+        if not self.devices or len(set(self.devices)) != len(self.devices):
+            raise ValueError(
+                f"devices must name at least one device and none twice, got {list(self.devices)}"
+            )
+        if self.devices[0] != "cpu":
+            raise ValueError(f"the first device must be cpu, got {list(self.devices)}")
+        if self.cpu_threads < 1:
+            raise ValueError(f"cpu_threads must be at least 1, got {self.cpu_threads}")

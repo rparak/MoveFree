@@ -7,9 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
+from movefree.bench import read_paths
 from movefree.config import RobotConfig
 
 # Six scenes of the development test set; the times of the first two are left out.
@@ -60,6 +62,7 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
         "environment.json",
         "git_commit.txt",
         "metrics.json",
+        "paths.npz",
         "queries.jsonl",
     ]
     config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
@@ -87,6 +90,8 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
         assert query["method"] == "rrt_connect" and query["planner_seed"] == 0
         assert query["status"] == "success" and query["success"] is True
         assert query["path_valid"] is True and query["over_time_limit"] is False
+        # Every scene is solved well within the limit: the clock cut nothing.
+        assert query["clock_cut"] is False
         assert query["error"] is None
         # The planning time is the search and shortcut and prune; the post-processing and
         # the scene model have their own times and are not part of it.
@@ -115,6 +120,23 @@ def test_benchmark_writes_a_run_with_judged_queries_and_metrics(
             assert query["acceleration_usage"] <= 1.0 + 1e-9
         else:
             assert query["duration"] is None and query["trajectory_valid"] is None
+
+    # The run stores the path and the timed trajectory of every query.
+    stored = read_paths(run_dir / "paths.npz")
+    assert sorted(stored) == [query["scene_seed"] for query in queries]
+    for query in queries:
+        kept = stored[query["scene_seed"]]
+        if query["waypoints"] is None:
+            assert kept.path is None
+        else:
+            assert len(kept.path) == query["waypoints"]
+        if query["duration"] is None:
+            assert kept.trajectory is None
+        else:
+            # The stored motion runs along the stored path, from its start to its goal.
+            assert kept.trajectory.duration == query["duration"]
+            ends = kept.trajectory.position(np.array([0.0, kept.trajectory.duration]))
+            assert np.max(np.abs(ends - kept.path[[0, -1]])) <= 1e-9
 
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["queries"]["count"] == 6
@@ -219,12 +241,20 @@ def test_setting_and_model_are_chosen_by_name_and_a_loaded_machine_starts_nothin
     settings = [
         {"name": "rrt", "method": "rrt_connect", "planner": "planners/rrt_connect.yaml"},
         {"name": "il_n4", "method": "il", "planner": "planners/il.yaml", "candidates": 4},
+        {
+            "name": "rrt_p2",
+            "method": "rrt_connect",
+            "planner": "planners/rrt_connect.yaml",
+            "planner_seed": 2,
+        },
     ]
     models = [{"name": "s0", "training_run": "runs/no_such_run"}]
+    # A planner seed other than 0, so that a setting without one keeps it visibly.
     config_file = write_config(
         tmp_path / "evaluation.yaml",
         scene_count=1,
         warmup_queries=0,
+        planner_seed=5,
         settings=settings,
         models=models,
     )
@@ -260,6 +290,10 @@ def test_setting_and_model_are_chosen_by_name_and_a_loaded_machine_starts_nothin
     (run_dir,) = runs_dir.iterdir()
     config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
     assert (config["setting"], config["model"], config["method"]) == ("rrt", None, "rrt_connect")
+    # A setting without a planner seed keeps that of the config.
+    assert config["evaluation"]["planner_seed"] == 5
+    (kept,) = (run_dir / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(kept)["planner_seed"] == 5
     # The largest load at which the run was allowed to start is stored with it.
     assert config["max_load"] == 1000.0
     assert config["evaluation"]["settings"][1]["candidates"] == 4
@@ -268,3 +302,12 @@ def test_setting_and_model_are_chosen_by_name_and_a_loaded_machine_starts_nothin
     assert config["torch_threads"] is None
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["repairs"] is None
+
+    # A setting with a planner seed of its own replaces the seed of the config.
+    seeded = evaluate("--name", "seeded", "--setting", "rrt_p2")
+    assert seeded.returncode == 0, seeded.stderr
+    (seeded_dir,) = (path for path in runs_dir.iterdir() if path.name.endswith("_seeded"))
+    stored = yaml.safe_load((seeded_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert stored["evaluation"]["planner_seed"] == 2
+    (record,) = (seeded_dir / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(record)["planner_seed"] == 2

@@ -127,6 +127,19 @@ class Trajectory:
         return self._spline
 
     @property
+    def gridpoints(self) -> np.ndarray:
+        """Path parameters at which the path velocities are given, shape ``(n,)`` [rad]."""
+        return self._gridpoints.copy()
+
+    @property
+    def path_velocities(self) -> np.ndarray:
+        """Velocity along the path at every gridpoint, shape ``(n,)`` [rad/s].
+
+        It is the velocity before the time scale, which divides it.
+        """
+        return self._path_velocities.copy()
+
+    @property
     def duration(self) -> float:
         """Duration of the motion [s]."""
         return float(self._grid_times[-1]) * self._time_scale

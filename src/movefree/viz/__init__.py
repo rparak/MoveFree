@@ -2,7 +2,7 @@
 
 from movefree.viz.camera import CameraPose, camera_axes, fit_camera
 from movefree.viz.direct import DirectMotion, direct_motion
-from movefree.viz.planned import DisplayPath, PlannedScene, plan_for_display
+from movefree.viz.planned import DisplayPath, PlannedScene, plan_for_display, stored_for_display
 from movefree.viz.playback import constant_speed_frames, playback_frames, trajectory_frames
 from movefree.viz.plots import (
     PlotStyleError,
@@ -46,6 +46,7 @@ __all__ = [
     "fit_camera",
     "path_color",
     "plan_for_display",
+    "stored_for_display",
     "plot_deviations",
     "plot_distinct_classes",
     "plot_passage_shares",

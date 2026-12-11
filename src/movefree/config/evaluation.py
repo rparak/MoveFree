@@ -26,6 +26,44 @@ METHODS = ("rrt_connect", "il", "il_hybrid")
 LEARNED_METHODS = ("il", "il_hybrid")
 """The methods that plan with a trained model."""
 
+# The names of the methods for readers (owner, docs/DECISIONS.md, 2026-12-11); the
+# learned methods are named with the kind of their model. The keys above stay in code,
+# configs and runs.
+_DISPLAY_NAMES = {
+    "rrt_connect": "RRT-Connect (baseline)",
+    "il": "MoveFree-IL",
+    "il_hybrid": "MoveFree-IL-Hybrid",
+}
+_MODEL_KINDS = ("mse", "cvae")
+
+
+def display_name(method: str, model_kind: str | None = None) -> str:
+    """The name of a method in the final report, its tables and figures, and the README.
+
+    Args:
+        method: The method, one of ``METHODS``.
+        model_kind: The kind of the model of a learned method, ``mse`` or
+            ``cvae``; ``None`` for RRT-Connect.
+
+    Returns:
+        For example ``RRT-Connect (baseline)``, ``MoveFree-IL (MSE)``,
+        ``MoveFree-IL (CVAE)`` or ``MoveFree-IL-Hybrid (CVAE)``.
+
+    Raises:
+        ValueError: If the method is unknown, or a learned method is named
+            without the kind of its model, or RRT-Connect with one.
+    """
+    if method not in _DISPLAY_NAMES:
+        raise ValueError(f"method: expected one of {list(METHODS)}, got {method!r}")
+    if method not in LEARNED_METHODS:
+        if model_kind is not None:
+            raise ValueError(f"{method} has no model, got the model kind {model_kind!r}")
+        return _DISPLAY_NAMES[method]
+    if model_kind not in _MODEL_KINDS:
+        raise ValueError(f"model_kind: expected one of {list(_MODEL_KINDS)}, got {model_kind!r}")
+    return f"{_DISPLAY_NAMES[method]} ({model_kind.upper()})"
+
+
 _NAME = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
 
 
@@ -41,6 +79,9 @@ class PlannerSetting:
             config; ``None`` keeps it.
         repair_budget: Repair budget of IL-Hybrid in place of that of its
             planner config [s]; ``None`` keeps it.
+        planner_seed: Seed of every query in place of that of the evaluation
+            config; ``None`` keeps it. It lets one config hold several
+            planner seeds of a method.
     """
 
     name: str
@@ -48,6 +89,7 @@ class PlannerSetting:
     planner: Path
     candidates: int | None = None
     repair_budget: float | None = None
+    planner_seed: int | None = None
 
     def __post_init__(self) -> None:
         if not _NAME.fullmatch(self.name):
@@ -65,6 +107,8 @@ class PlannerSetting:
                 raise ValueError(f"setting {self.name}: only IL-Hybrid has a repair budget")
             if not (math.isfinite(self.repair_budget) and self.repair_budget > 0.0):
                 raise ValueError(f"setting {self.name}: repair_budget must be positive")
+        if self.planner_seed is not None and self.planner_seed < 0:
+            raise ValueError(f"setting {self.name}: planner_seed must not be negative")
 
 
 @dataclass(frozen=True)
@@ -124,7 +168,8 @@ class EvaluationConfig:
             checked the limits, so that the evaluation looks at other samples.
             Collisions are judged at samples of the spline of the trajectory.
         settings: Planner settings that a run can measure in place of
-            ``method`` and ``planner``; none by default.
+            ``method`` and ``planner``, and of ``planner_seed`` where a
+            setting names one; none by default.
         models: Trained models that a run of a learned method can use in
             place of the training run of its planner config; none by default.
     """

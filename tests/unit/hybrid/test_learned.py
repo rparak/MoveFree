@@ -243,9 +243,10 @@ def test_used_time_budget_ends_the_check(arm3: RobotConfig, fixtures_root: Path)
     result = planner.plan(START, GOAL, SCENE, 0.0, seed=0)
 
     assert result.status is PlanStatus.TIMEOUT
-    assert result.path is None and result.iterations == 0
-    # The same query with time for it succeeds.
-    assert planner.plan(START, GOAL, SCENE, math.inf, seed=0).status is PlanStatus.SUCCESS
+    assert result.path is None and result.iterations == 0 and result.clock_cut
+    # The same query with time for it succeeds, and nothing is cut.
+    with_time = planner.plan(START, GOAL, SCENE, math.inf, seed=0)
+    assert with_time.status is PlanStatus.SUCCESS and not with_time.clock_cut
 
 
 def test_time_budget_is_checked_before_every_candidate(
@@ -270,14 +271,20 @@ def test_scene_model_is_not_part_of_the_planning_time(
     arm3: RobotConfig, fixtures_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     planner = planner_with(arm3, fixtures_root, StandInModel([OVER]))
-    monkeypatch.setattr("movefree.hybrid.learned.time", Clock())
+    clock = Clock()
+    monkeypatch.setattr("movefree.hybrid.learned.time", clock)
 
-    result = planner.plan(START, GOAL, SCENE, math.inf, seed=0)
+    result = planner.plan(START, GOAL, SCENE, 4.0, seed=0)
 
     assert result.status is PlanStatus.SUCCESS
     assert result.scene_model_time == 1.0
     assert result.step_times == {SAMPLING_STEP: 1.0, CHECK_STEP: 2.0}
     assert result.planning_time == 3.0
+    # Within a budget of 4 s nothing was cut; a check that ends at the budget meets the
+    # time limit of the judge, so its verdict depends on the clock.
+    assert not result.clock_cut
+    clock.now = -1.0
+    assert planner.plan(START, GOAL, SCENE, 3.0, seed=0).clock_cut
 
 
 def test_candidate_outside_the_limits_or_not_finite_is_refused_at_its_waypoints(

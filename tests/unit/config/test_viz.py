@@ -1,4 +1,4 @@
-"""Tests of the render config schema and of the shipped render config."""
+"""Tests of the visualization config schemas and of the shipped visualization configs."""
 
 from __future__ import annotations
 
@@ -10,11 +10,16 @@ from pathlib import Path
 import pytest
 
 from movefree.config import (
+    CURVE_COLUMNS,
     ConfigError,
+    MethodsAnimationConfig,
     MseProblemFigureConfig,
     PlaybackConfig,
     ReadmeAssetsConfig,
     RenderConfig,
+    ResultFiguresAssetConfig,
+    ResultsFiguresConfig,
+    TrainingCurvesConfig,
     from_dict,
     hex_to_rgb,
     load_config,
@@ -300,3 +305,158 @@ def test_shipped_figure_of_the_mse_problem_chooses_its_scene_by_left_and_right(
 def test_invalid_figure_of_the_mse_problem_is_rejected(changes: dict, message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         from_dict(MseProblemFigureConfig, mse_problem(**changes))
+
+
+def test_shipped_results_figures_use_the_validated_colours(repo_root: Path) -> None:
+    config = load_config(repo_root / "configs" / "viz" / "results.yaml", ResultsFiguresConfig)
+
+    # The colours that passed the checks of the dataviz skill (configs/viz/results.yaml).
+    assert (config.methods.rrt_connect, config.methods.il, config.methods.il_hybrid) == (
+        "#257de0",
+        "#f47230",
+        "#00b894",
+    )
+    assert (config.stages.check, config.stages.repair, config.stages.fallback) == (
+        "#36c4a0",
+        "#008f73",
+        "#005446",
+    )
+    assert [result.table for result in config.sets][0] == "final_test"
+    assert [step.key for step in config.steps][-1] == "postprocessing"
+    assert {curve.column for curve in config.curves} == set(CURVE_COLUMNS)
+
+
+RESULTS = {
+    "methods": {"rrt_connect": "#257de0", "il": "#f47230", "il_hybrid": "#00b894"},
+    "stages": {"check": "#36c4a0", "repair": "#008f73", "fallback": "#005446"},
+    "sets": [{"table": "final_test", "title": "final test"}],
+    "time_table": "final_test",
+    "steps": [{"key": "search", "label": "search"}],
+    "stage_table": "final_test",
+}
+CURVE = {
+    "name": "candidates",
+    "title": "N",
+    "tables": ["final_test"],
+    "column": "candidates",
+    "label": "N",
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"methods": RESULTS["methods"] | {"il": "orange"}}, "il"),
+        ({"sets": []}, "at least one set"),
+        ({"stages": RESULTS["stages"] | {"repair": "#00785"}}, "repair"),
+        ({"time_table": ""}, "time_table must name"),
+        ({"sets": RESULTS["sets"] * 2}, "sets must name"),
+        ({"curves": [CURVE | {"tables": ["final_test", "final_test"]}]}, "none twice"),
+        ({"steps": [{"key": "a", "label": "a"}, {"key": "a", "label": "b"}]}, "none twice"),
+        ({"curves": [CURVE | {"column": "planner_seed"}]}, "expected one of"),
+        ({"curves": [CURVE | {"tables": []}]}, "at least one table"),
+        ({"curves": [CURVE | {"scale": 0.0}]}, "scale must be positive"),
+        ({"curves": [CURVE | {"name": "Candidates N"}]}, "must be a name"),
+        ({"curves": [CURVE, CURVE]}, "one name"),
+    ],
+)
+def test_invalid_results_figures_are_rejected(changes: dict, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(ResultsFiguresConfig, RESULTS | changes)
+
+
+RUN = "2026-01-01_0000_frames"
+
+
+def methods_animation(**changes: object) -> dict:
+    clip = {
+        "title": "Final test, scene 5",
+        "scene_seed": 5,
+        "frames_runs": {"rrt_connect": RUN, "il": RUN, "il_hybrid": RUN},
+    }
+    values = {
+        "clips": [clip],
+        "panel_width": 480,
+        "title_height": 30,
+        "label_height": 46,
+        "font_size": 16,
+        "background": "#0b0f17",
+        "text_color": "#e6e9ef",
+        "clip_hold": 1.0,
+        "max_megabytes": 8.0,
+        "video_crf": 20,
+        "dither_strength": 3.0,
+        "palette_frames": 10,
+        "palette_count_exponent": 0.5,
+        "palette_outlier_colors": 64,
+        "palette_refinements": 10,
+    }
+    return values | changes
+
+
+def test_animation_of_the_methods_is_read_from_its_config() -> None:
+    config = from_dict(MethodsAnimationConfig, methods_animation())
+
+    (clip,) = config.clips
+    assert clip.scene_seed == 5 and clip.frames_runs.il_hybrid == RUN
+    assert config.panel_width == 480 and config.video_crf == 20
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"clips": []}, "at least one clip"),
+        ({"panel_width": 481}, "even"),
+        ({"font_size": 0}, "at least 1"),
+        ({"background": "black"}, "background"),
+        ({"clip_hold": -1.0}, "clip_hold"),
+        ({"video_crf": 52}, "video_crf"),
+        ({"max_megabytes": 0.0}, "max_megabytes"),
+        ({"palette_outlier_colors": 256}, "palette_outlier_colors"),
+        (
+            {
+                "clips": [
+                    {
+                        "title": " ",
+                        "scene_seed": 5,
+                        "frames_runs": {"rrt_connect": RUN, "il": RUN, "il_hybrid": RUN},
+                    }
+                ]
+            },
+            "title",
+        ),
+        (
+            {
+                "clips": [
+                    {
+                        "title": "t",
+                        "scene_seed": 5,
+                        "frames_runs": {"rrt_connect": "frames", "il": RUN, "il_hybrid": RUN},
+                    }
+                ]
+            },
+            "run folder",
+        ),
+    ],
+)
+def test_animation_of_the_methods_refuses_values_it_cannot_play(
+    changes: dict, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(MethodsAnimationConfig, methods_animation(**changes))
+
+
+def test_figures_of_the_results_and_of_the_training_name_their_runs() -> None:
+    results = ResultFiguresAssetConfig(run=RUN, figures=("success", "candidates"))
+    assert results.figures == ("success", "candidates")
+    training = TrainingCurvesConfig(
+        cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="#8a63d2"
+    )
+    assert training.mse_color == "#8a63d2"
+    for bad in ((), ("success", "success"), ("Success",)):
+        with pytest.raises(ValueError, match="figure"):
+            ResultFiguresAssetConfig(run=RUN, figures=bad)
+    with pytest.raises(ValueError, match="run folder"):
+        ResultFiguresAssetConfig(run="figures", figures=("success",))
+    with pytest.raises(ValueError, match="mse_color"):
+        TrainingCurvesConfig(cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="purple")

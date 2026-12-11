@@ -3,10 +3,11 @@
 # on a quiet machine, after scripts/evaluate.py stores the load of the machine
 # (docs/DECISIONS.md, 2026-12-05).
 # Schema: movefree.config.EvaluationConfig. Paths are relative to configs/.
+# Phase 5 (owner, docs/DECISIONS.md, 2026-12-08): every run measures one setting,
+# a learned method with one model.
 # Run by: python scripts/evaluate.py --config configs/evaluation/ood_size_yaw_final.yaml
-#   --name evaluation_ood_size_yaw_final_rrt_connect
-# One run measures one method on one scene set; every method is run with the
-# same file but for its method and planner entries.
+#   --setting <setting> [--model <model>] --max-load <threshold> --name <name>
+# (--model for the learned methods, which need one; not for RRT-Connect).
 
 method: rrt_connect
 
@@ -43,3 +44,20 @@ goal_tolerance: 1.0e-9
 # Not the step at which the post-processing checked the limits (1 ms) nor a
 # multiple of it, so that the two checks look at different samples.
 trajectory_check_time_step: 0.00037
+
+# The final CVAE of each training seed, its selected epoch (docs/DECISIONS.md,
+# 2026-12-07, "The plan of phase 4").
+models:
+  - {name: s0, training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0}
+  - {name: s1, training_run: runs/2026-12-06_1711_final_cvae_s1_base_s1}
+  - {name: s2, training_run: runs/2026-12-06_1751_final_cvae_s2_base_s2}
+
+# The settings: RRT-Connect with planner seed 0, pure IL and IL-Hybrid with the
+# chosen N = 16 and repair budget of 0.05 s. The other values are those of the
+# planner configs.
+settings:
+  - {name: rrt_connect_p0, method: rrt_connect, planner: planners/rrt_connect.yaml,
+     planner_seed: 0}
+  - {name: il_n16, method: il, planner: planners/il.yaml, candidates: 16}
+  - {name: il_hybrid_n16_b0p05, method: il_hybrid, planner: planners/il_hybrid.yaml,
+     candidates: 16, repair_budget: 0.05}
