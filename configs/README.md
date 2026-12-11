@@ -1,0 +1,43 @@
+# Configs
+
+Every parameter of MoveFree lives in a YAML file here. Each file is loaded into a typed
+dataclass of `movefree.config`, named in its header comment, which rejects unknown or missing keys.
+Paths inside a config are relative to `configs/` unless its header says otherwise.
+
+Status:
+
+- **final**: made, or is read by, a published result, or is the config of a user task.
+- **development record**: kept for now, but its values are not those of the published
+  results.
+
+Configs of development runs are not kept here. Every stored run holds its resolved
+`config.yaml`, and its `git_commit.txt` names the commit with the original files.
+
+| Config | Status | What it holds | Used by |
+|---|---|---|---|
+| `robots/ur5e.yaml` | final | the UR5e: model, joint limits, collision capsules | every script |
+| `collision/checker.yaml` | final | the shared collision checker: 0.01 m margin, segment resolution | every script |
+| `scenes/train.yaml` | final | in-distribution scenes: start, goal and one box on their direct motion | the dataset, the final test |
+| `scenes/ood.yaml` | final | the OOD set "OOD size and yaw": larger, turned boxes | `evaluation/ood_size_yaw_final.yaml` |
+| `scenes/ood_place.yaml` | final | the OOD set "OOD place": the box nearer the start or the goal | `evaluation/ood_place_final.yaml` |
+| `planners/rrt_connect.yaml` | final | RRT-Connect: the expert and the baseline, 5 s limit | `generate_dataset.py`, `evaluate.py`, `replay.py` |
+| `planners/il.yaml` | final | MoveFree-IL: N = 16 candidates, the model | `evaluate.py` |
+| `planners/il_hybrid.yaml` | final | MoveFree-IL-Hybrid: candidates, repair, fallback | `evaluate.py` |
+| `planners/postprocessing.yaml` | final | spline and TOPP-RA timing, the same for every method | every planning script |
+| `datasets/final.yaml` | final | the dataset of the published models: 20,000 training scenes, validation, final test | `generate_dataset.py` |
+| `training/final/*.yaml` | final | the 12 published training runs: CVAE and MSE, seeds 0–2, and the dataset-size ablation | `train.py` |
+| `training/cvae.yaml`, `training/mse.yaml` | development record | the CVAE and the MSE model, every key commented | `train.py` |
+| `evaluation/final_test.yaml` | final | the benchmark on the 1,000 scenes of the final test | `evaluate.py` |
+| `evaluation/ood_size_yaw_final.yaml` | final | the benchmark on "OOD size and yaw" | `evaluate.py` |
+| `evaluation/ood_place_final.yaml` | final | the benchmark on "OOD place" | `evaluate.py` |
+| `evaluation/final_reproduction.yaml` | final | the reproduction check: 50 scenes, every method twice | `evaluate.py` |
+| `analysis/model.yaml` | final | how the paths of a trained model are reported on a dataset split | `evaluate_model.py` |
+| `analysis/inference.yaml` | final | the timing of model inference on the CPU and the GPU | `measure_inference.py` |
+| `report/final.yaml` | final | the runs of the final report, by role | `report_final.py` |
+| `viz/render.yaml` | final | the look of rendered scenes and motions | `replay.py` |
+| `viz/results.yaml` | final | the result figures | `plot_results.py` |
+| `viz/readme_assets.yaml` | final | the runs that the README figures and animation are made from | `make_readme_assets.py` |
+
+The tests check the final configs against the published runs: `tests/unit/config/` loads every
+config, and `tests/integration/test_final_training_configs.py` compares `training/final/*.yaml`
+with the stored training runs.

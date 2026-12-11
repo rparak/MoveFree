@@ -27,7 +27,7 @@ without stored runs; ``scripts/report_final.py`` reads the runs.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -250,19 +250,60 @@ def same_stored(first: StoredQuery, repeat: StoredQuery) -> bool:
     )
 
 
+def same_bits(first: np.ndarray | None, repeat: np.ndarray | None) -> bool:
+    """Whether two arrays are the same bit for bit: dtype, shape and bytes; or both missing.
+
+    Stricter than ``np.array_equal``, which takes ``-0.0`` for ``0.0`` and
+    compares values across dtypes.
+    """
+    if first is None or repeat is None:
+        return first is None and repeat is None
+    return (
+        first.dtype == repeat.dtype
+        and first.shape == repeat.shape
+        and first.tobytes() == repeat.tobytes()
+    )
+
+
+def same_stored_bits(first: StoredQuery, repeat: StoredQuery) -> bool:
+    """Whether two stored queries have the same path and timed trajectory, bit for bit.
+
+    Every array of the path and of the trajectory must pass ``same_bits``,
+    and the time scales must have the same bits.
+    """
+    if not same_bits(first.path, repeat.path):
+        return False
+    if first.trajectory is None or repeat.trajectory is None:
+        return first.trajectory is None and repeat.trajectory is None
+    one, other = first.trajectory, repeat.trajectory
+    pairs = (
+        (one.spline.parameters, other.spline.parameters),
+        (one.spline.knots, other.spline.knots),
+        (one.gridpoints, other.gridpoints),
+        (one.path_velocities, other.path_velocities),
+    )
+    if np.float64(one.time_scale).tobytes() != np.float64(other.time_scale).tobytes():
+        return False
+    return all(same_bits(np.asarray(a), np.asarray(b)) for a, b in pairs)
+
+
 def reproduction(
     first: Sequence[Mapping[str, Any]],
     repeat: Sequence[Mapping[str, Any]],
     first_paths: Mapping[int, StoredQuery],
     repeat_paths: Mapping[int, StoredQuery],
+    same: Callable[[StoredQuery, StoredQuery], bool] = same_stored,
 ) -> dict[str, Any]:
-    """C5 (b) for one method: a run and its repeat from the same commit.
+    """C5 (b) for one method: a run and its repeat.
 
     Args:
         first: The query records of the first run (``queries.jsonl``).
         repeat: Those of the repeat.
         first_paths: The stored paths of the first run, by scene seed.
         repeat_paths: Those of the repeat.
+        same: Whether two stored queries count as the same path:
+            ``same_stored`` (equal values, the check of the final report) or
+            ``same_stored_bits`` (the same bits).
 
     Returns:
         The queries compared, those whose verdicts differ, those cut by the
@@ -289,7 +330,7 @@ def reproduction(
                 verdicts.append(seed)
             if one["clock_cut"] or other["clock_cut"]:
                 cut.append(seed)
-            elif not same_stored(first_paths[seed], repeat_paths[seed]):
+            elif not same(first_paths[seed], repeat_paths[seed]):
                 paths.append(seed)
     except KeyError as err:
         raise ReportError(f"a record of a reproduction run has no {err}") from err

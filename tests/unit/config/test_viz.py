@@ -77,11 +77,6 @@ def test_valid_render_config_is_loaded(render_config_data: Callable[[], dict]) -
         (("palette", "background"), "white", "background: expected a colour of the form #rrggbb"),
         (("palette", "obstacle"), "#12345", "obstacle: expected a colour of the form #rrggbb"),
         (("palette", "ghost_opacity"), 1.2, "ghost_opacity must lie within [0, 1]"),
-        (("palette", "direct_path"), "yellow", "direct_path: expected a colour"),
-        (("palette", "direct_ghost_opacity"), -0.1, "direct_ghost_opacity must lie within"),
-        (("palette", "direct_obstacle_opacity"), 1.1, "direct_obstacle_opacity must lie within"),
-        (("overlay", "direct_path_radius"), 0.0, "direct_path_radius must be positive"),
-        (("overlay", "direct_path_dash"), -0.01, "direct_path_dash must be positive"),
         (("palette", "path"), "green", "path: expected a colour of the form #rrggbb"),
         (("palette", "floor_alternate"), "#55", "floor_alternate: expected a colour"),
         (("floor", "tile_size"), 0.0, "tile_size must be positive"),
@@ -143,8 +138,6 @@ def test_readme_assets_config_names_run_folders(repo_root: Path) -> None:
 
     assert config.survey_plots.train_run.endswith("_survey_train")
     assert config.survey_plots.ood_run.endswith("_survey_ood")
-    # The animation and the figure of the direct motion show the same scene.
-    assert config.motion.scene_seed == config.direct_path.scene_seed
 
 
 @pytest.mark.parametrize(
@@ -154,7 +147,6 @@ def test_run_that_is_not_a_run_folder_name_is_rejected(run: str) -> None:
     data = {
         "survey_plots": {"train_run": run, "ood_run": "2026-11-30_2031_survey_ood"},
         "motion": None,
-        "direct_path": None,
     }
 
     with pytest.raises(ConfigError, match="train_run must be the name of a run folder"):
@@ -176,27 +168,7 @@ def motion_gif(**changes: object) -> dict:
         "palette_outlier_colors": 64,
         "palette_refinements": 10,
     }
-    return {"survey_plots": surveys, "motion": motion | changes, "direct_path": None}
-
-
-def test_direct_path_figure_of_the_readme_names_a_run_and_a_scene() -> None:
-    data = motion_gif() | {
-        "direct_path": {"run": "2026-12-01_1728_direct_path_train", "scene_seed": 8}
-    }
-
-    config = from_dict(ReadmeAssetsConfig, data)
-
-    assert config.direct_path.run == "2026-12-01_1728_direct_path_train"
-    assert config.direct_path.scene_seed == 8
-    for figure, message in (
-        ({"run": "direct_path", "scene_seed": 8}, "run must be the name of a run folder"),
-        (
-            {"run": "2026-12-01_1728_direct_path_train", "scene_seed": -1},
-            "scene_seed must not be negative",
-        ),
-    ):
-        with pytest.raises(ConfigError, match=message):
-            from_dict(ReadmeAssetsConfig, motion_gif() | {"direct_path": figure})
+    return {"survey_plots": surveys, "motion": motion | changes}
 
 
 def test_motion_of_the_readme_names_a_run_a_scene_and_the_size_of_the_animation() -> None:

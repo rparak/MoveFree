@@ -21,13 +21,10 @@ from movefree.scenes import FLOOR_GEOM_NAME, Obstacle, Scene, obstacle_geom_name
 from movefree.viz import (
     CameraPose,
     DirectionMarks,
-    GhostOverlay,
     PathOverlay,
     SceneRenderer,
     build_visual_model,
     camera_axes,
-    direct_ghost,
-    direct_path_overlay,
     path_color,
     planned_path_overlay,
     raw_path_overlay,
@@ -310,75 +307,6 @@ def test_ghost_is_the_robot_at_another_configuration_in_one_tint(
     assert renderer.data.site("tcp").xpos == pytest.approx([math.cos(-0.5), math.sin(-0.5), 0.5])
 
 
-def test_more_ghosts_are_drawn_each_in_its_own_tint(
-    renderer: SceneRenderer, render: RenderConfig
-) -> None:
-    scene = scene_of(renderer)
-    before = scene.ngeom + BOX_EDGES
-    half_way = np.array([0.0, 0.1, 0.0])
-
-    renderer.decorate(
-        scene, ghost=np.array(SCENE.q_goal), more_ghosts=[direct_ghost(render, half_way)]
-    )
-
-    # The ghost at the goal first, then the other one: the arm once more.
-    assert scene.ngeom == before + 2 * ARM_GEOMS
-    link_3 = renderer.model.geom("link_3_geom").id
-    positions = []
-    for first, tint in ((before, [*hex_to_rgb(GHOST), 0.34]), (before + ARM_GEOMS, None)):
-        for index in range(first, first + ARM_GEOMS):
-            geom = scene.geoms[index]
-            # The muted yellow of the direct motion, fainter than the ghost at the goal.
-            expected = tint or [*hex_to_rgb("#e6c86e"), 0.22]
-            assert geom.rgba.tolist() == pytest.approx(expected, abs=1e-6)
-            assert geom.transparent == 1 and geom.castshadow == 0
-            if geom.objid == link_3:
-                positions.append(geom.pos.copy())
-    # Two robots at two configurations.
-    assert np.linalg.norm(positions[0] - positions[1]) > 0.2
-    with pytest.raises(ValueError, match="opacity must lie within"):
-        GhostOverlay(configuration=half_way, color="#ffffff", opacity=1.5)
-    with pytest.raises(ValueError, match="expected a colour"):
-        GhostOverlay(configuration=half_way, color="yellow", opacity=0.5)
-
-
-def test_direct_motion_is_a_thin_dashed_line_with_one_mark(
-    renderer: SceneRenderer, render: RenderConfig
-) -> None:
-    # A straight line of 0.3 m, sampled every millimeter.
-    line = np.column_stack([np.linspace(0.0, 0.3, 301), np.zeros(301), np.ones(301)])
-    mark = np.array([0.1, 0.0, 1.0])
-    scene = scene_of(renderer)
-    before = scene.ngeom + BOX_EDGES
-
-    overlay = direct_path_overlay(render, line, mark)
-    renderer.decorate(scene, overlays=[overlay])
-
-    assert (overlay.color, overlay.radius, overlay.dash_length) == ("#e6c86e", 0.003, 0.03)
-    assert overlay.direction is None
-    added = [scene.geoms[index] for index in range(before, scene.ngeom)]
-    pieces, markers = added[:-1], added[-1:]
-    # One marker, at the mark, in the colour of the line.
-    assert markers[0].type == mujoco.mjtGeom.mjGEOM_SPHERE
-    assert markers[0].pos.tolist() == pytest.approx(mark.tolist())
-    assert markers[0].rgba.tolist() == pytest.approx([*hex_to_rgb("#e6c86e"), 1.0], abs=1e-6)
-    # A solid line of the same positions is thinned to pieces of about its radius, 3 mm.
-    solid = scene_of(renderer)
-    renderer.decorate(solid, overlays=[dataclasses.replace(overlay, dash_length=None)])
-    solid_pieces = solid.ngeom - before - 1
-    assert 75 <= solid_pieces <= 100
-    # Dashed, every second stretch of 3 cm is left out: half of the pieces are drawn,
-    # in five dashes with four gaps between them. Opaque, like every line.
-    assert all(piece.type == mujoco.mjtGeom.mjGEOM_CAPSULE for piece in pieces)
-    assert all(piece.transparent == 0 and piece.camdist == 0.0 for piece in added)
-    assert abs(len(pieces) - solid_pieces / 2) <= 2
-    along = np.sort([piece.pos[0] for piece in pieces])
-    assert np.all(np.floor(along / 0.03) % 2 == 0)
-    assert np.sum(np.diff(along) > 0.02) == 4
-    with pytest.raises(ValueError, match="dash_length must be positive"):
-        dataclasses.replace(overlay, dash_length=0.0)
-
-
 def test_path_is_a_line_of_capsules_with_a_marker_per_waypoint(
     renderer: SceneRenderer, render: RenderConfig
 ) -> None:
@@ -409,6 +337,8 @@ def test_path_is_a_line_of_capsules_with_a_marker_per_waypoint(
     assert all(geom.castshadow == 0 for geom in added)
     assert all(geom.emission == pytest.approx(0.3) for geom in added)
     assert all(geom.category == mujoco.mjtCatBit.mjCAT_DECOR for geom in added)
+    # Opaque, whatever an earlier geom in the same slot left behind.
+    assert all(geom.transparent == 0 and geom.camdist == 0.0 for geom in added)
 
 
 def test_direction_of_a_path_is_marked_at_its_start_its_goal_and_in_between(

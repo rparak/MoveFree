@@ -70,14 +70,6 @@ palette:
   path: "#8fe3a0"
   waypoint: "#55cc85"
   raw_path: "#8a96a8"
-  # Only with scripts/replay.py --direct-path, a diagnostic of the scene
-  # generator: the straight joint-space motion from the start to the goal as a
-  # dashed line, the mark on it where the box was placed, and a faint robot at
-  # that configuration, all in one muted yellow.
-  direct_path: "#e6c86e"
-  direct_ghost_opacity: 0.22
-  # The mark lies inside the box, so the box is see-through in this mode.
-  direct_obstacle_opacity: 0.45
   # Only with overlay.color_path_by_class: the path in the colour of its
   # homotopy label. The four colours pass the checks for neighbours in this
   # order on a dark surface (lightness band, chroma, separation under simulated
@@ -114,8 +106,6 @@ overlay:
   arrow_length: 0.16
   arrow_radius: 0.016
   obstacle_edge_radius: 0.0035
-  direct_path_radius: 0.003
-  direct_path_dash: 0.03
 
 # A timed trajectory is played in real time. A path without one (its
 # post-processing failed) is played back at a constant speed along its straight

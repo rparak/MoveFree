@@ -172,15 +172,11 @@ python scripts/replay.py --mode window --scene-seeds 8 --planner-seed 0     # Li
 
 **macOS needs `mjpython` for the window.** The MuJoCo viewer must run on the main thread there, which the `mjpython` launcher arranges; it is installed together with `mujoco` into the same environment as `python` and takes the same arguments. With plain `python` the window mode stops with an error that says so. The offscreen modes (`image`, `frames`) and everything else run with plain `python` on both systems.
 
-The motion that is played is the timed trajectory, in real time; a path without one is played at a constant joint-space speed along its straight segments, which is not a timed trajectory. Camera, lights, colours and the frame rate are set in `configs/viz/render.yaml`; `--frames-per-second` sets the frame rate for one run. Further options: `--direct-path` draws the straight joint-space motion on which the generator placed the box and reports where the box lies from it, a check of the scene generator; `--survey-run` writes still images of scenes of a finished scene survey into the folder of that survey; `--evaluation-run runs/<evaluation run>` draws the path and the timed trajectory that a run of `scripts/evaluate.py` stored for a scene, with the method, the model and the planner seed of that run, instead of planning again:
+The motion that is played is the timed trajectory, in real time; a path without one is played at a constant joint-space speed along its straight segments, which is not a timed trajectory. Camera, lights, colours and the frame rate are set in `configs/viz/render.yaml`; `--frames-per-second` sets the frame rate for one run. `--evaluation-run runs/<evaluation run>` draws the path and the timed trajectory that a run of `scripts/evaluate.py` stored for a scene, with the method, the model and the planner seed of that run, instead of planning again:
 
 ```bash
 python scripts/replay.py --mode frames --name frames_evaluated --evaluation-run runs/<evaluation run> --scene-seeds 121005
 ```
-
-![Training scene 8 with the straight joint-space motion from the start to the goal as a dashed line, and a faint robot on it that reaches into the see-through box](docs/assets/direct_path.png)
-
-`--direct-path` on training scene 8, the scene of the animation above. Every scene is built around its direct motion: the generator places the box on the tool position of the configuration q(s) at a fraction s of the straight joint-space motion from the start to the goal. The dashed line is the tool path of that motion, the mark on it the tool position at q(s), here half way (s = 0.5), and the faint yellow robot stands at q(s). The box is drawn see-through in this mode. Measured from the finished scene: that tool position lies inside the box, at 0.22, 0.37 and −0.45 of its half extents from its center along thickness, width and height, and the robot at q(s) collides with the box, so the direct motion is blocked and the planner has to find a way around.
 
 ## Generate a dataset
 

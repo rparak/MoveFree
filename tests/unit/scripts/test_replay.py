@@ -17,7 +17,7 @@ from movefree.config import RenderConfig, from_dict
 from movefree.optim import PathSpline, PostProcessStatus, Trajectory
 from movefree.planning import PlanResult, PlanStatus
 from movefree.scenes import Obstacle, Scene
-from movefree.viz import DirectMotion, DisplayPath, PlannedScene
+from movefree.viz import DisplayPath, PlannedScene
 
 SCENE = Scene(
     q_start=(0.0, 0.0),
@@ -61,16 +61,6 @@ NOT_TIMED = dataclasses.replace(
     postprocessing=PostProcessStatus.NOT_TIMED,
     spline_positions=SPLINE_POSITIONS,
     spline_passages=(Passage.OVER,),
-)
-DIRECT = DirectMotion(
-    path_fraction=0.5,
-    configuration=np.array([0.5, 1.0]),
-    tool_positions=np.array([[0.0, 0.0, 1.0], [0.5, 0.0, 0.6], [1.0, 0.0, 1.0]]),
-    tool_position=np.array([0.5, 0.0, 0.6]),
-    box_offset=np.array([0.0, 0.0, -0.1]),
-    offset_in_box=np.array([0.0, 0.0, 2.0 / 3.0]),
-    tool_inside_box=True,
-    box_distance=-0.04,
 )
 UNSOLVED = PlannedScene(SCENE, 3, PlanStatus.ITERATION_LIMIT, 500, None, None)
 
@@ -129,18 +119,30 @@ def test_camera_keeps_the_start_the_goal_and_the_whole_motion_in_the_picture(
     assert {tuple(q.tolist()) for q in unsolved} == {(0.0, 0.0), (1.0, 2.0)}
 
 
+def test_drawing_of_a_scene_holds_its_paths_and_what_the_camera_keeps_in_the_picture(
+    script: ModuleType, render: RenderConfig
+) -> None:
+    plain = script.drawing_of(SOLVED, render, with_raw_path=False)
+    with_raw = script.drawing_of(SOLVED, render, with_raw_path=True)
+
+    assert [overlay.color for overlay in plain.overlays] == ["#8fe3a0"]
+    # The raw path first, so that the planned one is drawn over it.
+    assert [overlay.color for overlay in with_raw.overlays] == ["#8a96a8", "#8fe3a0"]
+    for drawing in (plain, with_raw):
+        assert np.array_equal(
+            np.array(drawing.shown), np.array(script.shown_configurations(SOLVED, render))
+        )
+    assert script.drawing_of(UNSOLVED, render, with_raw_path=True).overlays == []
+
+
 class RecordingRenderer:
     """Stands in for a renderer: remembers what it was asked to draw."""
 
     def __init__(self) -> None:
         self.drawn: list[tuple[list[float], list[float], list]] = []
-        self.more_ghosts: list[list] = []
 
-    def render(
-        self, q: np.ndarray, ghost: np.ndarray, overlays: list, more_ghosts: list = ()
-    ) -> str:
+    def render(self, q: np.ndarray, ghost: np.ndarray, overlays: list) -> str:
         self.drawn.append((q.tolist(), ghost.tolist(), list(overlays)))
-        self.more_ghosts.append(list(more_ghosts))
         return f"image {len(self.drawn)}"
 
 
@@ -169,107 +171,6 @@ def test_motion_runs_from_the_start_to_the_goal_with_the_ghost_at_the_goal(
     assert (robots[0], robots[-1]) == ([0.0, 0.0], [1.0, 2.0])
     assert all(ghost == [1.0, 2.0] for _, ghost, _ in renderer.drawn)
     assert all(overlays == ["path"] for _, _, overlays in renderer.drawn)
-
-
-def test_direct_motion_is_drawn_as_a_dashed_line_with_a_mark_and_a_faint_robot(
-    script: ModuleType, render: RenderConfig
-) -> None:
-    line, ghost = script.direct_overlays(DIRECT, render)
-
-    assert np.array_equal(line.tool_positions, DIRECT.tool_positions)
-    # One mark: the tool position at q(s).
-    assert line.waypoints.tolist() == [[0.5, 0.0, 0.6]]
-    assert line.dash_length == 0.03 and line.color == "#e6c86e"
-    # The robot at q(s), fainter than the ghost at the goal.
-    assert ghost.configuration.tolist() == [0.5, 1.0]
-    assert (ghost.color, ghost.opacity) == ("#e6c86e", 0.22)
-    assert ghost.opacity < render.palette.ghost_opacity
-
-
-def test_robot_on_the_direct_motion_is_drawn_in_every_image_and_kept_in_the_picture(
-    script: ModuleType, render: RenderConfig
-) -> None:
-    renderer = RecordingRenderer()
-
-    script.still_image(renderer, SOLVED, ["path"], ["robot at q(s)"])
-    list(script.motion_images(renderer, SOLVED, render, ["path"], ["robot at q(s)"]))
-
-    assert all(ghosts == ["robot at q(s)"] for ghosts in renderer.more_ghosts)
-    # Without the option nothing more is drawn.
-    plain = RecordingRenderer()
-    script.still_image(plain, SOLVED, ["path"])
-    assert plain.more_ghosts == [[]]
-    shown = script.shown_configurations(SOLVED, render, DIRECT)
-    assert [0.5, 1.0] in [q.tolist() for q in shown]
-    assert len(shown) == len(script.shown_configurations(SOLVED, render)) + 1
-
-
-def test_report_of_the_direct_motion_says_where_the_box_lies_and_whether_it_is_hit(
-    script: ModuleType,
-) -> None:
-    report = script.direct_report(DIRECT, 0.7)
-
-    assert report == {
-        "s": 0.5,
-        "tool_position": [0.5, 0.0, 0.6],
-        "box_center_from_tool_position": [0.0, 0.0, -0.1],
-        "tool_position_in_box": [0.0, 0.0, 2.0 / 3.0],
-        "tool_position_inside_box": True,
-        "tool_position_within_center_offset": True,
-        "robot_to_box_distance": -0.04,
-        "robot_collides_with_box": True,
-    }
-    assert json.loads(json.dumps(report)) == report
-    # The tool position is two thirds of a half extent from the center: too far for a
-    # scene config that allows half.
-    assert script.direct_report(DIRECT, 0.5)["tool_position_within_center_offset"] is False
-    # Touching counts as a collision, a gap does not.
-    assert dataclasses.replace(DIRECT, box_distance=0.0).collides
-    assert not dataclasses.replace(DIRECT, box_distance=0.001).collides
-
-
-def test_log_line_of_the_direct_motion_shouts_what_the_generator_rules_out(
-    script: ModuleType,
-) -> None:
-    fine = script.direct_message(7, DIRECT, 0.7)
-    too_far = script.direct_message(7, DIRECT, 0.5)
-    outside = dataclasses.replace(
-        DIRECT, offset_in_box=np.array([0.0, 1.5, 0.0]), tool_inside_box=False, box_distance=0.012
-    )
-
-    assert fine == (
-        "scene 7: direct path: s = 0.500; box centre from the tool position at q(s): "
-        "[+0.0000, +0.0000, -0.1000] m; tool position in the box, as fractions of the half "
-        "extents along thickness, width, height: [+0.000, +0.000, +0.667] (inside the box, "
-        "within the configured offset of 0.7); robot at q(s) to the box: -0.0400 m (collision)"
-    )
-    assert "(inside the box, BEYOND the configured offset of 0.5)" in too_far
-    assert too_far.endswith("(collision)")
-    wrong = script.direct_message(7, outside, 0.5)
-    assert "[+0.000, +1.500, +0.000] (OUTSIDE the box)" in wrong
-    assert wrong.endswith("robot at q(s) to the box: +0.0120 m (NO COLLISION at q(s))")
-    # Nothing in capitals where nothing is wrong.
-    assert not any(word in fine for word in ("OUTSIDE", "BEYOND", "NO COLLISION"))
-
-
-def test_drawing_of_a_scene_holds_the_direct_motion_only_when_it_is_asked_for(
-    script: ModuleType, render: RenderConfig
-) -> None:
-    plain = script.drawing_of(SOLVED, render, with_raw_path=False, direct=None)
-    drawing = script.drawing_of(SOLVED, render, with_raw_path=True, direct=DIRECT)
-
-    assert len(plain.overlays) == 1 and plain.more_ghosts == []
-    assert plain.overlays[0].dash_length is None
-    # The dashed line first, then the raw and the planned path, which are drawn over it.
-    assert [overlay.dash_length for overlay in drawing.overlays] == [0.03, None, None]
-    assert [overlay.color for overlay in drawing.overlays] == ["#e6c86e", "#8a96a8", "#8fe3a0"]
-    assert drawing.overlays[0].waypoints.tolist() == [[0.5, 0.0, 0.6]]
-    (ghost,) = drawing.more_ghosts
-    assert ghost.configuration.tolist() == [0.5, 1.0]
-    # The camera keeps the robot at q(s) in the picture.
-    assert [0.5, 1.0] in [q.tolist() for q in drawing.shown]
-    assert [0.5, 1.0] not in [q.tolist() for q in plain.shown]
-    assert len(drawing.shown) == len(plain.shown) + 1
 
 
 def test_raw_path_is_drawn_first_and_only_when_asked(
@@ -396,17 +297,6 @@ def test_outcome_of_an_unsolved_scene_has_no_paths(script: ModuleType) -> None:
     [
         (("--mode", "image", "--name", "x", "--frames-per-second", "20"), "belongs to a motion"),
         (("--mode", "frames", "--name", "x", "--frames-per-second", "0"), "must be at least 1"),
-        (("--mode", "frames", "--survey-run", "runs/s"), "use it with the image mode"),
-        (("--mode", "image", "--survey-run", "runs/s", "--name", "x"), "cannot be combined"),
-        (
-            ("--mode", "image", "--survey-run", "runs/s", "--scenes", "ood.yaml"),
-            "cannot be combined with --name, --scenes",
-        ),
-        (
-            ("--mode", "image", "--survey-run", "runs/s", "--planner", "p.yaml"),
-            "cannot be combined with --name, --planner",
-        ),
-        (("--mode", "image", "--survey-run", "runs/s", "--class-colors"), "takes plain images"),
         (("--mode", "image"), "writes a run and needs --name"),
         (("--mode", "frames", "--name", "x", "--evaluation-run", "runs/e"), "cannot be combined"),
     ],
@@ -420,12 +310,11 @@ def test_options_that_do_not_fit_together_are_refused(
         script._check_arguments(args)
 
 
-def test_frame_rate_and_survey_run_are_accepted_where_they_belong(script: ModuleType) -> None:
+def test_frame_rate_is_accepted_where_it_belongs(script: ModuleType) -> None:
     seeds = ("--scene-seeds", "0", "--planner-seed", "0")
     for arguments in (
         ("--mode", "frames", "--name", "x", "--frames-per-second", "20"),
         ("--mode", "window", "--frames-per-second", "20"),
-        ("--mode", "image", "--survey-run", "runs/s", "--raw-path"),
     ):
         script._check_arguments(script._parse_arguments([*arguments, *seeds]))
 
@@ -435,10 +324,8 @@ def test_frame_rate_and_survey_run_are_accepted_where_they_belong(script: Module
     [
         (("--mode", "window"), "not the window mode"),
         (("--mode", "frames", "--name", "x", "--raw-path"), "with --raw-path"),
-        (("--mode", "frames", "--name", "x", "--direct-path"), "with --direct-path"),
         (("--mode", "image", "--name", "x", "--scenes", "ood.yaml"), "with --scenes"),
         (("--mode", "image", "--name", "x", "--postprocessing", "p.yaml"), "--postprocessing"),
-        (("--mode", "image", "--survey-run", "runs/s"), "--survey-run"),
     ],
 )
 def test_evaluation_run_draws_what_it_stored_with_its_own_configs(

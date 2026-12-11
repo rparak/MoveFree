@@ -11,8 +11,7 @@ Drawing uses the classic MuJoCo renderer: ``mujoco.Renderer`` offscreen and
 is not part of the model is appended to such a scene by ``SceneRenderer.decorate``:
 
 * the ghost, by ``mujoco.mjv_addGeoms`` from a second ``MjData`` that holds the
-  goal configuration, recoloured to one see-through tint; more robots can be
-  drawn the same way, each in a tint of its own (``GhostOverlay``);
+  goal configuration, recoloured to one see-through tint;
 * a path, as capsules between neighbouring tool positions
   (``mujoco.mjv_connector``) and a sphere per waypoint (``mujoco.mjv_initGeom``);
 * the direction of a path: a ring around its start, a filled marker at its
@@ -78,8 +77,6 @@ _SPACE = 3
 _LINE_ENDS = 2
 # Straight pieces that the ring at the start of a path is made of.
 _RING_SEGMENTS = 32
-# A dashed line repeats after a dash and a gap of the same length.
-_DASH_PERIOD = 2
 # Geoms of the direction marks: the ring, the marker at the goal and the arrow.
 _MARK_GEOMS = _RING_SEGMENTS + 2
 # The corners of a box, as signs along its three axes.
@@ -154,8 +151,6 @@ class PathOverlay:
         waypoint_radius: Radius of a waypoint marker [m].
         direction: Marks of the direction of travel, or ``None`` for a line
             without them.
-        dash_length: Length of a dash and of the gap after it [m], or
-            ``None`` for a solid line.
     """
 
     tool_positions: np.ndarray
@@ -165,11 +160,8 @@ class PathOverlay:
     waypoint_color: str
     waypoint_radius: float
     direction: DirectionMarks | None = None
-    dash_length: float | None = None
 
     def __post_init__(self) -> None:
-        if self.dash_length is not None and not self.dash_length > 0.0:
-            raise ValueError(f"dash_length must be positive, got {self.dash_length}")
         for name in ("tool_positions", "waypoints"):
             positions = getattr(self, name)
             if positions.ndim != _POSITIONS_NDIM or positions.shape[1] != _SPACE:
@@ -180,26 +172,6 @@ class PathOverlay:
         hex_to_rgb(self.waypoint_color)
         if not (self.radius > 0.0 and self.waypoint_radius > 0.0):
             raise ValueError("radius and waypoint_radius must be positive")
-
-
-@dataclass(frozen=True, eq=False)
-class GhostOverlay:
-    """A see-through robot that is drawn into a scene besides the ghost at the goal.
-
-    Attributes:
-        configuration: Configuration of the robot, one angle per joint [rad].
-        color: Its one tint as ``#rrggbb``.
-        opacity: Its opacity, within [0, 1].
-    """
-
-    configuration: np.ndarray
-    color: str
-    opacity: float
-
-    def __post_init__(self) -> None:
-        hex_to_rgb(self.color)
-        if not 0.0 <= self.opacity <= 1.0:
-            raise ValueError(f"opacity must lie within [0, 1], got {self.opacity}")
 
 
 def path_color(render: RenderConfig, passage: Passage | None) -> str:
@@ -274,48 +246,6 @@ def raw_path_overlay(render: RenderConfig, tool_positions: np.ndarray) -> PathOv
         radius=render.overlay.raw_path_radius,
         waypoint_color=render.palette.raw_path,
         waypoint_radius=render.overlay.waypoint_radius,
-    )
-
-
-def direct_path_overlay(
-    render: RenderConfig, tool_positions: np.ndarray, mark: np.ndarray
-) -> PathOverlay:
-    """The overlay of the straight joint-space motion: a thin dashed line with one mark.
-
-    Args:
-        render: Render config.
-        tool_positions: Dense tool positions along the motion, from the start
-            to the goal, shape ``(n, 3)`` [m].
-        mark: The tool position on the motion that is marked, shape ``(3,)`` [m].
-
-    Returns:
-        The overlay.
-    """
-    return PathOverlay(
-        tool_positions=np.asarray(tool_positions, dtype=float),
-        waypoints=np.asarray(mark, dtype=float)[None, :],
-        color=render.palette.direct_path,
-        radius=render.overlay.direct_path_radius,
-        waypoint_color=render.palette.direct_path,
-        waypoint_radius=render.overlay.waypoint_radius,
-        dash_length=render.overlay.direct_path_dash,
-    )
-
-
-def direct_ghost(render: RenderConfig, configuration: np.ndarray) -> GhostOverlay:
-    """The faint robot on the straight joint-space motion, in the colour of its line.
-
-    Args:
-        render: Render config.
-        configuration: Configuration of the robot [rad].
-
-    Returns:
-        The ghost.
-    """
-    return GhostOverlay(
-        configuration=np.asarray(configuration, dtype=float),
-        color=render.palette.direct_path,
-        opacity=render.palette.direct_ghost_opacity,
     )
 
 
@@ -587,7 +517,6 @@ class SceneRenderer:
         ghost: np.ndarray | None = None,
         overlays: Sequence[PathOverlay] = (),
         camera: mujoco.MjvCamera | None = None,
-        more_ghosts: Sequence[GhostOverlay] = (),
     ) -> None:
         """Appends the edges of the box, the ghost and paths to a scene that MuJoCo draws.
 
@@ -609,14 +538,13 @@ class SceneRenderer:
             overlays: Paths to draw.
             camera: The free camera that the scene is seen from, or ``None``
                 for the camera of this renderer (``camera()``).
-            more_ghosts: Further see-through robots, each in its own tint.
 
         Raises:
             ValueError: If the scene has no room for the geoms, or the
                 configuration of a ghost has the wrong shape or a value that
                 is not finite.
         """
-        self._decorate(scene, ghost, overlays, camera, more_ghosts, edges=True)
+        self._decorate(scene, ghost, overlays, camera, edges=True)
 
     def _decorate(
         self,
@@ -624,18 +552,15 @@ class SceneRenderer:
         ghost: np.ndarray | None,
         overlays: Sequence[PathOverlay],
         camera: mujoco.MjvCamera | None,
-        more_ghosts: Sequence[GhostOverlay],
         *,
         edges: bool,
     ) -> None:
-        """Appends ghosts and paths to a scene and, if asked, the edges of the box."""
+        """Appends the ghost and paths to a scene and, if asked, the edges of the box."""
         if edges:
             self._add_obstacle_edges(scene, _eye(camera if camera is not None else self.camera()))
         palette = self._render.palette
         if ghost is not None:
             self._add_ghost(scene, ghost, palette.ghost, palette.ghost_opacity)
-        for other in more_ghosts:
-            self._add_ghost(scene, other.configuration, other.color, other.opacity)
         for overlay in overlays:
             self._add_path(scene, overlay)
 
@@ -644,7 +569,6 @@ class SceneRenderer:
         q: np.ndarray,
         ghost: np.ndarray | None = None,
         overlays: Sequence[PathOverlay] = (),
-        more_ghosts: Sequence[GhostOverlay] = (),
     ) -> np.ndarray:
         """Draws the scene offscreen.
 
@@ -652,7 +576,6 @@ class SceneRenderer:
             q: Configuration of the robot [rad].
             ghost: Configuration of the see-through robot [rad], or ``None``.
             overlays: Paths to draw.
-            more_ghosts: Further see-through robots, each in its own tint.
 
         Returns:
             The image, shape ``(height, width, 3)``, 8 bits per channel.
@@ -669,9 +592,9 @@ class SceneRenderer:
             # The first image of a renderer differs visibly from all later ones of the
             # same scene (seen with MuJoCo 4.0.1, in most pixels of the textured floor),
             # so one image is drawn and dropped.
-            self._draw(None, (), (), edges=False)
-        picture = self._draw(ghost, overlays, more_ghosts, edges=True)
-        if (ghost is not None or more_ghosts) and self._obstacles:
+            self._draw(None, (), edges=False)
+        picture = self._draw(ghost, overlays, edges=True)
+        if ghost is not None and self._obstacles:
             # The scene of the last pass is still that of the renderer: which geom is
             # nearest to the camera in every pixel. There a ghost counts as solid.
             self._renderer.enable_segmentation_rendering()
@@ -685,7 +608,7 @@ class SceneRenderer:
             # Behind a ghost an edge would shine through and read as lying in front of it:
             # where a ghost is nearest, the picture without the edges is taken. Everywhere
             # else the edges keep their smoothed rims.
-            without_edges = self._draw(ghost, overlays, more_ghosts, edges=False)
+            without_edges = self._draw(ghost, overlays, edges=False)
             picture = np.where(is_ghost[..., None], without_edges, picture)
         # The average of every block of factor by factor pixels.
         blocks = picture.reshape(image.height, factor, image.width, factor, picture.shape[2])
@@ -695,13 +618,12 @@ class SceneRenderer:
         self,
         ghost: np.ndarray | None,
         overlays: Sequence[PathOverlay],
-        more_ghosts: Sequence[GhostOverlay],
         *,
         edges: bool,
     ) -> np.ndarray:
         """One pass of the offscreen renderer, with or without the edges of the box."""
         self._renderer.update_scene(self._data, self.camera(), self._option)
-        self._decorate(self._renderer.scene, ghost, overlays, None, more_ghosts, edges=edges)
+        self._decorate(self._renderer.scene, ghost, overlays, None, edges=edges)
         return self._renderer.render()
 
     def _place(self, data: mujoco.MjData, q: np.ndarray) -> None:
@@ -796,12 +718,6 @@ class SceneRenderer:
         line = _thinned(overlay.tool_positions, overlay.radius)
         marks = overlay.direction if len(line) else None
         pieces = list(zip(line[:-1], line[1:], strict=True))
-        if overlay.dash_length is not None and pieces:
-            # A piece belongs to a dash or to a gap by where its middle lies along the line.
-            lengths = np.linalg.norm(np.diff(line, axis=0), axis=1)
-            middles = np.cumsum(lengths) - lengths / 2.0
-            in_dash = np.floor(middles / overlay.dash_length) % _DASH_PERIOD == 0
-            pieces = [piece for piece, drawn in zip(pieces, in_dash, strict=True) if drawn]
         needed = len(pieces) + len(overlay.waypoints) + (_MARK_GEOMS if marks is not None else 0)
         if scene.ngeom + needed > scene.maxgeom:
             raise ValueError(

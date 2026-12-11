@@ -14,7 +14,9 @@ from movefree.bench.report import (
     ReportError,
     Successes,
     reproduction,
+    same_bits,
     same_stored,
+    same_stored_bits,
     successes_of,
     trace_run,
     verdict_c1,
@@ -192,6 +194,71 @@ def test_reproduction_needs_the_same_verdicts_and_the_paths_of_the_queries_not_c
         reproduction([*first, record(1)], first, paths, other)
     with pytest.raises(ReportError, match="has no"):
         reproduction([{"scene_seed": 1}], [record(1)], {1: stored(PATH)}, {1: stored(PATH)})
+
+
+def test_same_bits_asks_for_the_same_dtype_shape_and_bytes() -> None:
+    assert same_bits(PATH, PATH.copy())
+    assert same_bits(None, None)
+    assert not same_bits(PATH, None)
+    # Equal as values, but not bit for bit.
+    assert not same_bits(np.array([0.0]), np.array([-0.0]))
+    assert not same_bits(np.zeros(2, dtype=np.int64), np.zeros(2))
+    assert not same_bits(PATH, PATH.reshape(1, 4))
+    assert not same_bits(PATH, np.nextafter(PATH, 3.0))
+
+
+def ulp_up(values: np.ndarray) -> np.ndarray:
+    """The values with the last one moved up by one unit in the last place.
+
+    The last, since parameters and gridpoints must start at 0.
+    """
+    moved = np.array(values, dtype=float)
+    moved.flat[-1] = np.nextafter(moved.flat[-1], np.inf)
+    return moved
+
+
+TIMED = {
+    "path": PATH,
+    "parameters": np.array([0.0, 1.0]),
+    "knots": PATH,
+    "gridpoints": np.array([0.0, 1.0]),
+    "velocities": np.array([0.5, 0.5]),
+    "time_scale": 1.0,
+}
+
+
+def timed(**changes: object) -> StoredQuery:
+    """A stored query with a timed trajectory, its parts as in TIMED unless changed."""
+    parts = TIMED | changes
+    spline = PathSpline(parameters=parts["parameters"], knots=parts["knots"])
+    trajectory = Trajectory(
+        spline, parts["gridpoints"], parts["velocities"], time_scale=parts["time_scale"]
+    )
+    return StoredQuery(path=parts["path"], trajectory=trajectory)
+
+
+@pytest.mark.parametrize("part", ["path", "parameters", "knots", "gridpoints", "velocities"])
+def test_stored_queries_differ_in_their_bits_by_any_one_part(part: str) -> None:
+    assert same_stored_bits(timed(), timed())
+    assert not same_stored_bits(timed(), timed(**{part: ulp_up(TIMED[part])}))
+
+
+def test_stored_queries_differ_in_their_bits_by_the_time_scale_or_a_missing_trajectory() -> None:
+    assert not same_stored_bits(timed(), timed(time_scale=float(np.nextafter(1.0, 2.0))))
+    assert not same_stored_bits(timed(), StoredQuery(path=PATH, trajectory=None))
+    assert same_stored_bits(stored(None), stored(None))
+    assert same_stored_bits(stored(PATH), stored(PATH.copy()))
+
+
+def test_reproduction_can_compare_the_paths_by_their_bits() -> None:
+    first = [record(1), record(2)]
+    paths = {1: stored(PATH), 2: stored(PATH)}
+    # The same values, one with a negative zero: equal by value, not by bits.
+    signed = {1: stored(PATH), 2: stored(np.array([[-0.0, 0.0], [1.0, 0.0]]))}
+
+    assert reproduction(first, first, paths, signed)["passed"]
+    by_bits = reproduction(first, first, paths, signed, same=same_stored_bits)
+    assert by_bits["paths_differ_without_a_cut"] == [2] and not by_bits["passed"]
 
 
 def write_run(

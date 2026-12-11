@@ -235,13 +235,6 @@ class PaletteConfig:
         waypoint: Colour of the waypoint markers and of the marks at the
             start and at the goal of a path.
         raw_path: Colour of the raw search path, drawn for comparison.
-        direct_path: Colour of the straight joint-space motion from the start
-            to the goal, of the mark on it and of the robot that is drawn on
-            it; a diagnostic of the scene generator.
-        direct_ghost_opacity: Opacity of that robot.
-        direct_obstacle_opacity: Opacity of the box while the direct motion is
-            drawn: the mark on the motion lies inside the box and is seen
-            only through it.
         passages: Colour of a planned path by its homotopy label, used only
             when the overlay colours paths by class.
     """
@@ -257,9 +250,6 @@ class PaletteConfig:
     path: str
     waypoint: str
     raw_path: str
-    direct_path: str
-    direct_ghost_opacity: float
-    direct_obstacle_opacity: float
     passages: PassageColors
 
     def __post_init__(self) -> None:
@@ -275,18 +265,9 @@ class PaletteConfig:
                 "path",
                 "waypoint",
                 "raw_path",
-                "direct_path",
             ),
         )
-        _require_unit_interval(
-            self,
-            (
-                "obstacle_opacity",
-                "ghost_opacity",
-                "direct_ghost_opacity",
-                "direct_obstacle_opacity",
-            ),
-        )
+        _require_unit_interval(self, ("obstacle_opacity", "ghost_opacity"))
 
 
 @dataclass(frozen=True)
@@ -334,10 +315,6 @@ class OverlayConfig:
             in the middle of a path [m].
         arrow_radius: Radius of the shaft of that arrow [m].
         obstacle_edge_radius: Radius of the lines along the edges of the box [m].
-        direct_path_radius: Radius of the dashed line of the straight
-            joint-space motion from the start to the goal [m].
-        direct_path_dash: Length of a dash of that line, and of the gap
-            between two dashes [m].
     """
 
     color_path_by_class: bool
@@ -350,8 +327,6 @@ class OverlayConfig:
     arrow_length: float
     arrow_radius: float
     obstacle_edge_radius: float
-    direct_path_radius: float
-    direct_path_dash: float
 
     def __post_init__(self) -> None:
         _require_unit_interval(self, ("emission",))
@@ -366,8 +341,6 @@ class OverlayConfig:
                 "arrow_length",
                 "arrow_radius",
                 "obstacle_edge_radius",
-                "direct_path_radius",
-                "direct_path_dash",
             ),
         )
 
@@ -720,28 +693,6 @@ class ResultFiguresAssetConfig:
 
 
 @dataclass(frozen=True)
-class DirectPathFigureConfig:
-    """The stored run that the figure of the direct motion of a scene is taken from.
-
-    Attributes:
-        run: Name of the run folder of ``scripts/replay.py --mode image
-            --direct-path`` that holds the image.
-        scene_seed: Seed of the scene of that run that is shown.
-    """
-
-    run: str
-    scene_seed: int
-
-    def __post_init__(self) -> None:
-        if not _RUN_FOLDER.fullmatch(self.run):
-            raise ValueError(
-                f"run must be the name of a run folder, <YYYY-MM-DD_HHMM>_<name>, got {self.run!r}"
-            )
-        if self.scene_seed < 0:
-            raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
-
-
-@dataclass(frozen=True)
 class ReadmeAssetsConfig:
     """The stored runs that the assets of the README are made from.
 
@@ -749,8 +700,6 @@ class ReadmeAssetsConfig:
         survey_plots: Runs of the survey plots.
         motion: Run of the animated picture of a motion; ``None`` as long as
             the README has none.
-        direct_path: Run of the figure of the direct motion of a scene;
-            ``None`` as long as the README has none.
         results: Run of the figures of the results; ``None`` for none.
         training: Runs of the figure of the training; ``None`` for none.
         methods: Runs of the animation of the methods; ``None`` for none.
@@ -758,7 +707,6 @@ class ReadmeAssetsConfig:
 
     survey_plots: SurveyPlotsConfig
     motion: MotionGifConfig | None
-    direct_path: DirectPathFigureConfig | None
     results: ResultFiguresAssetConfig | None = None
     training: TrainingCurvesConfig | None = None
     methods: MethodsAnimationConfig | None = None
