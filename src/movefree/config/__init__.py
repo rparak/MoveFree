@@ -63,12 +63,14 @@ from movefree.config.training import (
 )
 from movefree.config.viz import (
     CURVE_COLUMNS,
+    GIF_MAX_FRAMES_PER_SECOND,
     PLOT_STYLES,
     CameraConfig,
     CurveFigure,
     FloorConfig,
     FourPanelImage,
     FourPanelLook,
+    HeroAssetConfig,
     HeroConfig,
     HeroLook,
     HeroPanel,
@@ -123,6 +125,8 @@ __all__ = [
     "FloorConfig",
     "FourPanelImage",
     "FourPanelLook",
+    "GIF_MAX_FRAMES_PER_SECOND",
+    "HeroAssetConfig",
     "HeroConfig",
     "HeroLook",
     "HeroPanel",

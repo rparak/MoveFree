@@ -2,7 +2,7 @@
 
 ![The three methods side by side on two scenes of the final test and one out-of-distribution scene: RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid, each with its planning time](docs/assets/methods.gif)
 
-The three methods on the same scenes, each panel the stored path and timed trajectory of a run of the final evaluation, with its planning time: a test scene that all three solve, a test scene where MoveFree-IL finds no collision-free candidate and MoveFree-IL-Hybrid repairs one, and a scene of "OOD size and yaw", with a box larger and turned further than in training. The scenes are chosen by a rule, not by eye ([docs/DECISIONS.md](docs/DECISIONS.md), 2026-12-11). A sharper version is the video [docs/assets/methods.mp4](docs/assets/methods.mp4).
+The three methods on the same scenes, each panel the stored path and timed trajectory of a run of the final evaluation, with its planning time: a test scene that all three solve, a test scene where MoveFree-IL finds no collision-free candidate and MoveFree-IL-Hybrid repairs one, and a scene of "OOD size and yaw", with a box larger and turned further than in training. The scenes are chosen by a rule, not by eye ([docs/DECISIONS.md](docs/DECISIONS.md), 2026-12-11).
 
 MoveFree is an open-source Python library that plans collision-free motions of a UR5e robot arm from a configuration A to a configuration B in MuJoCo. A model learns from demonstrations of a classical planner (imitation learning), and the project compares three planners on the same scenes:
 
@@ -58,7 +58,6 @@ Further results in the report: the MSE model as a planner (MoveFree-IL (MSE), on
 - macOS on Apple Silicon (native arm64, no Rosetta) or Linux
 - MuJoCo 4.0.1, installed from PyPI as a dependency. The version is pinned exactly: every stored result was made with it, and a later release is taken up only on purpose
 - A C compiler: `toppra` is pinned to 0.6.3, which is built from source at install time (on macOS: `xcode-select --install`)
-- [ffmpeg](https://ffmpeg.org) on the `PATH` only to regenerate the README assets: `scripts/make_readme_assets.py` writes the MP4 video with it and, without it, stops and leaves the assets as they are
 
 ## Install
 

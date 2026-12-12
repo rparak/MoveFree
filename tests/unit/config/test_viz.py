@@ -15,6 +15,7 @@ from movefree.config import (
     ConfigError,
     FourPanelImage,
     FourPanelLook,
+    HeroAssetConfig,
     HeroConfig,
     HowItWorksAssetConfig,
     HowItWorksConfig,
@@ -332,8 +333,9 @@ def methods_animation(**changes: object) -> dict:
         "background": "#0b0f17",
         "text_color": "#e6e9ef",
         "clip_hold": 1.0,
-        "max_megabytes": 8.0,
-        "video_crf": 20,
+        "max_megabytes": 5.0,
+        "reduced_width": 960,
+        "reduced_frames_per_second": 12,
         "dither_strength": 3.0,
         "palette_frames": 10,
         "palette_count_exponent": 0.5,
@@ -348,18 +350,20 @@ def test_animation_of_the_methods_is_read_from_its_config() -> None:
 
     (clip,) = config.clips
     assert clip.scene_seed == 5 and clip.frames_runs.il_hybrid == RUN
-    assert config.panel_width == 480 and config.video_crf == 20
+    assert config.panel_width == 480 and config.max_megabytes == 5.0
+    assert (config.reduced_width, config.reduced_frames_per_second) == (960, 12)
 
 
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
         ({"clips": []}, "at least one clip"),
-        ({"panel_width": 481}, "even"),
+        ({"panel_width": 0}, "panel_width"),
         ({"font_size": 0}, "at least 1"),
         ({"background": "black"}, "background"),
         ({"clip_hold": -1.0}, "clip_hold"),
-        ({"video_crf": 52}, "video_crf"),
+        ({"reduced_width": 0}, "reduced_width"),
+        ({"reduced_frames_per_second": 0}, "reduced_frames_per_second"),
         ({"max_megabytes": 0.0}, "max_megabytes"),
         ({"palette_outlier_colors": 256}, "palette_outlier_colors"),
         (
@@ -680,3 +684,42 @@ def test_hero_config_refuses_two_sets_with_one_key(repo_root: Path) -> None:
     data["sets"][1]["key"] = "final_test"
     with pytest.raises(ConfigError, match="key of its own"):
         from_dict(HeroConfig, data)
+
+
+def hero_asset(**changes: object) -> dict:
+    values = {
+        "run": "2026-01-01_0000_hero",
+        "max_megabytes": 5.0,
+        "reduced_width": 960,
+        "reduced_frames_per_second": 12,
+        "dither_strength": 3.0,
+        "palette_frames": 10,
+        "palette_count_exponent": 0.5,
+        "palette_outlier_colors": 64,
+        "palette_refinements": 10,
+    }
+    return values | changes
+
+
+def test_gif_of_the_hero_names_its_run_and_its_size_limit() -> None:
+    config = from_dict(HeroAssetConfig, hero_asset())
+
+    assert config.run == "2026-01-01_0000_hero" and config.max_megabytes == 5.0
+    assert (config.reduced_width, config.reduced_frames_per_second) == (960, 12)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"run": "hero"}, "run folder"),
+        ({"max_megabytes": 0.0}, "max_megabytes"),
+        ({"reduced_width": 0}, "reduced_width"),
+        ({"reduced_frames_per_second": 0}, "reduced_frames_per_second"),
+        ({"reduced_frames_per_second": 51}, "reduced_frames_per_second"),
+        # One entry of the palette is the transparent one.
+        ({"palette_outlier_colors": 255}, "palette_outlier_colors"),
+    ],
+)
+def test_gif_of_the_hero_refuses_values_it_cannot_write(changes: dict, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(HeroAssetConfig, hero_asset(**changes))

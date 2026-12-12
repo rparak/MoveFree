@@ -519,7 +519,14 @@ class MotionGifConfig:
         _check_gif_settings(self)
 
 
-def _check_gif_settings(config: MotionGifConfig | MethodsAnimationConfig) -> None:
+# The highest frame rate that a GIF plays in real time: a GIF holds the time of a
+# frame in hundredths of a second, and browsers show a frame of one hundredth for ten.
+GIF_MAX_FRAMES_PER_SECOND = 50
+
+
+def _check_gif_settings(
+    config: MotionGifConfig | MethodsAnimationConfig | HeroAssetConfig,
+) -> None:
     """Checks the size limit, the dither and the palette settings of an animated picture."""
     if not (math.isfinite(config.max_megabytes) and config.max_megabytes > 0.0):
         raise ValueError(f"max_megabytes must be positive and finite, got {config.max_megabytes}")
@@ -539,9 +546,11 @@ def _check_gif_settings(config: MotionGifConfig | MethodsAnimationConfig) -> Non
         raise ValueError(
             f"palette_refinements must not be negative, got {config.palette_refinements}"
         )
-    if not 0 <= config.palette_outlier_colors < _COLOR_LEVELS:
+    # One entry of the 256 of a GIF is kept free for the transparent pixels, and the
+    # median cut needs at least one entry.
+    if not 0 <= config.palette_outlier_colors < _COLOR_LEVELS - 1:
         raise ValueError(
-            f"palette_outlier_colors must lie within [0, {_COLOR_LEVELS}), "
+            f"palette_outlier_colors must lie within [0, {_COLOR_LEVELS - 1}), "
             f"got {config.palette_outlier_colors}"
         )
 
@@ -597,15 +606,21 @@ class MethodClip:
             raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
 
 
-# The largest constant rate factor of the H.264 encoder.
-_MAX_CRF = 51
-# A video of H.264 in 4:2:0 needs an even width and height.
-_EVEN = 2
+def _check_gif_budget(config: MethodsAnimationConfig | HeroAssetConfig) -> None:
+    """Checks the smaller size and frame rate of an animation that is over its size limit."""
+    if config.reduced_width < 1:
+        raise ValueError(f"reduced_width must be at least 1, got {config.reduced_width}")
+    if not 1 <= config.reduced_frames_per_second <= GIF_MAX_FRAMES_PER_SECOND:
+        raise ValueError(
+            f"reduced_frames_per_second must lie within [1, {GIF_MAX_FRAMES_PER_SECOND}], "
+            f"got {config.reduced_frames_per_second}"
+        )
+    _check_gif_settings(config)
 
 
 @dataclass(frozen=True)
 class MethodsAnimationConfig:
-    """The animation of the three methods on a few scenes, as an animated picture and a video.
+    """The animation of the three methods on a few scenes, as an animated picture (GIF).
 
     Every clip shows one scene: the motions of the three methods side by side,
     each panel with the name of its method and its planning time above it,
@@ -614,8 +629,7 @@ class MethodsAnimationConfig:
 
     Attributes:
         clips: The scenes, in the order in which they are played.
-        panel_width: Width of the picture of one method [px]; even, so that
-            the video can be encoded.
+        panel_width: Width of the picture of one method [px].
         title_height: Height of the row of the title of a clip [px].
         label_height: Height of the row of the labels of the panels [px].
         font_size: Size of the text [px].
@@ -623,8 +637,9 @@ class MethodsAnimationConfig:
         text_color: Colour of the text, hex.
         clip_hold: Time for which the last frame of a clip is shown longer [s].
         max_megabytes: Largest size of the animated picture [MB, 10^6 bytes].
-        video_crf: Constant rate factor of the H.264 video, 0 (lossless) to
-            51; lower is better and larger.
+        reduced_width: Width of the animated picture [px] if at full size it
+            would be larger than ``max_megabytes``.
+        reduced_frames_per_second: Its frame rate then.
         dither_strength: See ``MotionGifConfig``.
         palette_frames: See ``MotionGifConfig``.
         palette_count_exponent: See ``MotionGifConfig``.
@@ -641,7 +656,8 @@ class MethodsAnimationConfig:
     text_color: str
     clip_hold: float
     max_megabytes: float
-    video_crf: int
+    reduced_width: int
+    reduced_frames_per_second: int
     dither_strength: float
     palette_frames: int
     palette_count_exponent: float
@@ -651,16 +667,46 @@ class MethodsAnimationConfig:
     def __post_init__(self) -> None:
         if not self.clips:
             raise ValueError("the animation of the methods needs at least one clip")
-        if self.panel_width < _EVEN or self.panel_width % _EVEN:
-            raise ValueError(f"panel_width must be even and positive, got {self.panel_width}")
+        if self.panel_width < 1:
+            raise ValueError(f"panel_width must be positive, got {self.panel_width}")
         if self.title_height < 1 or self.label_height < 1 or self.font_size < 1:
             raise ValueError("title_height, label_height and font_size must be at least 1")
         _require_colors(self, ("background", "text_color"))
         if not (math.isfinite(self.clip_hold) and self.clip_hold >= 0.0):
             raise ValueError(f"clip_hold must be finite and not negative, got {self.clip_hold}")
-        if not 0 <= self.video_crf <= _MAX_CRF:
-            raise ValueError(f"video_crf must lie within [0, {_MAX_CRF}], got {self.video_crf}")
-        _check_gif_settings(self)
+        _check_gif_budget(self)
+
+
+@dataclass(frozen=True)
+class HeroAssetConfig:
+    """The run that the hero animation of the README is made from, and its GIF.
+
+    Attributes:
+        run: Run folder of ``scripts/render_hero.py`` that holds the frames.
+        max_megabytes: Largest size of the animated picture [MB, 10^6 bytes].
+        reduced_width: Width of the animated picture [px] if at full size it
+            would be larger than ``max_megabytes``.
+        reduced_frames_per_second: Its frame rate then.
+        dither_strength: See ``MotionGifConfig``.
+        palette_frames: See ``MotionGifConfig``.
+        palette_count_exponent: See ``MotionGifConfig``.
+        palette_outlier_colors: See ``MotionGifConfig``.
+        palette_refinements: See ``MotionGifConfig``.
+    """
+
+    run: str
+    max_megabytes: float
+    reduced_width: int
+    reduced_frames_per_second: int
+    dither_strength: float
+    palette_frames: int
+    palette_count_exponent: float
+    palette_outlier_colors: int
+    palette_refinements: int
+
+    def __post_init__(self) -> None:
+        _check_run_folder("run", self.run)
+        _check_gif_budget(self)
 
 
 @dataclass(frozen=True)
@@ -778,6 +824,7 @@ class ReadmeAssetsConfig:
         methods: Runs of the animation of the methods; ``None`` for none.
         path_quality: Run of the figure of the path quality; ``None`` for none.
         how_it_works: Run of the four-panel images of "How it works"; ``None`` for none.
+        hero: Run of the hero animation; ``None`` for none.
     """
 
     survey_plots: SurveyPlotsConfig | None
@@ -787,6 +834,7 @@ class ReadmeAssetsConfig:
     methods: MethodsAnimationConfig | None = None
     path_quality: PathQualityFigureConfig | None = None
     how_it_works: HowItWorksAssetConfig | None = None
+    hero: HeroAssetConfig | None = None
 
 
 # Name of the files of a figure: lowercase letters, digits and underscores.

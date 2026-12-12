@@ -38,17 +38,27 @@ Assets today:
   validation any-of-N rate over the epochs of a CVAE and an MSE model, with
   the selected epoch, as a PNG image in every style of the config;
 * ``methods``, if the config names clips for it: the three methods side by
-  side on the same scenes, as a GIF and as an H.264 video (MP4), made from
-  frames runs of ``scripts/replay.py --mode frames --evaluation-run``, with
-  the title of each clip and, above each panel, the method and the outcome
-  that its evaluation run recorded. The video needs ffmpeg on the PATH.
+  side on the same scenes, as a GIF, made from frames runs of
+  ``scripts/replay.py --mode frames --evaluation-run``, with the title of each
+  clip and, above each panel, the method and the outcome that its evaluation
+  run recorded;
+* ``hero``, if the config names a run for it: the hero animation of the
+  README, MoveFree-IL-Hybrid on nine scenes at once, as a GIF made from the
+  frames of a run of ``scripts/render_hero.py``.
+
+Every animation is a GIF within the size limit of its config. A frame stores
+only the pixels that differ from the frame before; the others are
+transparent, so that the frame before shows through them. An animation that
+is larger than its limit at the size and the frame rate of its frames is made
+once more at the smaller width and the lower frame rate of its config; if it
+is still larger, it is not written.
 
 The survey figures are written as a vector file (PDF) and as a PNG image, the
 other figures as PNG images, in the plot style of the project
 (``movefree.viz.plots``): the light style, and the dark one as ``<figure>_dark``.
 An asset that the config no longer asks for is removed. ``--usetex`` sets the text with
 a real LaTeX installation; by default none is needed. The GIFs are written
-with Pillow, the video with ffmpeg.
+with Pillow.
 
 Usage:
     python scripts/make_readme_assets.py
@@ -63,9 +73,7 @@ import logging
 import math
 import os
 import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -76,8 +84,10 @@ from PIL import Image, ImageDraw, ImageFont
 from movefree.bench.homotopy import Passage
 from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, stored_git_state
 from movefree.config import (
+    GIF_MAX_FRAMES_PER_SECOND,
     METHODS,
     ConfigError,
+    HeroAssetConfig,
     HowItWorksAssetConfig,
     MethodClip,
     MethodsAnimationConfig,
@@ -131,6 +141,7 @@ MOTION_FILE = "motion.gif"
 GIF_TIME_UNIT = 0.01
 MILLISECONDS = 1000
 MILLISECONDS_PER_UNIT = 10
+UNITS_PER_SECOND = MILLISECONDS // MILLISECONDS_PER_UNIT
 # A GIF has at most this many colours, and shows a frame for at most 65,535 hundredths
 # of a second.
 GIF_COLORS = 256
@@ -162,7 +173,24 @@ RESULTS_PREFIX = "results_"
 TRAINING = "training_history"
 METHODS_ANIMATION = "methods"
 METHODS_GIF = "methods.gif"
+# The video of the methods that earlier configs asked for; it is removed where it is left.
 METHODS_VIDEO = "methods.mp4"
+HERO_SCRIPT = "render_hero.py"
+HERO = "hero"
+HERO_GIF = "hero.gif"
+# The folder of the frames in a run of render_hero.py.
+HERO_FRAMES = "frames"
+# What the record of the hero animation keeps of every panel.
+HERO_PANEL_KEYS = (
+    "set",
+    "scene_seed",
+    "stage",
+    "passage",
+    "planning_time",
+    "duration",
+    "azimuth",
+    "elevation",
+)
 FIGURE_SUFFIXES = tuple(f".{suffix}" for suffix in FORMATS)
 # The two styles of a figure. A run of plot_results.py from before the dark style names
 # no styles; its figures are those of the light style.
@@ -314,7 +342,9 @@ def read_motion(
 
 
 def motion_palette(
-    frames: list[np.ndarray], motion: MotionGifConfig | MethodsAnimationConfig
+    frames: list[np.ndarray],
+    motion: MotionGifConfig | MethodsAnimationConfig | HeroAssetConfig,
+    colors: int = GIF_COLORS,
 ) -> np.ndarray:
     """Builds the one palette of an animation from the colours of its frames.
 
@@ -336,34 +366,36 @@ def motion_palette(
         motion: Settings of the animation: from how many frames the palette
             is built, the power of the pixel counts, the number of entries
             for the furthest colours and the number of refinements.
+        colors: Largest number of entries of the palette; more than
+            ``motion.palette_outlier_colors``.
 
     Returns:
-        The colours of the palette, shape ``(n, 3)`` with ``n <= GIF_COLORS``;
+        The colours of the palette, shape ``(n, 3)`` with ``n <= colors``;
         fewer if the frames hold fewer colours.
     """
     sampled = frames[:: max(1, len(frames) // motion.palette_frames)]
     pixels = np.concatenate([frame.reshape(-1, _COLOR_CHANNELS) for frame in sampled])
-    colors, counts = np.unique(pixels, axis=0, return_counts=True)
-    if len(colors) <= GIF_COLORS:
-        return colors
+    found, counts = np.unique(pixels, axis=0, return_counts=True)
+    if len(found) <= colors:
+        return found
     weights = np.maximum(1, np.rint(counts**motion.palette_count_exponent)).astype(int)
-    weighted = np.repeat(colors, weights, axis=0)
+    weighted = np.repeat(found, weights, axis=0)
     # Median cut takes an image: the colours as a square, filled up with the last one.
     side = math.ceil(math.sqrt(len(weighted)))
     square = np.concatenate(
         [weighted, np.repeat(weighted[-1:], side * side - len(weighted), axis=0)]
     )
     cut = Image.fromarray(square.reshape(side, side, _COLOR_CHANNELS)).quantize(
-        colors=GIF_COLORS - motion.palette_outlier_colors,
+        colors=colors - motion.palette_outlier_colors,
         method=Image.Quantize.MEDIANCUT,
         dither=Image.Dither.NONE,
     )
     used = len(cut.getcolors())
     palette = np.array(cut.getpalette()[: used * _COLOR_CHANNELS]).reshape(-1, _COLOR_CHANNELS)
     # The colour that is furthest from the palette joins it, until the palette is full.
-    points = colors.astype(np.int64)
+    points = found.astype(np.int64)
     distance = _squared_distances(points, palette).min(axis=1)
-    while len(palette) < GIF_COLORS and distance.max() > 0:
+    while len(palette) < colors and distance.max() > 0:
         furthest = int(distance.argmax())
         palette = np.concatenate([palette, points[furthest : furthest + 1]])
         distance = np.minimum(distance, ((points - points[furthest]) ** 2).sum(axis=1))
@@ -514,53 +546,268 @@ def write_gif(
     pictures: list[np.ndarray],
     durations: list[int],
     target: Path,
-    settings: MotionGifConfig | MethodsAnimationConfig,
+    settings: MotionGifConfig | MethodsAnimationConfig | HeroAssetConfig,
 ) -> dict[str, Any]:
     """Writes pictures as an animated picture that plays in a loop, with one palette for all.
+
+    The palette has one entry fewer than a GIF can hold: the free entry is
+    transparent. Every frame after the first stores only the pixels whose
+    palette entry differs from that of the frame before, and the others as
+    transparent; a frame is drawn over the one before (disposal 1), so the
+    picture that is shown is the same, and the file is much smaller where most
+    of the picture stands still. A frame that shows exactly what the frame
+    before shows is not stored: the frame before is shown for longer.
 
     Args:
         pictures: The frames, RGB arrays of one size; at least one.
         durations: Time for which every frame is shown [ms], whole hundredths
-            of a second.
+            of a second; one for every frame.
         target: File of the animation.
         settings: The palette and the dither.
 
     Returns:
         ``width``, ``height``, ``frames``, ``stored_frames``, ``duration_s``,
-        ``palette_colors`` and the colour errors, as ``write_motion`` describes them.
+        ``palette_colors`` (the colours that the frames are drawn with) and
+        the colour errors, as ``write_motion`` describes them.
 
     Raises:
         OSError: If the animation cannot be written.
+        ValueError: If the frames and their times differ in number, or a frame
+            would be shown for longer than a GIF can hold.
     """
     height, width = pictures[0].shape[:2]
-    palette = motion_palette(pictures, settings)
+    palette = motion_palette(pictures, settings, colors=GIF_COLORS - 1)
+    clear = len(palette)
+    entries = np.concatenate([palette, np.zeros((1, _COLOR_CHANNELS), dtype=np.uint8)])
     offsets = settings.dither_strength * dither_pattern(height, width)
-    written, errors, patch_error = [], [], 0.0
-    for picture in pictures:
+    written, times, errors, patch_error, previous = [], [], [], 0.0, None
+    for picture, duration in zip(pictures, durations, strict=True):
         dithered = np.clip(np.rint(picture + offsets), 0, _WHITE).astype(np.uint8)
         indices = nearest_palette_indices(dithered, palette)
-        image = Image.frombytes("P", (width, height), indices.tobytes())
-        image.putpalette(palette.tobytes())
-        written.append(image)
         # Against the frame itself, not against the frame with the pattern on it.
         difference = palette[indices].astype(int) - picture
-        errors.append(np.abs(difference).max(axis=2).ravel())
+        errors.append(np.abs(difference).max(axis=2).ravel().astype(np.uint8))
         patch_error = max(patch_error, _largest_patch_shift(difference))
-    written[0].save(target, save_all=True, append_images=written[1:], duration=durations, loop=0)
+        if previous is not None and np.array_equal(indices, previous):
+            # A frame that shows what the one before shows lengthens it.
+            times[-1] += duration
+            continue
+        stored = (
+            indices
+            if previous is None
+            else np.where(indices == previous, clear, indices).astype(np.uint8)
+        )
+        previous = indices
+        image = Image.frombytes("P", (width, height), stored.tobytes())
+        image.putpalette(entries.tobytes())
+        image.info["transparency"] = clear
+        written.append(image)
+        times.append(duration)
+    if max(times) > GIF_MAX_FRAME_TIME_MS:
+        raise ValueError(
+            f"a frame of the animation would be shown for {max(times) / MILLISECONDS} s; "
+            f"a GIF holds at most {GIF_MAX_FRAME_TIME_MS / MILLISECONDS} s"
+        )
+    # optimize=False keeps the palette as it is, with the transparent entry where it is.
+    written[0].save(
+        target,
+        save_all=True,
+        append_images=written[1:],
+        duration=times,
+        loop=0,
+        disposal=1,
+        transparency=clear,
+        optimize=False,
+    )
     with Image.open(target) as stored:
         stored_frames = stored.n_frames
     errors = np.concatenate(errors)
     return {
         "width": width,
         "height": height,
-        "frames": len(written),
+        "frames": len(pictures),
         "stored_frames": stored_frames,
         "duration_s": sum(durations) / MILLISECONDS,
+        # The colours that the frames are drawn with, without the transparent entry.
         "palette_colors": len(palette),
         "mean_color_error": float(errors.mean()),
         "p99_color_error": float(np.percentile(errors, _P99)),
         "max_color_error": int(errors.max()),
         "max_patch_color_error": patch_error,
+    }
+
+
+def frame_durations(count: int, frames_per_second: int) -> list[int]:
+    """Times for which frames at a frame rate are shown in a GIF, in real time.
+
+    A GIF holds whole hundredths of a second. Frame ``k`` starts at
+    ``k / frames_per_second``, rounded to hundredths, so that no error adds
+    up: at 12 frames per second the frames last 8 and 9 hundredths in turn,
+    and every second holds 12 frames. Up to ``GIF_MAX_FRAMES_PER_SECOND``
+    every frame lasts at least two hundredths: browsers show a frame of one
+    hundredth for ten.
+
+    Args:
+        count: Number of frames; at least one.
+        frames_per_second: The frame rate.
+
+    Returns:
+        The time of every frame [ms], whole hundredths of a second, each at least one.
+
+    Raises:
+        ValueError: If there is no frame, or the frame rate is below one or
+            above ``GIF_MAX_FRAMES_PER_SECOND``.
+    """
+    if count < 1:
+        raise ValueError("an animation needs at least one frame")
+    if not 1 <= frames_per_second <= GIF_MAX_FRAMES_PER_SECOND:
+        raise ValueError(
+            f"a GIF plays 1 to {GIF_MAX_FRAMES_PER_SECOND} frames per second in real time, "
+            f"not {frames_per_second}"
+        )
+    starts = [round(k * UNITS_PER_SECOND / frames_per_second) for k in range(count + 1)]
+    return [int(step) * MILLISECONDS_PER_UNIT for step in np.diff(starts)]
+
+
+def resample(
+    pictures: list[np.ndarray], durations: list[int], frames_per_second: int
+) -> tuple[list[np.ndarray], list[int]]:
+    """Shows an animation at a lower frame rate, in real time and with its holds.
+
+    The frames of the result start where ``frame_durations`` puts them, and
+    each shows the picture that the animation shows at its start. Frames that
+    show the same picture one after the other become one, so that a picture
+    that is held keeps its whole hold, and one pass lasts as long as before.
+
+    Args:
+        pictures: The frames of the animation; at least one.
+        durations: Time for which every frame is shown [ms], whole hundredths of a second.
+        frames_per_second: The frame rate of the result.
+
+    Returns:
+        The pictures of the result (the same arrays, not copies) and their times [ms].
+
+    Raises:
+        ValueError: If the pictures and their times do not match, a time is
+            not a positive whole number of hundredths of a second, or the
+            frame rate is one that ``frame_durations`` refuses.
+    """
+    if not pictures or len(pictures) != len(durations):
+        raise ValueError(
+            f"{len(pictures)} pictures need as many times, got {len(durations)}; at least one"
+        )
+    if any(time < MILLISECONDS_PER_UNIT or time % MILLISECONDS_PER_UNIT for time in durations):
+        raise ValueError("every time must be a positive whole number of hundredths of a second")
+    starts = np.cumsum([0, *durations])
+    total = int(starts[-1])
+    count = math.ceil(total // MILLISECONDS_PER_UNIT * frames_per_second / UNITS_PER_SECOND)
+    shown, kept, begin = [], [], 0
+    for time in frame_durations(count, frames_per_second):
+        if begin >= total:
+            break
+        index = int(np.searchsorted(starts, begin, side="right")) - 1
+        length = min(time, total - begin)
+        if shown and shown[-1] == index:
+            kept[-1] += length
+        else:
+            shown.append(index)
+            kept.append(length)
+        begin += time
+    return [pictures[index] for index in shown], kept
+
+
+def scaled(pictures: list[np.ndarray], width: int) -> list[np.ndarray]:
+    """Scales pictures to a width, their aspect kept.
+
+    Args:
+        pictures: RGB arrays of one size; at least one.
+        width: The new width [px].
+
+    Returns:
+        The scaled pictures.
+
+    Raises:
+        ValueError: If the pictures would have no height.
+    """
+    height = round(width * pictures[0].shape[0] / pictures[0].shape[1])
+    if height < 1:
+        raise ValueError(f"at a width of {width} px the animation would have no height")
+    return [
+        np.asarray(Image.fromarray(picture).resize((width, height), Image.Resampling.LANCZOS))
+        for picture in pictures
+    ]
+
+
+def write_budgeted_gif(
+    pictures: list[np.ndarray],
+    durations: list[int],
+    frames_per_second: int,
+    target: Path,
+    settings: MethodsAnimationConfig | HeroAssetConfig,
+    name: str,
+) -> dict[str, Any]:
+    """Writes an animation as a GIF within the size limit of its config.
+
+    The GIF is made at the size and the frame rate of the pictures first. If
+    it is larger than ``settings.max_megabytes``, it is made once more at
+    ``settings.reduced_width`` and ``settings.reduced_frames_per_second``.
+
+    Args:
+        pictures: The frames, RGB arrays of one size; at least one.
+        durations: Time for which every frame is shown [ms], whole hundredths of a second.
+        frames_per_second: The frame rate that the pictures were made at.
+        target: File of the animation.
+        settings: The size limit, the smaller size, the palette and the dither.
+        name: What the animation is, for the error.
+
+    Returns:
+        What ``write_gif`` returns, with the ``bytes`` of the file, the
+        ``frames_per_second`` it was made at, whether it was ``reduced``, and,
+        if so, the ``full_size_bytes`` of the first attempt.
+
+    Raises:
+        AssetError: If the GIF is larger than the limit at the smaller size
+            too, or the smaller width is not smaller than that of the pictures.
+        OSError: If the GIF cannot be written.
+        ValueError: If the pictures, their times or the settings do not fit.
+    """
+    limit = settings.max_megabytes * BYTES_PER_MEGABYTE
+    written = write_gif(pictures, durations, target, settings)
+    size = target.stat().st_size
+    if size <= limit:
+        return {**written, "bytes": size, "frames_per_second": frames_per_second, "reduced": False}
+    logger.info(
+        "%s: %.2f MB at %d px and %d frames per second, more than %g MB; made again at %d px "
+        "and %d frames per second",
+        name,
+        size / BYTES_PER_MEGABYTE,
+        written["width"],
+        frames_per_second,
+        settings.max_megabytes,
+        settings.reduced_width,
+        settings.reduced_frames_per_second,
+    )
+    if settings.reduced_width >= written["width"]:
+        raise AssetError(
+            f"{name} would have {size / BYTES_PER_MEGABYTE:.2f} MB at {written['width']} px, "
+            f"more than the {settings.max_megabytes:g} MB that the config allows, and its "
+            f"reduced_width of {settings.reduced_width} px is not smaller"
+        )
+    fewer, times = resample(pictures, durations, settings.reduced_frames_per_second)
+    written = write_gif(scaled(fewer, settings.reduced_width), times, target, settings)
+    reduced = target.stat().st_size
+    if reduced > limit:
+        raise AssetError(
+            f"{name} would have {reduced / BYTES_PER_MEGABYTE:.2f} MB at "
+            f"{settings.reduced_width} px and {settings.reduced_frames_per_second} frames per "
+            f"second, more than the {settings.max_megabytes:g} MB that the config allows"
+        )
+    return {
+        **written,
+        "bytes": reduced,
+        "frames_per_second": settings.reduced_frames_per_second,
+        "reduced": True,
+        "full_size_bytes": size,
     }
 
 
@@ -940,8 +1187,7 @@ def read_methods(
         clip shows; and the provenance of every run.
 
     Raises:
-        AssetError: If a run does not fit, or the runs differ in frame rate,
-            or the frame rate cannot be played exactly in a GIF.
+        AssetError: If a run does not fit, or the runs differ in frame rate.
     """
     clips, shown, sources, rates = [], [], [], set()
     for clip in methods.clips:
@@ -958,13 +1204,6 @@ def read_methods(
         shown.append(clip_shown)
     if len(rates) != 1:
         raise AssetError(f"the frames runs differ in their frame rate: {sorted(rates)}")
-    (rate,) = rates
-    frame_time = 1.0 / rate / GIF_TIME_UNIT
-    if not math.isclose(frame_time, round(frame_time)) or round(frame_time) < 1:
-        raise AssetError(
-            f"a frame at {rate} frames per second is not a whole number of hundredths of a "
-            "second: a GIF cannot play it in real time"
-        )
     unique = {(source["run"]): source for source in sources}
     return clips, shown, list(unique.values())
 
@@ -999,8 +1238,8 @@ def methods_pictures(
     motions; a motion that has ended shows its last frame.
 
     Returns:
-        The frames, RGB arrays of one size with an even width and height,
-        and the index of the last frame of every clip.
+        The frames, RGB arrays of one size, and the index of the last frame
+        of every clip.
 
     Raises:
         OSError: If a frame cannot be read.
@@ -1041,10 +1280,8 @@ def methods_pictures(
             methods,
         )
         height = methods.title_height + methods.label_height + panel_height
-        # H.264 in 4:2:0 needs an even height; a last row of the background makes it so.
-        canvas_height = height + height % 2
         for index in range(max(len(frames) for frames in loaded)):
-            canvas = np.empty((canvas_height, width, 3), dtype=np.uint8)
+            canvas = np.empty((height, width, 3), dtype=np.uint8)
             canvas[:] = _rgb(methods.background)
             canvas[: methods.title_height] = title
             canvas[methods.title_height : methods.title_height + methods.label_height] = labels
@@ -1059,71 +1296,6 @@ def methods_pictures(
     return pictures, ends
 
 
-def write_video(
-    pictures: list[np.ndarray],
-    ends: list[int],
-    frames_per_second: int,
-    hold_frames: int,
-    target: Path,
-    methods: MethodsAnimationConfig,
-) -> dict[str, Any]:
-    """Encodes the frames as an H.264 video with ffmpeg, the end of every clip held.
-
-    Returns:
-        What was written: frame count, frame rate, duration and the version of ffmpeg.
-
-    Raises:
-        AssetError: If ffmpeg is not on the PATH or fails.
-    """
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None:
-        raise AssetError("the video of the methods needs ffmpeg on the PATH")
-    version = subprocess.run(
-        [ffmpeg, "-version"], capture_output=True, text=True, check=False
-    ).stdout.splitlines()
-    count = 0
-    with tempfile.TemporaryDirectory() as folder:
-        for index, picture in enumerate(pictures):
-            for _ in range(1 + (hold_frames if index in ends else 0)):
-                Image.fromarray(picture).save(Path(folder) / f"{count:05d}.png")
-                count += 1
-        command = [
-            ffmpeg,
-            # The target is a draft of this script: a draft left by a killed run is replaced.
-            "-y",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-framerate",
-            str(frames_per_second),
-            "-i",
-            str(Path(folder) / "%05d.png"),
-            "-c:v",
-            "libx264",
-            "-crf",
-            str(methods.video_crf),
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            "-f",
-            "mp4",
-            str(target),
-        ]
-        done = subprocess.run(
-            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
-        )
-    if done.returncode != 0:
-        raise AssetError(f"ffmpeg failed: {done.stderr.strip()}")
-    return {
-        "frames": count,
-        "frames_per_second": frames_per_second,
-        "duration_s": count / frames_per_second,
-        "crf": methods.video_crf,
-        "encoder": version[0] if version else "ffmpeg",
-    }
-
-
 def write_methods_animation(
     runs_dir: Path,
     assets_dir: Path,
@@ -1131,7 +1303,7 @@ def write_methods_animation(
     drafts: list[Path],
     staged: list[tuple[Path, Path]],
 ) -> dict[str, Any]:
-    """Writes the animation of the methods as drafts of a GIF and of a video.
+    """Writes the animation of the methods as the draft of a GIF.
 
     Args:
         runs_dir: Directory of all runs.
@@ -1144,37 +1316,121 @@ def write_methods_animation(
         The record of the asset: its files, runs and what it shows.
 
     Raises:
-        AssetError: If a run does not fit, ffmpeg fails, or the GIF is larger
-            than the config allows.
+        AssetError: If a run does not fit, or the GIF is larger than the
+            config allows at the smaller size too.
         OSError: If a frame cannot be read or a draft cannot be written.
+        ValueError: If the frame rate of the runs is one that a GIF cannot play.
     """
     clips, shown, sources = read_methods(runs_dir, methods)
     pictures, ends = methods_pictures(clips, methods)
     rate = clips[0][1][0].frames_per_second
-    frame_ms = round(1.0 / rate / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
     hold_ms = round(methods.clip_hold / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
-    durations = [frame_ms + (hold_ms if index in ends else 0) for index in range(len(pictures))]
-    gif_draft = assets_dir / f".draft_{METHODS_GIF}"
-    video_draft = assets_dir / f".draft_{METHODS_VIDEO}"
-    drafts += [gif_draft, video_draft]
-    gif = write_gif(pictures, durations, gif_draft, methods)
-    size = gif_draft.stat().st_size
-    if size > methods.max_megabytes * BYTES_PER_MEGABYTE:
-        raise AssetError(
-            f"the animation of the methods would have {size / BYTES_PER_MEGABYTE:.2f} MB, more "
-            f"than the {methods.max_megabytes:g} MB that the config allows"
-        )
-    video = write_video(pictures, ends, rate, round(methods.clip_hold * rate), video_draft, methods)
-    staged += [(gif_draft, assets_dir / METHODS_GIF), (video_draft, assets_dir / METHODS_VIDEO)]
+    durations = [
+        time + (hold_ms if index in ends else 0)
+        for index, time in enumerate(frame_durations(len(pictures), rate))
+    ]
+    draft = assets_dir / f".draft_{METHODS_GIF}"
+    drafts.append(draft)
+    gif = write_budgeted_gif(
+        pictures, durations, rate, draft, methods, "the animation of the methods"
+    )
+    staged.append((draft, assets_dir / METHODS_GIF))
     return {
-        "files": [METHODS_GIF, METHODS_VIDEO],
+        "files": [METHODS_GIF],
         "runs": sources,
-        "data": {
-            "clips": shown,
-            "gif": {**gif, "clip_hold_s": hold_ms / MILLISECONDS, "bytes": size},
-            "video": {**video, "bytes": video_draft.stat().st_size},
-        },
+        "data": {"clips": shown, "gif": {**gif, "clip_hold_s": hold_ms / MILLISECONDS}},
     }
+
+
+def read_hero(
+    runs_dir: Path, hero: HeroAssetConfig
+) -> tuple[list[Path], int, list[dict[str, Any]], dict[str, Any]]:
+    """Finds the frames of the hero animation and what its panels show.
+
+    Args:
+        runs_dir: Directory of all runs.
+        hero: Which run of ``scripts/render_hero.py``.
+
+    Returns:
+        The files of the frames in their order, the frame rate of the run,
+        what the run recorded of every panel (its set, scene, stage, passage,
+        planning time, trajectory duration and view) and the provenance of the run.
+
+    Raises:
+        AssetError: If the run is not a finished run of the script, does not
+            describe its frames and panels, or its frames are not those it recorded.
+    """
+    _, metrics, provenance = read_run(runs_dir, hero.run, HERO_SCRIPT)
+    run_dir = runs_dir / hero.run
+    try:
+        count, rate = metrics["frames"], metrics["frames_per_second"]
+        if not (isinstance(count, int) and isinstance(rate, int)):
+            raise TypeError(
+                f"frames {count!r} and frames_per_second {rate!r} must be whole numbers"
+            )
+        panels = [{key: panel[key] for key in HERO_PANEL_KEYS} for panel in metrics["panels"]]
+    except (KeyError, TypeError, ValueError) as err:
+        raise AssetError(
+            f"{run_dir} does not describe its frames and panels ({type(err).__name__}: {err})"
+        ) from err
+    if count < 1 or rate < 1 or not panels:
+        raise AssetError(f"{run_dir} has no frames or no panels to show")
+    directory = run_dir / HERO_FRAMES
+    frames = [directory / f"frame_{index:04d}.png" for index in range(count)]
+    missing = [frame.name for frame in frames if not frame.is_file()]
+    if missing:
+        raise AssetError(f"{directory} has no {missing[0]}")
+    found = len(list(directory.glob("frame_*.png")))
+    if found != count:
+        raise AssetError(f"{directory} holds {found} frames, the run recorded {count}")
+    return frames, rate, panels, provenance
+
+
+def write_hero_animation(
+    runs_dir: Path,
+    assets_dir: Path,
+    hero: HeroAssetConfig,
+    drafts: list[Path],
+    staged: list[tuple[Path, Path]],
+) -> dict[str, Any]:
+    """Writes the hero animation as the draft of a GIF.
+
+    Args:
+        runs_dir: Directory of all runs.
+        assets_dir: Directory of the assets.
+        hero: The run and the settings of the GIF.
+        drafts: The drafts of the script, which this extends.
+        staged: The drafts with their places, which this extends.
+
+    Returns:
+        The record of the asset: its file, its run, the panels and what was written.
+
+    Raises:
+        AssetError: If the run does not fit, a frame has another size than
+            the first, or the GIF is larger than the config allows at the
+            smaller size too.
+        OSError: If a frame cannot be read or the draft cannot be written.
+        ValueError: If the frame rate of the run is one that a GIF cannot play.
+    """
+    frames, rate, panels, provenance = read_hero(runs_dir, hero)
+    pictures, first_size = [], None
+    for frame in frames:
+        with Image.open(frame) as image:
+            if first_size is None:
+                first_size = image.size
+            elif image.size != first_size:
+                raise AssetError(
+                    f"{frame} is {image.size[0]} x {image.size[1]} px, the first frame "
+                    f"{first_size[0]} x {first_size[1]} px"
+                )
+            pictures.append(np.asarray(image.convert("RGB")))
+    draft = assets_dir / f".draft_{HERO_GIF}"
+    drafts.append(draft)
+    gif = write_budgeted_gif(
+        pictures, frame_durations(len(pictures), rate), rate, draft, hero, "the hero animation"
+    )
+    staged.append((draft, assets_dir / HERO_GIF))
+    return {"files": [HERO_GIF], "runs": [provenance], "data": {"panels": panels, "gif": gif}}
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -1345,6 +1601,10 @@ def main(argv: list[str] | None = None) -> int:
                 record["assets"][METHODS_ANIMATION] = write_methods_animation(
                     args.runs_dir, args.assets_dir, assets.methods, drafts, staged
                 )
+            if assets.hero is not None:
+                record["assets"][HERO] = write_hero_animation(
+                    args.runs_dir, args.assets_dir, assets.hero, drafts, staged
+                )
             # The record of the assets before any asset is replaced: a number that it
             # cannot hold stops the script here.
             record_draft.write_text(
@@ -1417,6 +1677,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 args.assets_dir / METHODS_GIF,
                 args.assets_dir / METHODS_VIDEO,
+                args.assets_dir / HERO_GIF,
             ]
             for file in stale:
                 if file.name not in kept and file.is_file():

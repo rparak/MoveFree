@@ -31,8 +31,7 @@ training:
   # have a contrast of 6.66 and 4.38, at least 3:1.
   styles: [light, dark]
 
-# The three methods side by side on the same scenes, as a GIF and an MP4 (the MP4
-# needs ffmpeg). Each panel is a run of scripts/replay.py --mode frames
+# The three methods side by side on the same scenes, as a GIF. Each panel is a run of scripts/replay.py --mode frames
 # --frames-per-second 20 --evaluation-run <evaluation run>, which draws the stored
 # path and trajectory of that run, not a new plan. The runs are those of planner seed
 # 0 and of the models of seed 0. The scenes are chosen by a rule, not by eye: on the
@@ -73,10 +72,11 @@ methods:
   text_color: "#e6e9ef"
   # The end of every clip is shown this much longer [s].
   clip_hold: 1.0
-  # A larger GIF is not written [MB].
-  max_megabytes: 8.0
-  # The quality of the H.264 video, 0 (lossless) to 51.
-  video_crf: 20
+  # A GIF larger than this at full size is made again at 960 px and 12 frames per
+  # second; if it is still larger, it is not written [MB].
+  max_megabytes: 5.0
+  reduced_width: 960
+  reduced_frames_per_second: 12
   # The palette of the GIF as for the motion above.
   dither_strength: 3.0
   palette_frames: 10
@@ -89,3 +89,9 @@ methods:
 # draws them from the stored runs of the final test; null until that run exists.
 # how_it_works_sides goes into the README and SPEC.md, how_it_works_over into SPEC.md.
 how_it_works: null
+
+# The hero animation of the README: MoveFree-IL-Hybrid (CVAE) on nine scenes at once,
+# made from the frames of a run of scripts/render_hero.py --config configs/viz/hero.yaml,
+# which draws the stored paths and trajectories of the final runs; null until that
+# run exists.
+hero: null
