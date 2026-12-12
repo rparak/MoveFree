@@ -1420,3 +1420,91 @@ def test_figure_of_the_path_quality_is_drawn_from_its_analysis_run(
     # The figure that the config no longer asks for leaves the assets.
     assert script.main(with_assets(arguments, path_quality=None)) == 0
     assert not list(assets_dir.glob("path_quality*"))
+
+
+IMAGES_RUN = "2026-01-01_0005_how_it_works"
+
+
+def test_four_panel_images_are_copied_from_their_run_byte_for_byte(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    runs_dir = tmp_path / "runs"
+    shown = {
+        "how_it_works_sides": {"file": "how_it_works_sides.png", "scene_seed": 121006, "level": 0},
+        "how_it_works_over": {"file": "how_it_works_over.jpg", "scene_seed": 121580, "level": 3},
+    }
+    run_dir = write_config_run(
+        runs_dir, IMAGES_RUN, {"script": "render_how_it_works.py"}, {"images": shown}
+    )
+    Image.new("RGB", (8, 6), (10, 20, 30)).save(run_dir / "how_it_works_sides.png")
+    Image.new("RGB", (8, 6), (30, 20, 10)).save(run_dir / "how_it_works_over.jpg")
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir()
+    # The image of an earlier version, as a PNG where the run now has a JPEG.
+    (assets_dir / "how_it_works_over.png").write_bytes(b"earlier")
+
+    asked = {"run": IMAGES_RUN, "images": ["how_it_works_sides", "how_it_works_over"]}
+    assert script.main(with_assets(arguments, how_it_works=asked)) == 0
+
+    for name in ("how_it_works_sides.png", "how_it_works_over.jpg"):
+        assert (assets_dir / name).read_bytes() == (run_dir / name).read_bytes()
+    assert not (assets_dir / "how_it_works_over.png").exists()
+    recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert recorded["how_it_works"] == {
+        "files": ["how_it_works_sides.png", "how_it_works_over.jpg"],
+        "runs": [{"run": IMAGES_RUN, "git_commit": FRAMES_COMMIT, "work_tree_modified": False}],
+        "data": shown,
+    }
+
+    # Only the images that the config asks for are kept.
+    one = {"run": IMAGES_RUN, "images": ["how_it_works_sides"]}
+    assert script.main(with_assets(arguments, how_it_works=one)) == 0
+    assert sorted(file.name for file in assets_dir.glob("how_it_works_*")) == [
+        "how_it_works_sides.png"
+    ]
+    assert script.main(with_assets(arguments, how_it_works=None)) == 0
+    assert not list(assets_dir.glob("how_it_works_*"))
+
+
+@pytest.mark.parametrize(
+    ("images", "message"),
+    [
+        ({}, "did not make the image how_it_works_sides"),
+        ({"how_it_works_sides": {"file": "../how_it_works_sides.png"}}, "did not make the image"),
+        ({"how_it_works_sides": {"file": "other.png"}}, "not a file of the image"),
+        ({"how_it_works_sides": {"file": "how_it_works_sides.gif"}}, "not a file of the image"),
+        ({"how_it_works_sides": {"file": "how_it_works_sides.png"}}, "has no how_it_works_sides"),
+    ],
+)
+def test_image_that_the_run_did_not_make_makes_no_assets(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    images: dict,
+    message: str,
+) -> None:
+    write_config_run(
+        tmp_path / "runs", IMAGES_RUN, {"script": "render_how_it_works.py"}, {"images": images}
+    )
+    asked = {"run": IMAGES_RUN, "images": ["how_it_works_sides"]}
+
+    assert script.main(with_assets(arguments, how_it_works=asked)) == 1
+    assert message in caplog.text
+    assert not list((tmp_path / "assets").glob("how_it_works_*"))
+
+
+def test_image_that_is_a_link_out_of_its_run_makes_no_assets(
+    script: ModuleType, arguments: list[str], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    outside = tmp_path / "elsewhere.png"
+    Image.new("RGB", (8, 6)).save(outside)
+    images = {"how_it_works_sides": {"file": "how_it_works_sides.png"}}
+    run_dir = write_config_run(
+        tmp_path / "runs", IMAGES_RUN, {"script": "render_how_it_works.py"}, {"images": images}
+    )
+    (run_dir / "how_it_works_sides.png").symlink_to(outside)
+    asked = {"run": IMAGES_RUN, "images": ["how_it_works_sides"]}
+
+    assert script.main(with_assets(arguments, how_it_works=asked)) == 1
+    assert "has no how_it_works_sides.png" in caplog.text

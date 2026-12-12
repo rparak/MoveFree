@@ -38,6 +38,7 @@ Configs of development runs are not kept here. Every stored run holds its resolv
 | `viz/render.yaml` | final | the look of rendered scenes and motions | `replay.py` |
 | `viz/results.yaml` | final | the result figures | `plot_results.py` |
 | `viz/readme_assets.yaml` | final | the runs that the README figures and animation are made from | `make_readme_assets.py` |
+| `viz/how_it_works.yaml` | final | the four-panel images of "How it works": scene rules, cameras and look | `render_how_it_works.py` |
 
 The tests check the final configs against the published runs: `tests/unit/config/` loads every
 config, and `tests/integration/test_final_training_configs.py` compares `training/final/*.yaml`

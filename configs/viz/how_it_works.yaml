@@ -1,0 +1,112 @@
+# The four-panel images of "How it works". Schema: movefree.config.HowItWorksConfig.
+# Read by scripts/render_how_it_works.py, which writes them into a run; nothing is
+# planned. Media: scripts/make_readme_assets.py copies them into docs/assets/.
+# Run by: python scripts/render_how_it_works.py --config configs/viz/how_it_works.yaml
+#   --name how_it_works
+# Angles in radians, lengths in meters.
+
+# The final test with the models of seed 0 and planner seed 0.
+mse_run: 2026-12-11_0959_final_test_il_n1_mse_s0
+il_run: 2026-12-08_1250_final_test_il_n16_s0
+hybrid_run: 2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0
+
+look:
+  # Two by two panels of 800 x 600 px: an image of 1600 x 1200 px.
+  panel_width: 800
+  panel_height: 600
+  camera_margin: 1.12
+  # A neutral grey box, partly see-through, so that the stretch of a path inside it
+  # shows; bright edges give its shape.
+  box: "#9aa3ad"
+  box_opacity: 0.45
+  box_edge: "#f2f5f8"
+  marks: "#e6e9ef"
+  # The colours of the methods (configs/viz/results.yaml): MoveFree-IL (MSE) and
+  # MoveFree-IL (CVAE); the candidates that were not chosen in a faint grey.
+  mse: "#8a63d2"
+  candidates: "#f47230"
+  other_candidates: "#5d6673"
+  collision: "#ff5a5f"
+  path_radius: 0.006
+  candidate_radius: 0.004
+  other_radius: 0.0025
+  chosen_radius: 0.009
+  collision_radius: 0.009
+  collision_dot_radius: 0.016
+  start_ring_radius: 0.05
+  goal_radius: 0.024
+  ghost_opacity: 0.34
+  # At 100 px per inch, 17 pt is 24 px in the image and 19 pt is 26 px. The README
+  # shows the image about 830 px wide, about half its width: 12 and 14 px on the page.
+  label_size: 17
+  caption_size: 19
+  text: "#e6e9ef"
+  # A faint backing in the background colour of the renders, where text lies over
+  # the robot.
+  text_background: "#0b0f17"
+  text_background_opacity: 0.55
+  labels:
+    - ""
+    - "MoveFree-IL (MSE)"
+    - "MoveFree-IL (CVAE)"
+    - "MoveFree-IL / MoveFree-IL-Hybrid (CVAE)"
+  captions:
+    - "The task"
+    - "MSE: the average collides"
+    - "CVAE: 16 different candidates"
+    - "Shortest free candidate is used"
+  max_kilobytes: 600
+  jpeg_quality: 90
+
+images:
+  # SPEC.md, the methods: a move that starts low near the floor, with candidates over
+  # the box. Every level asks, on top of the fixed conditions (the MSE path through
+  # the box, candidates that pass the box, not through it, in two classes or more,
+  # the chosen candidate passed directly): at the start a low tool center point
+  # that points roughly down; start and goal on opposite sides of the box; the box
+  # slightly above the floor; the chosen path over the box. Relaxed in order: the
+  # tool to 60 deg, the height to 0.4 m, then the box height dropped.
+  - name: how_it_works_over
+    scene_seed: 121580
+    levels:
+      - start_height_max: 0.3
+        start_tool_angle_max: 0.7853981633974483 # 45 deg
+        opposite_sides: true
+        box_bottom: [0.01, 0.15]
+        chosen_passage: over
+      - start_height_max: 0.3
+        start_tool_angle_max: 1.0471975511965976 # 60 deg
+        opposite_sides: true
+        box_bottom: [0.01, 0.15]
+        chosen_passage: over
+      - start_height_max: 0.4
+        start_tool_angle_max: 1.0471975511965976
+        opposite_sides: true
+        box_bottom: [0.01, 0.15]
+        chosen_passage: over
+      - start_height_max: 0.4
+        start_tool_angle_max: 1.0471975511965976
+        opposite_sides: true
+        box_bottom: null
+        chosen_passage: over
+    # 45 deg from the side direction, 12 deg above: the box is seen almost edge-on,
+    # so that the chosen path shows above its top. From higher up, a path over the
+    # box lies within its outline in the image.
+    azimuth_offset: 0.7853981633974483
+    elevation: -0.20943951023931956
+    # The wrist of the robot at the start covers where some candidates begin.
+    see_through_start: true
+  # The README, "How it works", and SPEC.md: the candidates on the left and on the
+  # right of the box, the clearest of the two. Only the fixed conditions.
+  - name: how_it_works_sides
+    scene_seed: 121006
+    levels:
+      - start_height_max: null
+        start_tool_angle_max: null
+        opposite_sides: false
+        box_bottom: null
+        chosen_passage: null
+    # 40 deg from the side direction, 35 deg above.
+    azimuth_offset: -0.6981317007977318
+    elevation: -0.6108652381980153
+    see_through_start: false

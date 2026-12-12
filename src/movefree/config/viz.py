@@ -736,6 +736,36 @@ class PathQualityFigureConfig:
         _check_styles(self.styles)
 
 
+# Every four-panel image is named with this prefix, which the README assets are told
+# apart by.
+FOUR_PANEL_PREFIX = "how_it_works_"
+
+
+@dataclass(frozen=True)
+class HowItWorksAssetConfig:
+    """The four-panel images of "How it works", from a run of ``scripts/render_how_it_works.py``.
+
+    Attributes:
+        run: Run folder of the script.
+        images: Names of its images that are copied as they are, none twice; each
+            begins with ``FOUR_PANEL_PREFIX``.
+    """
+
+    run: str
+    images: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _check_run_folder("run", self.run)
+        if not self.images or len(set(self.images)) != len(self.images):
+            raise ValueError("images must name at least one image, none twice")
+        for image in self.images:
+            if not _NAME.fullmatch(image) or not image.startswith(FOUR_PANEL_PREFIX):
+                raise ValueError(
+                    f"an image name must be a name that begins with {FOUR_PANEL_PREFIX!r}, "
+                    f"got {image!r}"
+                )
+
+
 @dataclass(frozen=True)
 class ReadmeAssetsConfig:
     """The stored runs that the assets of the README are made from.
@@ -747,6 +777,7 @@ class ReadmeAssetsConfig:
         training: Runs of the figure of the training; ``None`` for none.
         methods: Runs of the animation of the methods; ``None`` for none.
         path_quality: Run of the figure of the path quality; ``None`` for none.
+        how_it_works: Run of the four-panel images of "How it works"; ``None`` for none.
     """
 
     survey_plots: SurveyPlotsConfig | None
@@ -755,6 +786,7 @@ class ReadmeAssetsConfig:
     training: TrainingCurvesConfig | None = None
     methods: MethodsAnimationConfig | None = None
     path_quality: PathQualityFigureConfig | None = None
+    how_it_works: HowItWorksAssetConfig | None = None
 
 
 # Name of the files of a figure: lowercase letters, digits and underscores.
@@ -917,3 +949,229 @@ class ResultsFiguresConfig:
         names = [curve.name for curve in self.curves]
         if len(set(names)) != len(names):
             raise ValueError(f"two curves have one name: {names}")
+
+
+# The four panels of a "How it works" image, in their order.
+FOUR_PANELS = 4
+# The homotopy labels that a chosen path can be required to have.
+_PASSAGES = ("left", "right", "over", "under")
+
+
+@dataclass(frozen=True)
+class SceneRuleLevel:
+    """One level of the rule that picks the scene of a four-panel image.
+
+    A condition that is ``None`` (or ``False``) is not asked. The conditions of
+    every level come on top of the fixed ones of the image (the MSE path
+    collides through the box, the candidates cover two classes or more, the
+    chosen candidate passes directly).
+
+    Attributes:
+        start_height_max: Largest height of the tool center point above the
+            floor at the start [m].
+        start_tool_angle_max: Largest angle between the tool axis and straight
+            down at the start [rad].
+        opposite_sides: The tool center points at the start and at the goal lie
+            on opposite sides of the box, along its thickness.
+        box_bottom: Lowest and highest height of the bottom of the box [m].
+        chosen_passage: Homotopy label that the chosen candidate must have.
+    """
+
+    start_height_max: float | None
+    start_tool_angle_max: float | None
+    opposite_sides: bool
+    box_bottom: tuple[float, float] | None
+    chosen_passage: str | None
+
+    def __post_init__(self) -> None:
+        if self.start_height_max is not None and not self.start_height_max > 0.0:
+            raise ValueError(f"start_height_max must be positive, got {self.start_height_max}")
+        angle = self.start_tool_angle_max
+        if angle is not None and not 0.0 < angle <= math.pi:
+            raise ValueError(f"start_tool_angle_max must lie within (0, pi], got {angle}")
+        if self.box_bottom is not None and not self.box_bottom[0] < self.box_bottom[1]:
+            raise ValueError(f"box_bottom must be a range (low, high), got {self.box_bottom}")
+        if self.chosen_passage is not None and self.chosen_passage not in _PASSAGES:
+            raise ValueError(
+                f"chosen_passage must be one of {_PASSAGES}, got {self.chosen_passage!r}"
+            )
+
+
+@dataclass(frozen=True)
+class FourPanelImage:
+    """One four-panel image: its scene rule, the scene it finds and its camera.
+
+    Attributes:
+        name: Name of its file, without the suffix; it begins with ``FOUR_PANEL_PREFIX``.
+        scene_seed: The scene that the rule must find; the image is not made
+            if it finds another.
+        levels: The levels of the rule, strictest first; the first level that
+            finds a scene decides, and within it the lowest scene seed.
+        azimuth_offset: Direction of view about the vertical, from the side
+            direction of the scene (across the motion from the start to the
+            goal, toward the robot base) [rad].
+        elevation: Angle of the direction of view above the horizontal; negative
+            looks down [rad].
+        see_through_start: Draw the robot at the start see-through in the
+            panels of the MSE path and of the candidates, where it would hide
+            the start of a path.
+    """
+
+    name: str
+    scene_seed: int
+    levels: tuple[SceneRuleLevel, ...]
+    azimuth_offset: float
+    elevation: float
+    see_through_start: bool
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.name) or not self.name.startswith(FOUR_PANEL_PREFIX):
+            raise ValueError(
+                f"name must be lowercase words joined by _ that begin with "
+                f"{FOUR_PANEL_PREFIX!r}, got {self.name!r}"
+            )
+        if self.scene_seed < 0:
+            raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
+        if not self.levels:
+            raise ValueError(f"{self.name}: the rule needs at least one level")
+        if not -math.pi <= self.azimuth_offset <= math.pi:
+            raise ValueError(f"azimuth_offset must lie within [-pi, pi], got {self.azimuth_offset}")
+        if not -math.pi / 2.0 < self.elevation < 0.0:
+            raise ValueError(f"elevation must look down, within (-pi/2, 0), got {self.elevation}")
+
+
+@dataclass(frozen=True)
+class FourPanelLook:
+    """How the four-panel images look: sizes, colours, line radii and text.
+
+    Attributes:
+        panel_width: Width of one panel [px]; the image is two panels wide.
+        panel_height: Height of one panel [px]; the image is two panels high.
+        camera_margin: Free space around what a panel frames; 1 would just fit it.
+        box: Colour of the box.
+        box_opacity: Opacity of the box, so that the paths inside it show.
+        box_edge: Colour of the edges of the box.
+        marks: Colour of the ring at the start and of the marker at the goal.
+        mse: Colour of the path of MoveFree-IL (MSE).
+        candidates: Colour of the candidates of the CVAE and of the chosen one.
+        other_candidates: Colour of the candidates that were not chosen.
+        collision: Colour of the stretch of a path inside the box.
+        path_radius: Radius of the line of the MSE path [m].
+        candidate_radius: Radius of the line of a candidate [m].
+        other_radius: Radius of the line of a candidate that was not chosen [m].
+        chosen_radius: Radius of the line of the chosen candidate [m].
+        collision_radius: Radius of the line inside the box [m].
+        collision_dot_radius: Radius of the dots where a path enters and leaves the box [m].
+        start_ring_radius: Radius of the ring at the start [m].
+        goal_radius: Radius of the marker at the goal [m].
+        ghost_opacity: Opacity of the see-through robot at the start.
+        label_size: Size of the name of the method of a panel [pt].
+        caption_size: Size of the caption of a panel [pt].
+        text: Colour of the text.
+        text_background: Colour of the faint backing of the text, which keeps it
+            readable where it lies over the robot.
+        text_background_opacity: Opacity of that backing.
+        labels: The name of the method of every panel, in order; empty for none.
+        captions: The caption of every panel, in order.
+        max_kilobytes: Largest size of an image file [KB].
+        jpeg_quality: Quality of the JPEG file of an image that a PNG would
+            make larger than the budget, 1 to 95.
+    """
+
+    panel_width: int
+    panel_height: int
+    camera_margin: float
+    box: str
+    box_opacity: float
+    box_edge: str
+    marks: str
+    mse: str
+    candidates: str
+    other_candidates: str
+    collision: str
+    path_radius: float
+    candidate_radius: float
+    other_radius: float
+    chosen_radius: float
+    collision_radius: float
+    collision_dot_radius: float
+    start_ring_radius: float
+    goal_radius: float
+    ghost_opacity: float
+    label_size: float
+    caption_size: float
+    text: str
+    text_background: str
+    text_background_opacity: float
+    labels: tuple[str, ...]
+    captions: tuple[str, ...]
+    max_kilobytes: float
+    jpeg_quality: int
+
+    def __post_init__(self) -> None:
+        _require_positive(
+            self,
+            (
+                "panel_width",
+                "panel_height",
+                "camera_margin",
+                "path_radius",
+                "candidate_radius",
+                "other_radius",
+                "chosen_radius",
+                "collision_radius",
+                "collision_dot_radius",
+                "start_ring_radius",
+                "goal_radius",
+                "label_size",
+                "caption_size",
+                "max_kilobytes",
+            ),
+        )
+        colors = ("box", "box_edge", "marks", "mse", "candidates", "other_candidates")
+        _require_colors(self, (*colors, "collision", "text", "text_background"))
+        _require_unit_interval(self, ("box_opacity", "ghost_opacity", "text_background_opacity"))
+        if len(self.labels) != FOUR_PANELS or len(self.captions) != FOUR_PANELS:
+            raise ValueError(
+                f"labels and captions need one entry per panel ({FOUR_PANELS}), got "
+                f"{len(self.labels)} and {len(self.captions)}"
+            )
+        if not all(self.captions):
+            raise ValueError("every panel needs a caption")
+        if not 1 <= self.jpeg_quality <= 95:  # noqa: PLR2004 - the range of Pillow
+            raise ValueError(f"jpeg_quality must lie within [1, 95], got {self.jpeg_quality}")
+
+
+@dataclass(frozen=True)
+class HowItWorksConfig:
+    """The four-panel images of "How it works", made from the stored final test.
+
+    Every panel is rendered from a stored run or recomputed from a stored
+    model; nothing is planned. The MSE path and the 16 candidates, which the
+    runs do not store, are drawn again from the models of the runs with the seed
+    of the query, and the chosen candidate must equal the stored path bit for bit.
+
+    Attributes:
+        mse_run: Run of the evaluation of MoveFree-IL (MSE) on the final test.
+        il_run: Run of MoveFree-IL (CVAE) on the final test, with the same model
+            seed and planner seed.
+        hybrid_run: Run of MoveFree-IL-Hybrid (CVAE) on the final test, with the
+            same model.
+        look: How the images look.
+        images: The images.
+    """
+
+    mse_run: str
+    il_run: str
+    hybrid_run: str
+    look: FourPanelLook
+    images: tuple[FourPanelImage, ...]
+
+    def __post_init__(self) -> None:
+        for name in ("mse_run", "il_run", "hybrid_run"):
+            _check_run_folder(name, getattr(self, name))
+        if not self.images:
+            raise ValueError("at least one image is needed")
+        names = [image.name for image in self.images]
+        if len(set(names)) != len(names):
+            raise ValueError(f"every image needs a name of its own, got {names}")

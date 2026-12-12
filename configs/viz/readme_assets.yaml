@@ -83,3 +83,9 @@ methods:
   palette_count_exponent: 0.5
   palette_outlier_colors: 64
   palette_refinements: 10
+
+# The four-panel images of "How it works": copied as they are from a run of
+# scripts/render_how_it_works.py --config configs/viz/how_it_works.yaml, which
+# draws them from the stored runs of the final test; null until that run exists.
+# how_it_works_sides goes into the README and SPEC.md, how_it_works_over into SPEC.md.
+how_it_works: null

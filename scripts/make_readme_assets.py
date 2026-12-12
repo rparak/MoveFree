@@ -31,6 +31,9 @@ Assets today:
   and the TCP path length of RRT-Connect and MoveFree-IL-Hybrid on paired
   queries, by the stage of MoveFree-IL-Hybrid, from a run of
   ``scripts/analyze_path_quality.py``, as a PNG image in every style of the config;
+* ``how_it_works_<image>``, if the config names a run for it: the four-panel
+  images of "How it works", copied as they are (PNG, or JPEG where a PNG was
+  over the size budget) from a run of ``scripts/render_how_it_works.py``;
 * ``training_history``, if the config names runs for it: the loss and the
   validation any-of-N rate over the epochs of a CVAE and an MSE model, with
   the selected epoch, as a PNG image in every style of the config;
@@ -75,6 +78,7 @@ from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, stored_git_
 from movefree.config import (
     METHODS,
     ConfigError,
+    HowItWorksAssetConfig,
     MethodClip,
     MethodsAnimationConfig,
     MotionGifConfig,
@@ -87,6 +91,8 @@ from movefree.config import (
     hex_to_rgb,
     load_config,
 )
+from movefree.viz.how_it_works import JPEG as FOUR_PANEL_JPEG
+from movefree.viz.how_it_works import PNG as FOUR_PANEL_PNG
 from movefree.viz.plots import (
     FORMATS,
     RASTER_FORMAT,
@@ -147,6 +153,10 @@ PLOT_RESULTS_SCRIPT = "plot_results.py"
 TRAIN_SCRIPT = "train.py"
 QUALITY_SCRIPT = "analyze_path_quality.py"
 PATH_QUALITY = "path_quality"
+HOW_IT_WORKS_SCRIPT = "render_how_it_works.py"
+HOW_IT_WORKS = "how_it_works"
+# The formats that a four-panel image is written in.
+HOW_IT_WORKS_SUFFIXES = tuple(f".{suffix}" for suffix in (FOUR_PANEL_PNG, FOUR_PANEL_JPEG))
 EVALUATION_SCRIPT = "evaluate.py"
 RESULTS_PREFIX = "results_"
 TRAINING = "training_history"
@@ -652,6 +662,45 @@ def read_result_figures(
             name = variant_stem(Path(f"{RESULTS_PREFIX}{figure}"), style).name
             files.append((source, f"{name}.{RASTER_FORMAT}"))
         shown["figures"][figure] = drawn[figure]
+    return files, shown, provenance
+
+
+def read_how_it_works(
+    runs_dir: Path, how_it_works: HowItWorksAssetConfig
+) -> tuple[list[tuple[Path, str]], dict[str, Any], dict[str, Any]]:
+    """Finds the four-panel images of "How it works" that the README and SPEC.md show.
+
+    Args:
+        runs_dir: Directory of all runs.
+        how_it_works: Which run of ``scripts/render_how_it_works.py`` and which of its images.
+
+    Returns:
+        Every file that is copied with the name it keeps in the assets, what
+        the run recorded of every image (its scene, the level of the rule that
+        found it and what the rule saw), and the provenance of the run.
+
+    Raises:
+        AssetError: If the run is not a finished run of the script, or lacks an image.
+    """
+    _, metrics, provenance = read_run(runs_dir, how_it_works.run, HOW_IT_WORKS_SCRIPT)
+    run_dir = runs_dir / how_it_works.run
+    made = metrics.get("images") if isinstance(metrics, dict) else None
+    if not isinstance(made, dict):
+        raise AssetError(f"{run_dir} does not list its images")
+    files, shown = [], {}
+    for image in how_it_works.images:
+        entry = made.get(image)
+        name = entry.get("file") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or Path(name).name != name:
+            raise AssetError(f"{run_dir} did not make the image {image}")
+        source = run_dir / name
+        if source.suffix not in HOW_IT_WORKS_SUFFIXES or source.stem != image:
+            raise AssetError(f"{run_dir}: {name} is not a file of the image {image}")
+        # A link could copy a file from outside the run.
+        if source.is_symlink() or not source.is_file():
+            raise AssetError(f"{run_dir} has no {name}")
+        files.append((source, name))
+        shown[image] = entry
     return files, shown, provenance
 
 
@@ -1251,6 +1300,21 @@ def main(argv: list[str] | None = None) -> int:
                     "runs": [results_source],
                     "data": results_data,
                 }
+            if assets.how_it_works is not None:
+                image_files, images_data, images_source = read_how_it_works(
+                    args.runs_dir, assets.how_it_works
+                )
+                for source, name in image_files:
+                    draft = args.assets_dir / f".draft_{name}"
+                    drafts.append(draft)
+                    # The image as the run holds it, byte for byte.
+                    shutil.copyfile(source, draft)
+                    staged.append((draft, args.assets_dir / name))
+                record["assets"][HOW_IT_WORKS] = {
+                    "files": [name for _, name in image_files],
+                    "runs": [images_source],
+                    "data": images_data,
+                }
             histories = None
             if assets.training is not None:
                 histories, training_data, training_sources = read_training(
@@ -1340,6 +1404,11 @@ def main(argv: list[str] | None = None) -> int:
                 }
             stale = [
                 *args.assets_dir.glob(f"{RESULTS_PREFIX}*"),
+                *(
+                    file
+                    for file in args.assets_dir.glob(f"{HOW_IT_WORKS}_*")
+                    if file.suffix in HOW_IT_WORKS_SUFFIXES
+                ),
                 *(
                     variant_stem(args.assets_dir / stem, style).with_suffix(suffix)
                     for stem in (TRAINING, PATH_QUALITY, PASSAGE_SHARES, DISTINCT_CLASSES)

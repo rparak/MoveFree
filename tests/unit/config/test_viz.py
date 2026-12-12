@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,6 +13,10 @@ import pytest
 from movefree.config import (
     CURVE_COLUMNS,
     ConfigError,
+    FourPanelImage,
+    FourPanelLook,
+    HowItWorksAssetConfig,
+    HowItWorksConfig,
     MethodsAnimationConfig,
     PathQualityFigureConfig,
     PlaybackConfig,
@@ -19,6 +24,7 @@ from movefree.config import (
     RenderConfig,
     ResultFiguresAssetConfig,
     ResultsFiguresConfig,
+    SceneRuleLevel,
     TrainingCurvesConfig,
     from_dict,
     hex_to_rgb,
@@ -430,3 +436,162 @@ def test_figures_of_the_results_and_of_the_training_name_their_runs() -> None:
             TrainingCurvesConfig(
                 cvae_run=RUN, mse_run=RUN, cvae_color="#f47230", mse_color="#8a63d2", styles=bad
             )
+
+
+def test_shipped_four_panel_config_names_its_scenes_and_their_rules(repo_root: Path) -> None:
+    config = load_config(repo_root / "configs" / "viz" / "how_it_works.yaml", HowItWorksConfig)
+    images = {image.name: image for image in config.images}
+    assert set(images) == {"how_it_works_over", "how_it_works_sides"}
+    # The SPEC image: the rule asks for a move over the box and relaxes in the order
+    # that was decided, the tool angle, then the height, then the box height.
+    over = images["how_it_works_over"]
+    assert over.scene_seed == 121580
+    assert [level.start_tool_angle_max for level in over.levels] == pytest.approx(
+        [math.radians(45)] + [math.radians(60)] * 3
+    )
+    assert [level.start_height_max for level in over.levels] == [0.3, 0.3, 0.4, 0.4]
+    assert [level.box_bottom is None for level in over.levels] == [False, False, False, True]
+    assert {level.chosen_passage for level in over.levels} == {"over"}
+    assert all(level.opposite_sides for level in over.levels)
+    assert over.see_through_start
+    # The README image: only the fixed conditions.
+    sides = images["how_it_works_sides"]
+    assert sides.scene_seed == 121006
+    assert sides.levels == (
+        SceneRuleLevel(
+            start_height_max=None,
+            start_tool_angle_max=None,
+            opposite_sides=False,
+            box_bottom=None,
+            chosen_passage=None,
+        ),
+    )
+    look = config.look
+    # 1600 x 1200 px, at most 600 KB, in the colours of the methods.
+    assert (2 * look.panel_width, 2 * look.panel_height) == (1600, 1200)
+    assert look.max_kilobytes == 600
+    assert (look.mse, look.candidates) == ("#8a63d2", "#f47230")
+    assert look.captions == (
+        "The task",
+        "MSE: the average collides",
+        "CVAE: 16 different candidates",
+        "Shortest free candidate is used",
+    )
+    assert look.labels == (
+        "",
+        "MoveFree-IL (MSE)",
+        "MoveFree-IL (CVAE)",
+        "MoveFree-IL / MoveFree-IL-Hybrid (CVAE)",
+    )
+    # No text calls the move pick and place, nor pick-and-place-like.
+    text = (repo_root / "configs" / "viz" / "how_it_works.yaml").read_text(encoding="utf-8")
+    assert not re.search(r"pick.?and.?place", text, re.IGNORECASE)
+    # The chosen candidate is drawn thicker than the others, and they fainter than all.
+    assert look.chosen_radius > look.candidate_radius > look.other_radius
+
+
+LEVEL = {
+    "start_height_max": 0.3,
+    "start_tool_angle_max": 1.0,
+    "opposite_sides": True,
+    "box_bottom": [0.0, 0.1],
+    "chosen_passage": "over",
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"start_height_max": 0.0}, "start_height_max"),
+        ({"start_tool_angle_max": 0.0}, "start_tool_angle_max"),
+        ({"start_tool_angle_max": 4.0}, "start_tool_angle_max"),
+        ({"box_bottom": [0.1, 0.1]}, "box_bottom"),
+        ({"chosen_passage": "through"}, "chosen_passage"),
+    ],
+)
+def test_level_of_a_scene_rule_refuses_conditions_no_scene_can_meet(
+    changes: dict, message: str
+) -> None:
+    assert from_dict(SceneRuleLevel, LEVEL).box_bottom == (0.0, 0.1)
+    with pytest.raises(ConfigError, match=message):
+        from_dict(SceneRuleLevel, LEVEL | changes)
+
+
+IMAGE = {
+    "name": "how_it_works_over",
+    "scene_seed": 121580,
+    "levels": [LEVEL],
+    "azimuth_offset": 1.5,
+    "elevation": -0.7,
+    "see_through_start": True,
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"name": "How it works"}, "name"),
+        # Every image name begins with how_it_works_, by which the assets know it.
+        ({"name": "pipeline"}, "how_it_works_"),
+        ({"scene_seed": -1}, "scene_seed"),
+        ({"levels": []}, "at least one level"),
+        ({"azimuth_offset": 3.2}, "azimuth_offset"),
+        ({"elevation": 0.0}, "elevation"),
+        ({"elevation": -math.pi / 2}, "elevation"),
+    ],
+)
+def test_four_panel_image_refuses_a_camera_or_rule_it_cannot_use(
+    changes: dict, message: str
+) -> None:
+    assert from_dict(FourPanelImage, IMAGE).levels[0].chosen_passage == "over"
+    with pytest.raises(ConfigError, match=message):
+        from_dict(FourPanelImage, IMAGE | changes)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"panel_width": 0}, "panel_width"),
+        ({"chosen_radius": 0.0}, "chosen_radius"),
+        ({"box": "grey"}, "box"),
+        ({"box_opacity": 1.5}, "box_opacity"),
+        ({"labels": ["", "a", "b"]}, "one entry per panel"),
+        ({"captions": ["a", "b", "", "d"]}, "caption"),
+        ({"jpeg_quality": 96}, "jpeg_quality"),
+        ({"jpeg_quality": 0}, "jpeg_quality"),
+    ],
+)
+def test_four_panel_look_refuses_values_it_cannot_draw(
+    repo_root: Path, changes: dict, message: str
+) -> None:
+    data = load_yaml_look(repo_root)
+    assert from_dict(FourPanelLook, data).jpeg_quality == 90
+    with pytest.raises(ConfigError, match=message):
+        from_dict(FourPanelLook, data | changes)
+
+
+def load_yaml_look(repo_root: Path) -> dict:
+    """The look of the shipped four-panel config as plain data."""
+    config = load_config(repo_root / "configs" / "viz" / "how_it_works.yaml", HowItWorksConfig)
+    return to_data(config.look)
+
+
+def test_four_panel_config_names_run_folders_and_images_once(repo_root: Path) -> None:
+    config = load_config(repo_root / "configs" / "viz" / "how_it_works.yaml", HowItWorksConfig)
+    data = to_data(config)
+    with pytest.raises(ConfigError, match="mse_run"):
+        from_dict(HowItWorksConfig, data | {"mse_run": "final_test_mse"})
+    with pytest.raises(ConfigError, match="at least one image"):
+        from_dict(HowItWorksConfig, data | {"images": []})
+    with pytest.raises(ConfigError, match="name of its own"):
+        from_dict(HowItWorksConfig, data | {"images": [data["images"][0]] * 2})
+
+
+def test_four_panel_asset_names_its_run_and_images() -> None:
+    asset = HowItWorksAssetConfig(run=RUN, images=("how_it_works_sides",))
+    assert asset.images == ("how_it_works_sides",)
+    for bad in ((), ("how_it_works_a", "how_it_works_a"), ("How",), ("results_success",)):
+        with pytest.raises(ValueError, match="image"):
+            HowItWorksAssetConfig(run=RUN, images=bad)
+    with pytest.raises(ValueError, match="run folder"):
+        HowItWorksAssetConfig(run="how_it_works", images=("how_it_works_sides",))
