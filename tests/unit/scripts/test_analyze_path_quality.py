@@ -30,6 +30,7 @@ GOAL = np.array([1.0, -1.0, 1.0, -1.5, -1.5, 0.3])
 # The paths of the hand-made runs: waypoints, the bend at the middle [rad], duration [s].
 RRT_PATH = (4, 0.0, 2.0)
 REPAIRED = (22, 0.4, 3.0)
+HYBRID_NAME = "MoveFree-IL-Hybrid (CVAE)"
 FALLBACK = (5, -0.1, 2.5)
 
 
@@ -103,10 +104,13 @@ def write_run(
                 "success": True,
                 "status": "success",
                 "stage": stage,
-                "planning_time": 0.02,
+                # RRT-Connect plans slower than the learned methods.
+                "planning_time": 0.4 if method == "rrt_connect" else 0.01,
                 "path_length": path_length(path),
                 "waypoints": len(path),
                 "duration": timed.duration,
+                "spline_time": 0.02,
+                "time_parametrization_time": 0.005,
             }
             | (record_changes or {}).get(seed, {})
         )
@@ -302,6 +306,11 @@ def test_methods_are_compared_on_paired_queries_of_the_same_model_and_planner_se
     assert repair["methods"]["il_hybrid"]["duration"]["median"] == pytest.approx(3.0)
     assert repair["methods"]["il_hybrid"]["waypoints"]["median"] == 22.0
     assert repair["methods"]["rrt_connect"]["duration"]["median"] == pytest.approx(2.0)
+    # The end-to-end time of a query: planning + spline and timing + duration.
+    assert repair["methods"]["il_hybrid"]["end_to_end"]["median"] == pytest.approx(3.035)
+    assert repair["methods"]["rrt_connect"]["end_to_end"]["median"] == pytest.approx(2.425)
+    assert repair["methods"]["rrt_connect"]["planning_time"]["median"] == pytest.approx(0.4)
+    assert repair["methods"]["rrt_connect"]["postprocessing_time"]["median"] == pytest.approx(0.025)
     three = test["mean"]["three_way"]
     assert three["pairings"] == 2 and three["paired"] == 2.0
     assert three["methods"]["il"]["duration"]["median"] == pytest.approx(1.55)
@@ -377,6 +386,31 @@ def test_examples_follow_the_rule_and_the_report_has_every_table(
     assert "MoveFree-IL-Hybrid (CVAE)" in text and "fell back (RRT-Connect paths)" in text
     assert "| left, test 1 | RRT-Connect (baseline) | left |" in text
     assert "16 waypoints" not in text
+    # The end-to-end table: a row per stage and method, then the total of all queries.
+    assert "| Stage | Pairings | Queries | Method | Planning [s], median / p95 |" in text
+    assert "summed per query before its median" in text
+    mean = metrics["sets"]["test"]["mean"]
+
+    def end_to_end_row(title: str, split: dict, method: str, name: str) -> str:
+        numbers = split["methods"][method]
+        cells = [
+            f"{numbers[time]['median']:.{script.DECIMALS[time]}f} / "
+            f"{numbers[time]['p95']:.{script.DECIMALS[time]}f}"
+            for time in ("planning_time", "postprocessing_time", "duration", "end_to_end")
+        ]
+        head = [title, str(split["pairings"]), f"{split['paired']:.1f}", name]
+        return "| " + " | ".join([*head, *cells]) + " |"
+
+    lines = text.splitlines()
+    for method, name in (("rrt_connect", "RRT-Connect (baseline)"), ("il_hybrid", HYBRID_NAME)):
+        assert end_to_end_row("all", mean["two_way"], method, name) in lines
+        repair = mean["two_way_by_stage"]["repair"]
+        assert end_to_end_row("repaired", repair, method, name) in lines
+    # One quality line per solved query, with its end-to-end time.
+    entry = json.loads((run_dir / "quality.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert entry["end_to_end"] == pytest.approx(
+        entry["planning_time"] + entry["postprocessing_time"] + entry["duration"]
+    )
     assert script.statistics_table({}, "p95") == ["No query was solved by every method."]
     assert (run_dir / "config.yaml").is_file() and (run_dir / "git_commit.txt").is_file()
 

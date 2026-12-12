@@ -9,6 +9,7 @@ import pytest
 
 from movefree.bench.quality import (
     METRICS,
+    NUMBERS,
     PathQuality,
     QualityError,
     by_stage,
@@ -46,11 +47,28 @@ def record(query: StoredQuery, **changes: object) -> dict:
         "path_length": path_length(query.path),
         "waypoints": len(query.path),
         "duration": query.trajectory.duration,
+        "planning_time": 0.25,
+        "spline_time": 0.02,
+        "time_parametrization_time": 0.005,
     } | changes
 
 
-def quality(duration: float, tcp: float = 1.0, joint: float = 2.0, count: int = 16) -> PathQuality:
-    return PathQuality(duration=duration, tcp_length=tcp, joint_length=joint, waypoints=count)
+def quality(
+    duration: float,
+    tcp: float = 1.0,
+    joint: float = 2.0,
+    count: int = 16,
+    planning: float = 0.01,
+    postprocessing: float = 0.02,
+) -> PathQuality:
+    return PathQuality(
+        duration=duration,
+        tcp_length=tcp,
+        joint_length=joint,
+        waypoints=count,
+        planning_time=planning,
+        postprocessing_time=postprocessing,
+    )
 
 
 def test_numbers_of_a_query_are_the_arc_lengths_of_its_executed_motion() -> None:
@@ -142,7 +160,7 @@ def test_methods_are_compared_on_the_scenes_that_all_of_them_solved() -> None:
     assert result["methods"]["rrt_connect"]["duration"]["median"] == pytest.approx(3.0)
     assert result["methods"]["il"]["duration"]["median"] == pytest.approx(3.0)
     assert result["methods"]["il"]["waypoints"] == {"median": 16.0, "p95": 16.0}
-    assert set(result["methods"]["il_hybrid"]) == set(METRICS)
+    assert set(result["methods"]["il_hybrid"]) == set(NUMBERS)
     assert paired_seeds([{1: 0}, {2: 0}]) == []
     assert compare({"il": {1: quality(1.0)}, "rrt_connect": {}}, 95.0) == {
         "paired": 0,
@@ -177,6 +195,18 @@ def test_queries_are_split_by_the_stage_of_the_hybrid_in_the_order_of_the_stages
     assert split["repair"]["queries"] == 2
     assert split["repair"]["methods"]["il_hybrid"]["duration"]["median"] == pytest.approx(5.5)
     assert split["repair"]["methods"]["rrt_connect"]["duration"]["median"] == pytest.approx(2.0)
+    # The end-to-end time of a stage: the median of the totals of its queries, not the
+    # sum of the medians of their parts.
+    slow = {
+        5: quality(1.0, planning=3.0, postprocessing=0.0),
+        6: quality(5.0, planning=0.0, postprocessing=0.0),
+        7: quality(2.0, planning=1.0, postprocessing=0.0),
+    }
+    repaired = by_stage(
+        slow, dict.fromkeys(slow, "repair"), {"rrt_connect": slow}, list(slow), 95.0
+    )["repair"]["methods"]["il_hybrid"]
+    assert repaired["end_to_end"]["median"] == pytest.approx(4.0)
+    assert repaired["planning_time"]["median"] + repaired["duration"]["median"] == 3.0
     # A stage that no paired query reached is left out.
     assert list(by_stage(hybrid, stages, {"rrt_connect": rrt}, [3], 95.0)) == ["check"]
     for stage in (None, "sampling"):
@@ -216,5 +246,46 @@ def test_numbers_of_a_query_are_finite() -> None:
     samples = executed_samples(query, STEP)
     result = path_quality(record(query), query, samples, np.zeros((len(samples), 3)))
 
-    assert all(math.isfinite(result.value(metric)) for metric in METRICS)
+    assert all(math.isfinite(result.value(metric)) for metric in NUMBERS)
     assert result.tcp_length == 0.0
+
+
+def test_end_to_end_time_is_summed_per_query_before_its_statistics() -> None:
+    query = stored()
+    samples = executed_samples(query, STEP)
+    tool = np.zeros((len(samples), 3))
+
+    result = path_quality(record(query), query, samples, tool)
+
+    # The planning time, the spline and the timing as the benchmark sums them, the duration.
+    assert result.planning_time == 0.25
+    assert result.postprocessing_time == pytest.approx(0.025)
+    assert result.end_to_end == pytest.approx(0.25 + 0.025 + 2.0)
+    assert result.value("end_to_end") == result.end_to_end
+    # The median of the totals, not the sum of the medians of the parts: a slow plan
+    # with a short motion, a fast plan with a long one and one in between.
+    solved = {
+        1: quality(1.0, planning=3.0, postprocessing=0.0),
+        2: quality(5.0, planning=0.0, postprocessing=0.0),
+        3: quality(2.0, planning=1.0, postprocessing=0.0),
+    }
+    numbers = compare({"il_hybrid": solved}, 95.0)["methods"]["il_hybrid"]
+    assert numbers["end_to_end"]["median"] == pytest.approx(4.0)
+    assert numbers["planning_time"]["median"] + numbers["duration"]["median"] == 3.0
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("planning_time", None),
+        ("spline_time", float("nan")),
+        ("time_parametrization_time", -0.1),
+        ("planning_time", True),
+    ],
+)
+def test_a_record_without_its_times_is_refused(key: str, value: object) -> None:
+    query = stored()
+    samples = executed_samples(query, STEP)
+
+    with pytest.raises(QualityError, match=key):
+        path_quality(record(query, **{key: value}), query, samples, np.zeros((len(samples), 3)))

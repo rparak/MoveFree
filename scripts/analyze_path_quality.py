@@ -51,6 +51,7 @@ import yaml
 from movefree.bench.homotopy import Passage, homotopy_class, tool_path
 from movefree.bench.quality import (
     METRICS,
+    TIMES,
     PathQuality,
     QualityError,
     by_stage,
@@ -91,20 +92,38 @@ TWO_WAY = (RRT, HYBRID)
 # The kind of the models of the learned methods that are compared.
 CVAE = "cvae"
 # How each number is written in the tables: its unit and its decimals.
-UNITS = {"duration": "s", "tcp_length": "m", "joint_length": "rad", "waypoints": ""}
-DECIMALS = {"duration": 2, "tcp_length": 3, "joint_length": 2, "waypoints": 0}
+UNITS = {
+    "duration": "s",
+    "tcp_length": "m",
+    "joint_length": "rad",
+    "waypoints": "",
+    "planning_time": "s",
+    "postprocessing_time": "s",
+    "end_to_end": "s",
+}
+DECIMALS = {
+    "duration": 2,
+    "tcp_length": 3,
+    "joint_length": 2,
+    "waypoints": 0,
+    "planning_time": 3,
+    "postprocessing_time": 3,
+    "end_to_end": 2,
+}
 TITLES = {
     "duration": "Duration",
     "tcp_length": "TCP length",
     "joint_length": "Joint length",
     "waypoints": "Waypoints",
+    "planning_time": "Planning",
+    "postprocessing_time": "Post-processing",
+    "end_to_end": "End-to-end",
 }
 STAGE_TITLES = {
     "check": "candidate passed",
     "repair": "repaired",
     "fallback": "fell back (RRT-Connect paths)",
 }
-MILLISECONDS = 1000.0
 # The name of a model of the report, whose number is its seed: s0, s1, ...
 MODEL_NAME = re.compile(r"s(0|[1-9][0-9]*)")
 logger = logging.getLogger("analyze_path_quality")
@@ -529,6 +548,7 @@ def quality_lines(sets: Mapping[str, Mapping[str, Sequence[Run]]]) -> list[str]:
                         "scene_seed": seed,
                         "stage": run.records[seed].get("stage"),
                         **dataclasses.asdict(quality),
+                        "end_to_end": quality.end_to_end,
                     }
                     lines.append(json.dumps(entry, allow_nan=False))
     return lines
@@ -562,6 +582,37 @@ def statistics_table(methods: Mapping[str, Any], high: str) -> list[str]:
             for metric in METRICS
         ]
         lines.append("| " + " | ".join([_name(method), *cells]) + " |")
+    return lines
+
+
+def end_to_end_table(mean: Mapping[str, Any], high: str) -> list[str]:
+    """A table of the end-to-end time of the two-way queries: by stage and in total.
+
+    Each part and the total are statistics of their own over the queries; the
+    total is summed per query first, so its median is not the sum of the medians
+    of the parts. A row is the mean over the pairings that have its queries, so
+    the queries of the stages add up to those of all only when every pairing
+    has every stage.
+    """
+    head = [
+        "Stage",
+        "Pairings",
+        "Queries",
+        "Method",
+        *(f"{_header(time)}, median / {high}" for time in TIMES),
+    ]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    groups = [
+        (STAGE_TITLES.get(stage, stage), split) for stage, split in mean["two_way_by_stage"].items()
+    ]
+    for title, split in [*groups, ("all", mean["two_way"])]:
+        for method, numbers in split["methods"].items():
+            cells = [
+                " / ".join(_number(numbers[time][key], time) for key in ("median", high))
+                for time in TIMES
+            ]
+            row = [title, str(split["pairings"]), f"{split['paired']:.1f}", _name(method), *cells]
+            lines.append("| " + " | ".join(row) + " |")
     return lines
 
 
@@ -604,6 +655,17 @@ def markdown(results: Mapping[str, Any], examples: Mapping[str, Any], percentile
                 "",
                 *statistics_table(split["methods"], high),
             ]
+        if mean["two_way"]["methods"]:
+            lines += [
+                "",
+                "End-to-end time of the two-way queries, from the query to the robot at the "
+                "goal: planning + post-processing + duration, summed per query before its "
+                "median and its high percentile are taken. The build of the collision model "
+                "of the scene is not included, as in the planning time of the benchmark. "
+                "Mean of the pairings that have the queries of a row:",
+                "",
+                *end_to_end_table(mean, high),
+            ]
         lines += [
             "",
             "Per pairing:",
@@ -637,7 +699,7 @@ def markdown(results: Mapping[str, Any], examples: Mapping[str, Any], percentile
         "Method",
         "Passage",
         "Stage",
-        "Planning [ms]",
+        _header("planning_time"),
         *(_header(metric) for metric in METRICS),
     ]
     lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
@@ -649,7 +711,6 @@ def markdown(results: Mapping[str, Any], examples: Mapping[str, Any], percentile
                 if quality
                 else ["no path"] * len(METRICS)
             )
-            planning = MILLISECONDS * entry["planning_time"]
             lines.append(
                 "| "
                 + " | ".join(
@@ -658,7 +719,7 @@ def markdown(results: Mapping[str, Any], examples: Mapping[str, Any], percentile
                         _name(method),
                         entry["passage"] or "",
                         STAGE_TITLES.get(entry["stage"], "") if entry["stage"] else "",
-                        f"{planning:.1f}",
+                        _number(entry["planning_time"], "planning_time"),
                         *numbers,
                     ]
                 )

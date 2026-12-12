@@ -14,6 +14,16 @@ planning, this module computes four numbers per query:
   shortcut and prune leave, so the count shows how a path is built more than
   how good it is.
 
+Next to them, from the record of the query, the parts of its end-to-end time:
+
+* **planning time:** from the query to the geometric path [s];
+* **post-processing time:** the spline and its timing with TOPP-RA [s];
+* **end-to-end time:** planning time + post-processing time + duration, the
+  time from the query to the robot at the goal [s]. It is summed per query
+  before any statistic is taken, so its median is not the sum of the medians
+  of its parts. The build of the collision model of the scene (about 1 ms) is
+  not included, as in the planning time of the benchmark.
+
 Methods are compared on paired queries: the scenes that every compared
 method solved. For every set and every pairing the median and a high
 percentile of each number are reported per method, and their mean over the
@@ -34,7 +44,13 @@ from movefree.optim import spline_configurations
 from movefree.planning import path_length
 
 METRICS = ("duration", "tcp_length", "joint_length", "waypoints")
-"""The numbers of a query, in the order in which they are reported."""
+"""The numbers of the path quality of a query, in the order in which they are reported."""
+
+TIMES = ("planning_time", "postprocessing_time", "duration", "end_to_end")
+"""The parts of the end-to-end time of a query and the time itself, in their order."""
+
+NUMBERS = (*METRICS, *(time for time in TIMES if time not in METRICS))
+"""Every number of a query that is compared."""
 
 MEDIAN = 50.0
 """The percentile of the median."""
@@ -59,27 +75,36 @@ class PathQuality:
         tcp_length: Arc length of the tool center point along the spline [m].
         joint_length: Arc length in joint space along the spline [rad].
         waypoints: Number of waypoints of the geometric path.
+        planning_time: Planning time of the query [s].
+        postprocessing_time: Time of the spline and its timing [s].
     """
 
     duration: float
     tcp_length: float
     joint_length: float
     waypoints: int
+    planning_time: float
+    postprocessing_time: float
+
+    @property
+    def end_to_end(self) -> float:
+        """Planning time + post-processing time + duration of the query [s]."""
+        return self.planning_time + self.postprocessing_time + self.duration
 
     def value(self, metric: str) -> float:
         """One number of the query.
 
         Args:
-            metric: One of ``METRICS``.
+            metric: One of ``NUMBERS``.
 
         Returns:
             The number, as a float.
 
         Raises:
-            QualityError: If the metric is not one of ``METRICS``.
+            QualityError: If the metric is not one of ``NUMBERS``.
         """
-        if metric not in METRICS:
-            raise QualityError(f"a path has the numbers {METRICS}, not {metric!r}")
+        if metric not in NUMBERS:
+            raise QualityError(f"a query has the numbers {NUMBERS}, not {metric!r}")
         return float(getattr(self, metric))
 
 
@@ -123,8 +148,10 @@ def path_quality(
     Raises:
         QualityError: If the query has no stored path or trajectory, if the
             stored path or trajectory is not the one that the record
-            describes (another length, number of waypoints or duration), or
-            if the samples and the tool positions do not fit each other.
+            describes (another length, number of waypoints or duration), if
+            the record has no finite, non-negative planning, spline or timing
+            time, or if the samples and the tool positions do not fit each
+            other.
     """
     seed = record.get("scene_seed")
     if stored.path is None or stored.trajectory is None:
@@ -139,6 +166,14 @@ def path_quality(
             raise QualityError(
                 f"scene {seed}: the stored path gives {key} {value}, its record {record.get(key)}"
             )
+    times: dict[str, float] = {}
+    for key in ("planning_time", "spline_time", "time_parametrization_time"):
+        value = record.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise QualityError(f"scene {seed}: the record has no {key}, got {value!r}")
+        if not (np.isfinite(value) and value >= 0.0):
+            raise QualityError(f"scene {seed}: {key} {value} is not a time")
+        times[key] = float(value)
     if len(samples) < _MIN_SAMPLES or tool_positions.shape != (len(samples), _POSITION):
         raise QualityError(
             f"scene {seed}: {len(samples)} samples with tool positions of shape "
@@ -149,6 +184,9 @@ def path_quality(
         tcp_length=_arc_length(tool_positions),
         joint_length=_arc_length(samples),
         waypoints=len(stored.path),
+        planning_time=times["planning_time"],
+        # As the benchmark sums it: the spline and the timing.
+        postprocessing_time=times["spline_time"] + times["time_parametrization_time"],
     )
 
 
@@ -221,7 +259,7 @@ def compare(
         methods = {
             method: {
                 metric: statistics([solved[seed].value(metric) for seed in seeds], percentile)
-                for metric in METRICS
+                for metric in NUMBERS
             }
             for method, solved in runs.items()
         }
@@ -306,7 +344,7 @@ def by_stage(
             "methods": {
                 method: {
                     metric: statistics([solved[seed].value(metric) for seed in group], percentile)
-                    for metric in METRICS
+                    for metric in NUMBERS
                 }
                 for method, solved in runs.items()
             },
