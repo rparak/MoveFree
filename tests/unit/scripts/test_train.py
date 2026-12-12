@@ -152,7 +152,14 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
 ) -> None:
     # The wiring of the script, without a dataset: what it gives to the validator and
     # what it stores, with the parts that need data replaced.
-    training = load_config(repo_root / "configs" / "training" / "mse.yaml", TrainingConfig)
+    # The shipped config, with its passes on every validation scene of the three below.
+    shipped = yaml.safe_load(
+        (repo_root / "configs" / "training" / "mse.yaml").read_text(encoding="utf-8")
+    )
+    shipped["validation"]["scenes"] = None
+    config_path = tmp_path / "mse.yaml"
+    config_path.write_text(yaml.safe_dump(shipped), encoding="utf-8")
+    training = load_config(config_path, TrainingConfig)
     collision = load_config(repo_root / "configs" / training.collision, CollisionConfig)
     selected, last = report(True, True, False, False), report(True, False, False, False)
     history = [
@@ -219,7 +226,7 @@ def test_script_validates_with_the_checker_and_the_seed_of_its_config_and_stores
 
     code = script.main(
         [
-            *("--config", str(repo_root / "configs" / "training" / "mse.yaml")),
+            *("--config", str(config_path)),
             *("--name", "wiring", "--runs-dir", str(tmp_path / "runs")),
             *("--data-dir", str(tmp_path / "data")),
             *(("--dataset", dataset) if dataset else ()),

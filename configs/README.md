@@ -26,7 +26,7 @@ Configs of development runs are not kept here. Every stored run holds its resolv
 | `planners/postprocessing.yaml` | final | spline and TOPP-RA timing, the same for every method | every planning script |
 | `datasets/final.yaml` | final | the dataset of the published models: 20,000 training scenes, validation, final test | `generate_dataset.py` |
 | `training/final/*.yaml` | final | the 12 published training runs: CVAE and MSE, seeds 0–2, and the dataset-size ablation | `train.py` |
-| `training/cvae.yaml`, `training/mse.yaml` | development record | the CVAE and the MSE model, every key commented | `train.py` |
+| `training/cvae.yaml`, `training/mse.yaml` | final | the CVAE and the MSE model, every key commented: the published models of seed 0, the starting point for a model of your own | `train.py` |
 | `evaluation/final_test.yaml` | final | the benchmark on the 1,000 scenes of the final test | `evaluate.py` |
 | `evaluation/ood_size_yaw_final.yaml` | final | the benchmark on "OOD size and yaw" | `evaluate.py` |
 | `evaluation/ood_place_final.yaml` | final | the benchmark on "OOD place" | `evaluate.py` |

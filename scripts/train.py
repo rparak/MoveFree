@@ -47,8 +47,8 @@ its latent variable to the prior, with the weight it had in every epoch
 (``configs/training/cvae.yaml``).
 
 Usage:
-    python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
-    python scripts/train.py --config configs/training/cvae.yaml --name train_cvae_development
+    python scripts/train.py --config configs/training/mse.yaml --name train_mse
+    python scripts/train.py --config configs/training/cvae.yaml --name train_cvae
     python scripts/train.py --config configs/training/final/cvae_s0.yaml --name final_cvae_s0
         --dataset <folder of configs/datasets/final.yaml>
 """

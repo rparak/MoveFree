@@ -207,8 +207,8 @@ print(train.inputs.shape, train.targets.shape)  # (n, 39) (n, 16, 6)
 A model is selected by its paths, not by its loss. Every few epochs it is asked for N candidate paths in every validation scene, and every path is judged by the function with which the benchmark judges the path of a planner: within the joint limits and collision-free at the margin of the evaluation. The stored model is that of the epoch with the highest any-of-N success rate, the share of validation scenes with at least one successful path; the shipped configs of the CVAE select only from the passes after the warm-up of its KL weight (`validation.selection_start`).
 
 ```bash
-python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
-python scripts/train.py --config configs/training/cvae.yaml --name train_cvae_development
+python scripts/train.py --config configs/training/mse.yaml --name train_mse
+python scripts/train.py --config configs/training/cvae.yaml --name train_cvae
 ```
 
 The run folder under `runs/` holds the selected model in `checkpoint.pt` (and the model after the last epoch in `checkpoint_last.pt`), with the normalization of its data and where it came from (training config, dataset, git commit, PyTorch version), the dataset it was trained on in `dataset_version.txt`, and in `metrics.json` the losses of every epoch, the rates of every validation pass and the validation of the selected model: per-sample and any-of-N success, the coverage of the homotopy classes that the expert found, per class, and the path length relative to the expert. On the CPU, two runs of one config on one machine, with the same number of threads, give the same model. The losses are in normalized units and are reported for information: the mean squared error, and for the CVAE also the KL divergence from the posterior of its latent variable to the prior, recorded apart with the weight it had in every epoch. Use a stored model in Python:
