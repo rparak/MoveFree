@@ -1,6 +1,12 @@
 """YAML configuration loaded into typed dataclasses with strict validation."""
 
-from movefree.config.analysis import InferenceTimingConfig, ModelAnalysisConfig
+from movefree.config.analysis import (
+    HYBRID_STAGES,
+    ExampleScenesConfig,
+    InferenceTimingConfig,
+    ModelAnalysisConfig,
+    PathQualityConfig,
+)
 from movefree.config.collision import CollisionConfig
 from movefree.config.dataset import DatasetConfig, SplitConfig
 from movefree.config.evaluation import (
@@ -71,6 +77,7 @@ from movefree.config.viz import (
     OverlayConfig,
     PaletteConfig,
     PassageColors,
+    PathQualityFigureConfig,
     PlaybackConfig,
     PlotPaletteConfig,
     ReadmeAssetsConfig,
@@ -106,6 +113,8 @@ __all__ = [
     "ILHybridPlannerConfig",
     "ILPlannerConfig",
     "ImageConfig",
+    "ExampleScenesConfig",
+    "HYBRID_STAGES",
     "InferenceTimingConfig",
     "Interval",
     "JointConfig",
@@ -126,6 +135,8 @@ __all__ = [
     "OverlayConfig",
     "PaletteConfig",
     "PassageColors",
+    "PathQualityConfig",
+    "PathQualityFigureConfig",
     "PlannerSetting",
     "PlaybackConfig",
     "PlotPaletteConfig",

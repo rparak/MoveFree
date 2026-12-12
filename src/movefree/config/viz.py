@@ -712,6 +712,31 @@ class ResultFiguresAssetConfig:
 
 
 @dataclass(frozen=True)
+class PathQualityFigureConfig:
+    """The figure of the path quality, drawn from a run of ``scripts/analyze_path_quality.py``.
+
+    Attributes:
+        run: Run folder of the analysis.
+        methods: Colour of each method, in every style.
+        sets: The scene sets of the analysis that the figure shows, one
+            column each, in order.
+        styles: The variants the figure is drawn in, among ``PLOT_STYLES``.
+    """
+
+    run: str
+    methods: MethodColors
+    sets: tuple[ResultSet, ...]
+    styles: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _check_run_folder("run", self.run)
+        if not self.sets:
+            raise ValueError("the figure of the path quality needs at least one set")
+        _require_tables("sets", tuple(result.table for result in self.sets))
+        _check_styles(self.styles)
+
+
+@dataclass(frozen=True)
 class ReadmeAssetsConfig:
     """The stored runs that the assets of the README are made from.
 
@@ -721,6 +746,7 @@ class ReadmeAssetsConfig:
         results: Run of the figures of the results; ``None`` for none.
         training: Runs of the figure of the training; ``None`` for none.
         methods: Runs of the animation of the methods; ``None`` for none.
+        path_quality: Run of the figure of the path quality; ``None`` for none.
     """
 
     survey_plots: SurveyPlotsConfig | None
@@ -728,6 +754,7 @@ class ReadmeAssetsConfig:
     results: ResultFiguresAssetConfig | None = None
     training: TrainingCurvesConfig | None = None
     methods: MethodsAnimationConfig | None = None
+    path_quality: PathQualityFigureConfig | None = None
 
 
 # Name of the files of a figure: lowercase letters, digits and underscores.

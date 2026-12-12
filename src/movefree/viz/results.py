@@ -680,3 +680,183 @@ def plot_training_history(histories: Sequence[TrainingHistory]) -> Figure:
     ]
     figure.legend(handles=handles, loc="outside upper center", ncols=len(handles))
     return figure
+
+
+QUALITY_METRICS = (
+    ("duration", r"trajectory duration $[\mathrm{s}]$"),
+    ("tcp_length", r"TCP path length $[\mathrm{m}]$"),
+)
+"""The numbers of the figure of the path quality, one row of panels each, with their axis label."""
+
+_QUALITY_STAGE_NAMES = {
+    "check": "candidate passed\n(MoveFree-IL path)",
+    "repair": "repaired",
+    "fallback": "fell back\n(RRT-Connect path)",
+}
+# Height of the figure of the path quality [in]: one row of panels per number.
+_QUALITY_HEIGHT = 3.6
+# Distance of the two methods from the middle of a row, in rows.
+_QUALITY_SPREAD = 0.16
+# The tick at the end of the line from the median to the high percentile.
+_QUALITY_CAP = "|"
+# Where the count of a row stands: above the points of the row, in rows.
+_QUALITY_COUNT_LIFT = 0.38
+# The end of the axis of a row of panels, as a multiple of its largest high percentile.
+_QUALITY_ROOM = 1.08
+# The space between two panels of a row, as a share of the width of a panel.
+_QUALITY_PANEL_GAP = 0.08
+
+
+@dataclass(frozen=True)
+class QualityRow:
+    """One stage of MoveFree-IL-Hybrid in the figure of the path quality.
+
+    Attributes:
+        stage: The stage, one of ``STAGES``.
+        queries: The number of paired queries that ended at the stage, as a
+            mean over the pairings of the set.
+        values: For every method, for every number of ``QUALITY_METRICS``, its
+            median and its high percentile on these queries.
+    """
+
+    stage: str
+    queries: float
+    values: Mapping[str, Mapping[str, tuple[float, float]]]
+
+    def __post_init__(self) -> None:
+        if self.stage not in STAGES:
+            raise ValueError(f"stage: expected one of {list(STAGES)}, got {self.stage!r}")
+        if not self.queries > 0.0:
+            raise ValueError(f"{self.stage}: a row needs paired queries, got {self.queries}")
+        for method, numbers in self.values.items():
+            if method not in METHODS:
+                raise ValueError(f"method: expected one of {list(METHODS)}, got {method!r}")
+            for metric, _ in QUALITY_METRICS:
+                median, high = numbers[metric]
+                if not (math.isfinite(median) and math.isfinite(high) and 0.0 <= median <= high):
+                    raise ValueError(
+                        f"{self.stage}, {method}, {metric}: the median {median} and the high "
+                        f"percentile {high} must be finite, with the median not above it"
+                    )
+
+
+def plot_path_quality(
+    sets: Sequence[tuple[str, Sequence[QualityRow]]],
+    colors: MethodColors,
+    *,
+    percentile: float,
+) -> Figure:
+    """Plots the path quality of RRT-Connect and MoveFree-IL-Hybrid on paired queries.
+
+    Args:
+        sets: For every scene set, one column of panels, its title and its rows.
+        colors: Colour of each method.
+        percentile: The high percentile of the rows, such as 95, for the key.
+
+    Returns:
+        The figure: a row of panels per number of ``QUALITY_METRICS``, with
+        one axis title, and a column per set; in each panel, a row per stage
+        of MoveFree-IL-Hybrid in the order of ``STAGES``, labelled with its
+        number of paired queries, and for each method a marker at the median
+        with a bar up to the high percentile. A key next to the legend says so.
+
+    Raises:
+        ValueError: If there is no set, a set has no row, or rows repeat a stage.
+    """
+    if not sets or not all(rows for _, rows in sets):
+        raise ValueError("every set of the figure of the path quality needs a row")
+    for title, rows in sets:
+        stages = [row.stage for row in rows]
+        if len(set(stages)) != len(stages):
+            raise ValueError(f"{title}: a stage is shown twice")
+    figure = new_figure(height=_QUALITY_HEIGHT)
+    figure.get_layout_engine().set(wspace=_QUALITY_PANEL_GAP)
+    present = {method for _, rows in sets for row in rows for method in row.values}
+    methods = [method for method in METHODS if method in present]
+    offsets = {
+        method: _QUALITY_SPREAD * (index - (len(methods) - 1) / 2.0)
+        for index, method in enumerate(methods)
+    }
+    surface = matplotlib.rcParams["axes.facecolor"]
+    muted = matplotlib.rcParams["axes.edgecolor"]
+    rows_of_figure = figure.subfigures(len(QUALITY_METRICS), 1)
+    for line, ((metric, label), part) in enumerate(
+        zip(QUALITY_METRICS, rows_of_figure, strict=True)
+    ):
+        panels = part.subplots(1, len(sets), squeeze=False, sharey=True, sharex=True)[0]
+        for panel, (title, rows) in zip(panels, sets, strict=True):
+            by_stage = {row.stage: row for row in rows}
+            for position, stage in enumerate(STAGES):
+                row = by_stage.get(stage)
+                if row is None:
+                    continue
+                for method, numbers in row.values.items():
+                    median, top = numbers[metric]
+                    y = position + offsets[method]
+                    color = _color(colors, method)
+                    panel.plot(
+                        [median, top],
+                        [y, y],
+                        color=color,
+                        linewidth=_WHISKER_WIDTH,
+                        marker=_QUALITY_CAP,
+                        markevery=[1],
+                        markersize=_POINT_SIZE,
+                    )
+                    panel.plot(
+                        median,
+                        y,
+                        linestyle="none",
+                        marker=METHOD_MARKERS[method],
+                        markersize=_POINT_SIZE,
+                        markeredgewidth=_POINT_RING,
+                        markeredgecolor=surface,
+                        color=color,
+                    )
+                panel.annotate(
+                    f"$n = {row.queries:.0f}$",
+                    (1.0, position - _QUALITY_COUNT_LIFT),
+                    xycoords=("axes fraction", "data"),
+                    ha="right",
+                    va="center",
+                    fontsize=matplotlib.rcParams["xtick.labelsize"],
+                    color=muted,
+                )
+            panel.set_ylim(len(STAGES) - 1 + _ROW_PAD, -_ROW_PAD)
+            panel.tick_params(axis="y", length=0)
+            panel.grid(visible=matplotlib.rcParams["axes.grid"], axis="x")
+            panel.grid(visible=False, axis="y")
+            if line == 0:
+                panel.set_title(title)
+        # The panels of a row share their axis, from 0 to past the largest high percentile.
+        largest = max(
+            numbers[metric][1]
+            for _, rows in sets
+            for row in rows
+            for numbers in row.values.values()
+        )
+        panels[0].set_xlim(0.0, _QUALITY_ROOM * largest)
+        panels[0].set_yticks(range(len(STAGES)), [_QUALITY_STAGE_NAMES[stage] for stage in STAGES])
+        part.supxlabel(label, fontsize=matplotlib.rcParams["axes.labelsize"])
+    handles = [
+        Line2D(
+            [],
+            [],
+            linestyle="none",
+            marker=METHOD_MARKERS[method],
+            markersize=_POINT_SIZE,
+            color=_color(colors, method),
+            label=METHOD_NAMES[method],
+        )
+        for method in methods
+    ]
+    # The key above the methods: on one line with them it is wider than the figure.
+    legend = figure.legend(
+        handles=handles,
+        loc="outside upper center",
+        ncols=len(handles),
+        title=rf"marker: median $\cdot$ bar: up to the {percentile:g}th percentile",
+        title_fontsize=matplotlib.rcParams["xtick.labelsize"],
+    )
+    legend.get_title().set_color(muted)
+    return figure

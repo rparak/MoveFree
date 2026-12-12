@@ -27,6 +27,10 @@ Assets today:
   results, copied as they are from a run of ``scripts/plot_results.py``, as
   PNG images in every style that the run drew them in (``results_<figure>.png``
   and ``results_<figure>_dark.png``);
+* ``path_quality``, if the config names a run for it: the trajectory duration
+  and the TCP path length of RRT-Connect and MoveFree-IL-Hybrid on paired
+  queries, by the stage of MoveFree-IL-Hybrid, from a run of
+  ``scripts/analyze_path_quality.py``, as a PNG image in every style of the config;
 * ``training_history``, if the config names runs for it: the loss and the
   validation any-of-N rate over the epochs of a CVAE and an MSE model, with
   the selected epoch, as a PNG image in every style of the config;
@@ -74,6 +78,7 @@ from movefree.config import (
     MethodClip,
     MethodsAnimationConfig,
     MotionGifConfig,
+    PathQualityFigureConfig,
     ReadmeAssetsConfig,
     RenderConfig,
     ResultFiguresAssetConfig,
@@ -94,7 +99,13 @@ from movefree.viz.plots import (
     save_figure,
     variant_stem,
 )
-from movefree.viz.results import TrainingHistory, plot_training_history
+from movefree.viz.results import (
+    QUALITY_METRICS,
+    QualityRow,
+    TrainingHistory,
+    plot_path_quality,
+    plot_training_history,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIGS_DIR = REPO_ROOT / "configs"
@@ -134,6 +145,8 @@ PASSAGE_SHARES = "survey_passage_shares"
 DISTINCT_CLASSES = "survey_distinct_classes"
 PLOT_RESULTS_SCRIPT = "plot_results.py"
 TRAIN_SCRIPT = "train.py"
+QUALITY_SCRIPT = "analyze_path_quality.py"
+PATH_QUALITY = "path_quality"
 EVALUATION_SCRIPT = "evaluate.py"
 RESULTS_PREFIX = "results_"
 TRAINING = "training_history"
@@ -706,6 +719,57 @@ def read_training(
     return histories, shown, sources
 
 
+def read_path_quality(
+    runs_dir: Path, figure: PathQualityFigureConfig
+) -> tuple[list[tuple[str, list[QualityRow]]], dict[str, Any], dict[str, Any]]:
+    """Reads what the figure of the path quality shows from a run of the analysis.
+
+    Every row is a stage of MoveFree-IL-Hybrid in the two-way comparison with
+    RRT-Connect, as the mean over the pairings of a set.
+
+    Args:
+        runs_dir: Directory of all runs.
+        figure: Which run, its sets and its colours.
+
+    Returns:
+        The rows of every set with its title; what the figure shows (the
+        rows of every set, with the high percentile); and the provenance of the run.
+
+    Raises:
+        AssetError: If the run is not a finished run of the analysis, or lacks a set.
+    """
+    _, metrics, provenance = read_run(runs_dir, figure.run, QUALITY_SCRIPT)
+    try:
+        high = f"p{metrics['percentile']:g}"
+        sets, shown = [], {"percentile": metrics["percentile"], "sets": {}}
+        for result in figure.sets:
+            if result.table not in metrics["sets"]:
+                raise AssetError(f"{figure.run} has no set {result.table}")
+            stages = metrics["sets"][result.table]["mean"]["two_way_by_stage"]
+            rows = [
+                QualityRow(
+                    stage=stage,
+                    queries=split["paired"],
+                    values={
+                        method: {
+                            metric: (numbers[metric]["median"], numbers[metric][high])
+                            for metric, _ in QUALITY_METRICS
+                        }
+                        for method, numbers in split["methods"].items()
+                    },
+                )
+                for stage, split in stages.items()
+                if split["pairings"]
+            ]
+            sets.append((result.title, rows))
+            shown["sets"][result.table] = stages
+    except (KeyError, TypeError, ValueError) as err:
+        raise AssetError(
+            f"{figure.run} does not record the path quality by stage ({type(err).__name__}: {err})"
+        ) from err
+    return sets, shown, provenance
+
+
 @dataclasses.dataclass(frozen=True)
 class MethodPanel:
     """The frames of one method in one clip of the animation of the methods.
@@ -1200,6 +1264,19 @@ def main(argv: list[str] | None = None) -> int:
                     "runs": training_sources,
                     "data": training_data,
                 }
+            quality = None
+            if assets.path_quality is not None:
+                quality, quality_data, quality_source = read_path_quality(
+                    args.runs_dir, assets.path_quality
+                )
+                record["assets"][PATH_QUALITY] = {
+                    "files": [
+                        f"{variant_stem(Path(PATH_QUALITY), style).name}.{RASTER_FORMAT}"
+                        for style in assets.path_quality.styles
+                    ],
+                    "runs": [quality_source],
+                    "data": quality_data,
+                }
             if assets.methods is not None:
                 record["assets"][METHODS_ANIMATION] = write_methods_animation(
                     args.runs_dir, args.assets_dir, assets.methods, drafts, staged
@@ -1225,6 +1302,18 @@ def main(argv: list[str] | None = None) -> int:
                         formats=(RASTER_FORMAT,),
                     )
                 logger.info("wrote %s", ", ".join(str(file) for file in files))
+            for style in () if quality is None else assets.path_quality.styles:
+                with plot_style(usetex=args.usetex, dark=style == DARK):
+                    files = save_figure(
+                        plot_path_quality(
+                            quality,
+                            assets.path_quality.methods,
+                            percentile=quality_data["percentile"],
+                        ),
+                        variant_stem(args.assets_dir / PATH_QUALITY, style),
+                        formats=(RASTER_FORMAT,),
+                    )
+                logger.info("wrote %s", ", ".join(str(file) for file in files))
             if assets.motion is not None:
                 os.replace(motion_draft, motion_file)
                 logger.info("wrote %s", motion_file)
@@ -1241,6 +1330,8 @@ def main(argv: list[str] | None = None) -> int:
             kept = {place.name for _, place in staged}
             if histories is not None:
                 kept |= set(record["assets"][TRAINING]["files"])
+            if quality is not None:
+                kept |= set(record["assets"][PATH_QUALITY]["files"])
             if surveys is not None:
                 kept |= {
                     file.name
@@ -1251,7 +1342,7 @@ def main(argv: list[str] | None = None) -> int:
                 *args.assets_dir.glob(f"{RESULTS_PREFIX}*"),
                 *(
                     variant_stem(args.assets_dir / stem, style).with_suffix(suffix)
-                    for stem in (TRAINING, PASSAGE_SHARES, DISTINCT_CLASSES)
+                    for stem in (TRAINING, PATH_QUALITY, PASSAGE_SHARES, DISTINCT_CLASSES)
                     for style in STYLES
                     for suffix in FIGURE_SUFFIXES
                 ),

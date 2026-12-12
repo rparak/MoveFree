@@ -33,6 +33,7 @@ Configs of development runs are not kept here. Every stored run holds its resolv
 | `evaluation/final_reproduction.yaml` | final | the reproduction check: 50 scenes, every method twice | `evaluate.py` |
 | `analysis/model.yaml` | final | how the paths of a trained model are reported on a dataset split | `evaluate_model.py` |
 | `analysis/inference.yaml` | final | the timing of model inference on the CPU and the GPU | `measure_inference.py` |
+| `analysis/path_quality.yaml` | final | the path quality of the methods from the stored paths of the final runs | `analyze_path_quality.py` |
 | `report/final.yaml` | final | the runs of the final report, by role | `report_final.py` |
 | `viz/render.yaml` | final | the look of rendered scenes and motions | `replay.py` |
 | `viz/results.yaml` | final | the result figures | `plot_results.py` |

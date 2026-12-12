@@ -16,8 +16,10 @@ from movefree.viz.plots import plot_style, save_figure
 from movefree.viz.results import (
     METHOD_MARKERS,
     CurvePoint,
+    QualityRow,
     RunRate,
     TrainingHistory,
+    plot_path_quality,
     plot_planning_time_ecdf,
     plot_rate_curve,
     plot_stage_shares,
@@ -330,3 +332,75 @@ def test_training_figure_needs_runs_of_one_n() -> None:
         plot_training_history([])
     with pytest.raises(ValueError, match="share N"):
         plot_training_history([history(), history("MSE baseline", samples=16)])
+
+
+def quality_row(stage: str, queries: float = 80.0, hybrid: float = 3.0) -> QualityRow:
+    return QualityRow(
+        stage=stage,
+        queries=queries,
+        values={
+            "rrt_connect": {"duration": (1.7, 2.4), "tcp_length": (1.2, 2.2)},
+            "il_hybrid": {"duration": (hybrid, 5.1), "tcp_length": (1.3, 2.3)},
+        },
+    )
+
+
+def test_path_quality_is_a_panel_per_number_and_set_with_a_row_per_stage() -> None:
+    sets = [
+        ("Final test", [quality_row("check", 861.0), quality_row("repair", 83.0)]),
+        ("OOD place", [quality_row("fallback", 96.0), quality_row("check", 687.0)]),
+    ]
+    with plot_style(dark=True):
+        figure = plot_path_quality(sets, COLORS, percentile=95)
+
+    rows = figure.subfigs
+    assert len(rows) == 2
+    duration, length = (row.axes for row in rows)
+    assert [panel.get_title() for panel in duration] == ["Final test", "OOD place"]
+    # One axis title per row, none under the panels.
+    assert "duration" in rows[0].get_supxlabel()
+    assert "TCP" in rows[1].get_supxlabel()
+    assert all(panel.get_xlabel() == "" for panel in (*duration, *length))
+    # The stages in their order on every panel, named on the first of a row.
+    for panel in (duration[0], length[0]):
+        labels = [label.get_text().split("\n")[0] for label in panel.get_yticklabels()]
+        assert labels == ["candidate passed", "repaired", "fell back"]
+    # The rows in the order of the stages, whatever the order of the set.
+    assert [text.get_text() for text in duration[1].texts] == ["$n = 687$", "$n = 96$"]
+    # Every method: a bar from the median to the high percentile and a marker at the median.
+    lines = duration[0].get_lines()
+    assert len(lines) == 2 * 2 * 2
+    assert {to_hex(line.get_color()) for line in lines} == {"#257de0", "#00b894"}
+    bars = sorted(list(line.get_xdata()) for line in lines if len(line.get_xdata()) == 2)
+    assert bars == [[1.7, 2.4], [1.7, 2.4], [3.0, 5.1], [3.0, 5.1]]
+    tcp_bars = sorted(list(line.get_xdata()) for line in length[0].get_lines())
+    assert [1.2, 2.2] in tcp_bars and [1.3, 2.3] in tcp_bars
+    # The panels of a row share their axis, which shows every high percentile.
+    assert duration[0].get_xlim() == duration[1].get_xlim()
+    assert duration[0].get_xlim()[0] == 0.0 and duration[0].get_xlim()[1] > 5.1
+    assert length[0].get_xlim()[1] < duration[0].get_xlim()[1]
+    (legend,) = figure.legends
+    assert [text.get_text() for text in legend.get_texts()] == [
+        "RRT-Connect (baseline)",
+        "MoveFree-IL-Hybrid (CVAE)",
+    ]
+    assert "95th percentile" in legend.get_title().get_text()
+    assert "median" in legend.get_title().get_text()
+
+
+def test_path_quality_that_would_be_drawn_wrongly_is_refused() -> None:
+    with pytest.raises(ValueError, match="needs a row"):
+        plot_path_quality([], COLORS, percentile=95)
+    with pytest.raises(ValueError, match="needs a row"):
+        plot_path_quality([("Final test", [])], COLORS, percentile=95)
+    twice = [("Final test", [quality_row("check"), quality_row("check")])]
+    with pytest.raises(ValueError, match="shown twice"):
+        plot_path_quality(twice, COLORS, percentile=95)
+    with pytest.raises(ValueError, match="stage"):
+        quality_row("sampling")
+    with pytest.raises(ValueError, match="paired queries"):
+        quality_row("check", queries=0.0)
+    with pytest.raises(ValueError, match="not above it"):
+        quality_row("check", hybrid=6.0)
+    with pytest.raises(ValueError, match="method"):
+        QualityRow("check", 1.0, {"prm": {"duration": (1.0, 2.0), "tcp_length": (1.0, 2.0)}})

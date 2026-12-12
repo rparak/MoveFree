@@ -13,6 +13,7 @@ from movefree.config import (
     CURVE_COLUMNS,
     ConfigError,
     MethodsAnimationConfig,
+    PathQualityFigureConfig,
     PlaybackConfig,
     ReadmeAssetsConfig,
     RenderConfig,
@@ -385,6 +386,26 @@ def test_animation_of_the_methods_refuses_values_it_cannot_play(
 ) -> None:
     with pytest.raises(ConfigError, match=message):
         from_dict(MethodsAnimationConfig, methods_animation(**changes))
+
+
+def test_figure_of_the_path_quality_names_its_run_sets_and_styles() -> None:
+    data = {
+        "run": "2026-01-01_0000_path_quality",
+        "methods": RESULTS["methods"],
+        "sets": [{"table": "final_test", "title": "Final test"}],
+        "styles": ["dark"],
+    }
+    figure = from_dict(PathQualityFigureConfig, data)
+    assert figure.styles == ("dark",) and figure.sets[0].title == "Final test"
+    for changes, message in (
+        ({"run": "path_quality"}, "run folder"),
+        ({"sets": []}, "at least one set"),
+        ({"sets": data["sets"] * 2}, "none twice"),
+        ({"styles": []}, "styles"),
+        ({"methods": RESULTS["methods"] | {"il": "green"}}, "il"),
+    ):
+        with pytest.raises(ConfigError, match=message):
+            from_dict(PathQualityFigureConfig, data | changes)
 
 
 def test_figures_of_the_results_and_of_the_training_name_their_runs() -> None:

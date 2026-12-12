@@ -1332,3 +1332,91 @@ def test_survey_plots_and_motion_leave_the_assets_when_the_config_names_none(
     assert sorted(path.name for path in assets_dir.iterdir()) == ["assets.json"]
     recorded = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))
     assert recorded["assets"] == {}
+
+
+QUALITY_RUN = "2026-01-01_0007_path_quality"
+
+
+def quality_split(paired: float, duration: tuple[float, float]) -> dict:
+    numbers = {
+        "duration": {"median": duration[0], "p95": duration[1]},
+        "tcp_length": {"median": 1.2, "p95": 2.2},
+        "joint_length": {"median": 3.9, "p95": 5.9},
+        "waypoints": {"median": 16.0, "p95": 16.0},
+    }
+    return {
+        "pairings": 3 if paired else 0,
+        "paired": paired,
+        "methods": {
+            "rrt_connect": numbers,
+            # The hybrid differs, so that a swap of the methods shows.
+            "il_hybrid": numbers | {"duration": {"median": duration[0] + 0.1, "p95": duration[1]}},
+        }
+        if paired
+        else {},
+    }
+
+
+def test_figure_of_the_path_quality_is_drawn_from_its_analysis_run(
+    script: ModuleType, arguments: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stages = {
+        "check": quality_split(861.0, (1.7, 2.3)),
+        "repair": quality_split(83.0, (2.6, 5.2)),
+        "fallback": quality_split(0.0, (0.0, 0.0)),
+    }
+    write_config_run(
+        tmp_path / "runs",
+        QUALITY_RUN,
+        {"script": "analyze_path_quality.py"},
+        {"percentile": 95, "sets": {"final_test": {"mean": {"two_way_by_stage": stages}}}},
+    )
+    figure = {
+        "run": QUALITY_RUN,
+        "methods": {"rrt_connect": "#257de0", "il": "#f47230", "il_hybrid": "#00b894"},
+        "sets": [{"table": "final_test", "title": "Final test"}],
+        "styles": ["dark"],
+    }
+    assets_dir = tmp_path / "assets"
+    drawn = []
+    plot = script.plot_path_quality
+
+    def record_plot(sets: list, colors: object, *, percentile: float) -> object:
+        drawn.append((sets, percentile))
+        return plot(sets, colors, percentile=percentile)
+
+    monkeypatch.setattr(script, "plot_path_quality", record_plot)
+
+    assert script.main(with_assets(arguments, path_quality=figure)) == 0
+
+    # The rows of the stages that hold paired queries, each method with its own numbers.
+    ((sets, percentile),) = drawn
+    assert percentile == 95
+    ((title, rows),) = sets
+    assert title == "Final test"
+    assert [(row.stage, row.queries) for row in rows] == [("check", 861.0), ("repair", 83.0)]
+    assert rows[1].values["rrt_connect"]["duration"] == (2.6, 5.2)
+    assert rows[1].values["il_hybrid"]["duration"] == pytest.approx((2.7, 5.2))
+    assert rows[1].values["il_hybrid"]["tcp_length"] == (1.2, 2.2)
+    assert not (assets_dir / "path_quality.png").exists()
+    image = mpl_image.imread(assets_dir / "path_quality_dark.png")
+    assert image.shape[1] == 1600
+    assert image[0, 0, :3] == pytest.approx([0x0B / 255, 0x0F / 255, 0x17 / 255], abs=1e-3)
+    record = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert record["path_quality"]["files"] == ["path_quality_dark.png"]
+    assert record["path_quality"]["runs"][0]["run"] == QUALITY_RUN
+    assert record["path_quality"]["data"]["sets"]["final_test"] == stages
+
+    # A set that the run does not hold makes no asset and leaves the others as they are.
+    missing = figure | {"sets": [{"table": "ood_place", "title": "OOD place"}]}
+    assert script.main(with_assets(arguments, path_quality=missing)) == 1
+    assert (assets_dir / "path_quality_dark.png").is_file()
+
+    # A run of another script is refused.
+    write_config_run(tmp_path / "runs", "2026-01-01_0008_other", {"script": "train.py"}, {})
+    other = figure | {"run": "2026-01-01_0008_other"}
+    assert script.main(with_assets(arguments, path_quality=other)) == 1
+
+    # The figure that the config no longer asks for leaves the assets.
+    assert script.main(with_assets(arguments, path_quality=None)) == 0
+    assert not list(assets_dir.glob("path_quality*"))
