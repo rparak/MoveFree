@@ -14,12 +14,17 @@ strings ``#rrggbb``; opacities and light intensities lie within [0, 1].
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from dataclasses import dataclass
 
+from movefree.config.analysis import ExampleScenesConfig
+
 _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 _HEX_BASE = 16
+# The highest quality of a JPEG that Pillow writes.
+_MAX_JPEG_QUALITY = 95
 _CHANNEL_MAX = 255.0
 
 
@@ -525,7 +530,7 @@ GIF_MAX_FRAMES_PER_SECOND = 50
 
 
 def _check_gif_settings(
-    config: MotionGifConfig | MethodsAnimationConfig | HeroAssetConfig,
+    config: MotionGifConfig | AnimationAssetConfig,
 ) -> None:
     """Checks the size limit, the dither and the palette settings of an animated picture."""
     if not (math.isfinite(config.max_megabytes) and config.max_megabytes > 0.0):
@@ -564,129 +569,52 @@ def _check_run_folder(name: str, run: str) -> None:
 
 
 @dataclass(frozen=True)
-class MethodFramesRuns:
-    """The frames runs of one scene, one per method.
-
-    Each is a run of ``scripts/replay.py --mode frames --evaluation-run`` of an
-    evaluation run of its method.
+class GifReduction:
+    """A smaller size and frame rate of an animation that is over its size limit.
 
     Attributes:
-        rrt_connect: Run folder of the frames of RRT-Connect.
-        il: Run folder of the frames of pure IL.
-        il_hybrid: Run folder of the frames of IL-Hybrid.
+        width: Width of the animated picture [px].
+        frames_per_second: Its frame rate.
     """
 
-    rrt_connect: str
-    il: str
-    il_hybrid: str
+    width: int
+    frames_per_second: int
 
     def __post_init__(self) -> None:
-        for name in ("rrt_connect", "il", "il_hybrid"):
-            _check_run_folder(name, getattr(self, name))
+        if self.width < 1:
+            raise ValueError(f"width must be at least 1, got {self.width}")
+        if not 1 <= self.frames_per_second <= GIF_MAX_FRAMES_PER_SECOND:
+            raise ValueError(
+                f"frames_per_second must lie within [1, {GIF_MAX_FRAMES_PER_SECOND}], "
+                f"got {self.frames_per_second}"
+            )
 
 
-@dataclass(frozen=True)
-class MethodClip:
-    """One scene of the animation of the methods: the three methods side by side.
-
-    Attributes:
-        title: Title of the scene, shown above the panels.
-        scene_seed: Seed of the scene in the frames runs.
-        frames_runs: The frames runs of the methods.
-    """
-
-    title: str
-    scene_seed: int
-    frames_runs: MethodFramesRuns
-
-    def __post_init__(self) -> None:
-        if not self.title.strip():
-            raise ValueError("a clip needs a title")
-        if self.scene_seed < 0:
-            raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
-
-
-def _check_gif_budget(config: MethodsAnimationConfig | HeroAssetConfig) -> None:
-    """Checks the smaller size and frame rate of an animation that is over its size limit."""
-    if config.reduced_width < 1:
-        raise ValueError(f"reduced_width must be at least 1, got {config.reduced_width}")
-    if not 1 <= config.reduced_frames_per_second <= GIF_MAX_FRAMES_PER_SECOND:
-        raise ValueError(
-            f"reduced_frames_per_second must lie within [1, {GIF_MAX_FRAMES_PER_SECOND}], "
-            f"got {config.reduced_frames_per_second}"
-        )
+def _check_gif_budget(config: AnimationAssetConfig) -> None:
+    """Checks the steps by which an animation over its size limit is made smaller."""
+    if not config.reductions:
+        raise ValueError("reductions must list at least one step")
+    for before, after in itertools.pairwise(config.reductions):
+        if after.width > before.width or after.frames_per_second > before.frames_per_second:
+            raise ValueError(
+                "a step of reductions must not be larger in width or frame rate than the one "
+                f"before, got {after} after {before}"
+            )
+        if after == before:
+            raise ValueError(f"a step of reductions must differ from the one before, got {after}")
     _check_gif_settings(config)
 
 
 @dataclass(frozen=True)
-class MethodsAnimationConfig:
-    """The animation of the three methods on a few scenes, as an animated picture (GIF).
-
-    Every clip shows one scene: the motions of the three methods side by side,
-    each panel with the name of its method and its planning time above it,
-    played together in real time; a panel whose motion has ended holds its
-    last frame until the longest one ends.
+class AnimationAssetConfig:
+    """The run that an animation of the README is made from, and its GIF.
 
     Attributes:
-        clips: The scenes, in the order in which they are played.
-        panel_width: Width of the picture of one method [px].
-        title_height: Height of the row of the title of a clip [px].
-        label_height: Height of the row of the labels of the panels [px].
-        font_size: Size of the text [px].
-        background: Colour of the rows of the text, hex.
-        text_color: Colour of the text, hex.
-        clip_hold: Time for which the last frame of a clip is shown longer [s].
+        run: Run folder of the render script that holds the frames.
         max_megabytes: Largest size of the animated picture [MB, 10^6 bytes].
-        reduced_width: Width of the animated picture [px] if at full size it
-            would be larger than ``max_megabytes``.
-        reduced_frames_per_second: Its frame rate then.
-        dither_strength: See ``MotionGifConfig``.
-        palette_frames: See ``MotionGifConfig``.
-        palette_count_exponent: See ``MotionGifConfig``.
-        palette_outlier_colors: See ``MotionGifConfig``.
-        palette_refinements: See ``MotionGifConfig``.
-    """
-
-    clips: tuple[MethodClip, ...]
-    panel_width: int
-    title_height: int
-    label_height: int
-    font_size: int
-    background: str
-    text_color: str
-    clip_hold: float
-    max_megabytes: float
-    reduced_width: int
-    reduced_frames_per_second: int
-    dither_strength: float
-    palette_frames: int
-    palette_count_exponent: float
-    palette_outlier_colors: int
-    palette_refinements: int
-
-    def __post_init__(self) -> None:
-        if not self.clips:
-            raise ValueError("the animation of the methods needs at least one clip")
-        if self.panel_width < 1:
-            raise ValueError(f"panel_width must be positive, got {self.panel_width}")
-        if self.title_height < 1 or self.label_height < 1 or self.font_size < 1:
-            raise ValueError("title_height, label_height and font_size must be at least 1")
-        _require_colors(self, ("background", "text_color"))
-        if not (math.isfinite(self.clip_hold) and self.clip_hold >= 0.0):
-            raise ValueError(f"clip_hold must be finite and not negative, got {self.clip_hold}")
-        _check_gif_budget(self)
-
-
-@dataclass(frozen=True)
-class HeroAssetConfig:
-    """The run that the hero animation of the README is made from, and its GIF.
-
-    Attributes:
-        run: Run folder of ``scripts/render_hero.py`` that holds the frames.
-        max_megabytes: Largest size of the animated picture [MB, 10^6 bytes].
-        reduced_width: Width of the animated picture [px] if at full size it
-            would be larger than ``max_megabytes``.
-        reduced_frames_per_second: Its frame rate then.
+        reductions: The smaller sizes and frame rates at which the animation is
+            made, one after the other, while it is larger than ``max_megabytes``
+            at full size and at the steps before.
         dither_strength: See ``MotionGifConfig``.
         palette_frames: See ``MotionGifConfig``.
         palette_count_exponent: See ``MotionGifConfig``.
@@ -696,8 +624,7 @@ class HeroAssetConfig:
 
     run: str
     max_megabytes: float
-    reduced_width: int
-    reduced_frames_per_second: int
+    reductions: tuple[GifReduction, ...]
     dither_strength: float
     palette_frames: int
     palette_count_exponent: float
@@ -821,7 +748,7 @@ class ReadmeAssetsConfig:
         motion: Run of the animated picture of a motion; ``None`` for none.
         results: Run of the figures of the results; ``None`` for none.
         training: Runs of the figure of the training; ``None`` for none.
-        methods: Runs of the animation of the methods; ``None`` for none.
+        methods: Run of the animation of the methods; ``None`` for none.
         path_quality: Run of the figure of the path quality; ``None`` for none.
         how_it_works: Run of the four-panel images of "How it works"; ``None`` for none.
         hero: Run of the hero animation; ``None`` for none.
@@ -831,10 +758,10 @@ class ReadmeAssetsConfig:
     motion: MotionGifConfig | None
     results: ResultFiguresAssetConfig | None = None
     training: TrainingCurvesConfig | None = None
-    methods: MethodsAnimationConfig | None = None
+    methods: AnimationAssetConfig | None = None
     path_quality: PathQualityFigureConfig | None = None
     how_it_works: HowItWorksAssetConfig | None = None
-    hero: HeroAssetConfig | None = None
+    hero: AnimationAssetConfig | None = None
 
 
 # Name of the files of a figure: lowercase letters, digits and underscores.
@@ -1186,8 +1113,10 @@ class FourPanelLook:
             )
         if not all(self.captions):
             raise ValueError("every panel needs a caption")
-        if not 1 <= self.jpeg_quality <= 95:  # noqa: PLR2004 - the range of Pillow
-            raise ValueError(f"jpeg_quality must lie within [1, 95], got {self.jpeg_quality}")
+        if not 1 <= self.jpeg_quality <= _MAX_JPEG_QUALITY:
+            raise ValueError(
+                f"jpeg_quality must lie within [1, {_MAX_JPEG_QUALITY}], got {self.jpeg_quality}"
+            )
 
 
 @dataclass(frozen=True)
@@ -1424,3 +1353,264 @@ class HeroConfig:
         picked = [(panel.set, panel.scene_seed) for panel in self.panels]
         if len(set(picked)) != len(picked):
             raise ValueError("every panel needs a scene of its own")
+
+
+@dataclass(frozen=True)
+class ExampleRuns:
+    """The runs of ``scripts/evaluate.py`` of the three methods on one scene set.
+
+    Attributes:
+        rrt_connect: Run folder of RRT-Connect.
+        il: Run folder of MoveFree-IL.
+        il_hybrid: Run folder of MoveFree-IL-Hybrid.
+    """
+
+    rrt_connect: str
+    il: str
+    il_hybrid: str
+
+    def __post_init__(self) -> None:
+        for name in ("rrt_connect", "il", "il_hybrid"):
+            _check_run_folder(name, getattr(self, name))
+
+
+@dataclass(frozen=True)
+class MethodsSet:
+    """A scene set of the animation of the methods and its runs.
+
+    Attributes:
+        table: Name of the set as the rule of the example scenes names it,
+            e.g. ``final_test``.
+        runs: The runs of the three methods on it.
+    """
+
+    table: str
+    runs: ExampleRuns
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.table):
+            raise ValueError(f"table must be lowercase words joined by '_', got {self.table!r}")
+
+
+@dataclass(frozen=True)
+class MethodsClip:
+    r"""One scene of the animation of the methods, seen from a fixed view.
+
+    Attributes:
+        example: The example scene that the clip shows: a homotopy class of
+            the rule, or the out-of-distribution set of the rule.
+        scene_seed: The seed that the rule finds; the script refuses another.
+        azimuth_offset: Azimuth of the view, relative to the direction across
+            the motion of RRT-Connect toward the robot base [rad].
+        elevation: Elevation of the view, below 0: from above [rad].
+        caption: The caption above the panels; ``$\cdot$`` sets a middle dot.
+    """
+
+    example: str
+    scene_seed: int
+    azimuth_offset: float
+    elevation: float
+    caption: str
+
+    def __post_init__(self) -> None:
+        if self.scene_seed < 0:
+            raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
+        if not (math.isfinite(self.azimuth_offset) and abs(self.azimuth_offset) <= math.pi):
+            raise ValueError(f"azimuth_offset must lie within [-pi, pi], got {self.azimuth_offset}")
+        if not -math.pi / 2.0 < self.elevation < 0.0:
+            raise ValueError(f"elevation must lie within (-pi/2, 0), got {self.elevation}")
+        if not self.caption.strip():
+            raise ValueError("a clip needs a caption")
+
+
+@dataclass(frozen=True)
+class MethodNames:
+    """The short name of each method in the labels of the panels.
+
+    Attributes:
+        rrt_connect: Name of RRT-Connect.
+        il: Name of MoveFree-IL.
+        il_hybrid: Name of MoveFree-IL-Hybrid.
+    """
+
+    rrt_connect: str
+    il: str
+    il_hybrid: str
+
+    def __post_init__(self) -> None:
+        for name in ("rrt_connect", "il", "il_hybrid"):
+            if not getattr(self, name).strip():
+                raise ValueError(f"the name of {name} must not be empty")
+
+
+@dataclass(frozen=True)
+class MethodsLook:
+    """How the animation of the methods looks.
+
+    A frame is a row with the caption of its scene, a row with the label of
+    every panel, and the three panels side by side.
+
+    Attributes:
+        panel_width: Width of a panel [px].
+        panel_height: Height of a panel [px].
+        gap: Space between neighbouring panels [px].
+        gap_color: Colour of that space.
+        background: Colour of the rows of text.
+        text: Colour of the text.
+        font_size: Size of the text [px].
+        row_height: Height of a row of text [px].
+        camera_margin: Free space around what a clip frames; 1 would just fit it.
+        box: Colour of the box; it is opaque.
+        box_edge: Colour of the edges of the box.
+        colors: Colour of the path of each method.
+        names: Short name of each method in the labels.
+        marks: Colour of the ring at the start and of the marker at the goal.
+        path_radius: Radius of the line of a path [m].
+        start_ring_radius: Radius of the ring at the start [m].
+        goal_radius: Radius of the marker at the goal [m].
+        repaired: Word for MoveFree-IL-Hybrid's stage when it repaired a candidate.
+        fell_back: Word for its stage when it fell back to RRT-Connect.
+        no_path: Label text of a method without a path; ``{status}`` is its status.
+    """
+
+    panel_width: int
+    panel_height: int
+    gap: int
+    gap_color: str
+    background: str
+    text: str
+    font_size: int
+    row_height: int
+    camera_margin: float
+    box: str
+    box_edge: str
+    colors: MethodColors
+    names: MethodNames
+    marks: str
+    path_radius: float
+    start_ring_radius: float
+    goal_radius: float
+    repaired: str
+    fell_back: str
+    no_path: str
+
+    def __post_init__(self) -> None:
+        _require_positive(
+            self,
+            (
+                "panel_width",
+                "panel_height",
+                "font_size",
+                "row_height",
+                "camera_margin",
+                "path_radius",
+                "start_ring_radius",
+                "goal_radius",
+            ),
+        )
+        if self.gap < 0:
+            raise ValueError(f"gap must not be negative, got {self.gap}")
+        if self.camera_margin < 1.0:
+            raise ValueError(f"camera_margin must be at least 1, got {self.camera_margin}")
+        if self.font_size >= self.row_height:
+            raise ValueError("font_size must be smaller than row_height")
+        _require_colors(self, ("gap_color", "background", "text", "box", "box_edge", "marks"))
+        if not (self.repaired.strip() and self.fell_back.strip()):
+            raise ValueError("repaired and fell_back must not be empty")
+        if "{status}" not in self.no_path:
+            raise ValueError(f"no_path must hold {{status}}, got {self.no_path!r}")
+        try:
+            self.no_path.format(status="")
+        except (IndexError, KeyError, ValueError) as err:
+            raise ValueError(
+                f"no_path may hold no other field than {{status}}, got {self.no_path!r}"
+            ) from err
+
+
+@dataclass(frozen=True)
+class MethodsScoring:
+    """How the fixed view of a clip is scored; the score is recorded, not used to choose.
+
+    Attributes:
+        end_distance: Path samples closer than this to the start or the goal are
+            not counted [m].
+        depth_tolerance: A path sample counts as hidden if something is more than
+            this much nearer to the camera at its pixel [m].
+    """
+
+    end_distance: float
+    depth_tolerance: float
+
+    def __post_init__(self) -> None:
+        _require_positive(self, ("end_distance", "depth_tolerance"))
+
+
+@dataclass(frozen=True)
+class MethodsStatic:
+    """The still image of the animation: every clip at its end, with a view from above.
+
+    Attributes:
+        top_elevation: Elevation of the view from above [rad].
+        top_label: Label of the panel of the view from above.
+        width: Width of the image [px]; it is scaled to it.
+        max_kilobytes: Largest size of the image [kB, 10^3 bytes]: a larger PNG
+            is written as a JPEG.
+        jpeg_quality: Quality of the JPEG, 1 to 95.
+    """
+
+    top_elevation: float
+    top_label: str
+    width: int
+    max_kilobytes: float
+    jpeg_quality: int
+
+    def __post_init__(self) -> None:
+        if not -math.pi / 2.0 < self.top_elevation < 0.0:
+            raise ValueError(f"top_elevation must lie within (-pi/2, 0), got {self.top_elevation}")
+        if not self.top_label.strip():
+            raise ValueError("top_label must not be empty")
+        _require_positive(self, ("width", "max_kilobytes"))
+        if not 1 <= self.jpeg_quality <= _MAX_JPEG_QUALITY:
+            raise ValueError(
+                f"jpeg_quality must lie within [1, {_MAX_JPEG_QUALITY}], got {self.jpeg_quality}"
+            )
+
+
+@dataclass(frozen=True)
+class MethodsRenderConfig:
+    """The animation of the three methods: one clip per example scene, each from a fixed view.
+
+    Every panel plays the stored timed trajectory of one method in real time;
+    nothing is planned. The scenes are those of the rule of the example scenes,
+    which the script applies again and checks against the seeds of the clips.
+
+    Attributes:
+        sets: The scene sets of the rule and their runs.
+        examples: The rule of the example scenes, as the path-quality analysis has it.
+        clips: The clips in the order in which they play: one per class of the
+            rule, in its order, then the out-of-distribution scene.
+        look: How the animation looks.
+        scoring: How the views are scored.
+        timing: The timing of every clip.
+        static: The still image.
+    """
+
+    sets: tuple[MethodsSet, ...]
+    examples: ExampleScenesConfig
+    clips: tuple[MethodsClip, ...]
+    look: MethodsLook
+    scoring: MethodsScoring
+    timing: HeroTiming
+    static: MethodsStatic
+
+    def __post_init__(self) -> None:
+        tables = [entry.table for entry in self.sets]
+        if len(set(tables)) != len(tables):
+            raise ValueError(f"every set needs a table of its own, got {tables}")
+        for needed in (self.examples.table, self.examples.ood_table):
+            if needed not in tables:
+                raise ValueError(f"the rule names the set {needed}, which sets lack")
+        expected = [*self.examples.passages, self.examples.ood_table]
+        shown = [clip.example for clip in self.clips]
+        if shown != expected:
+            raise ValueError(f"the clips must show the examples {expected} in order, got {shown}")

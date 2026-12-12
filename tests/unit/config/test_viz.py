@@ -9,17 +9,19 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
 from movefree.config import (
     CURVE_COLUMNS,
+    AnimationAssetConfig,
     ConfigError,
     FourPanelImage,
     FourPanelLook,
-    HeroAssetConfig,
     HeroConfig,
     HowItWorksAssetConfig,
     HowItWorksConfig,
-    MethodsAnimationConfig,
+    MethodsRenderConfig,
+    PathQualityConfig,
     PathQualityFigureConfig,
     PlaybackConfig,
     ReadmeAssetsConfig,
@@ -318,85 +320,150 @@ def test_invalid_results_figures_are_rejected(changes: dict, message: str) -> No
 RUN = "2026-01-01_0000_frames"
 
 
-def methods_animation(**changes: object) -> dict:
-    clip = {
-        "title": "Final test, scene 5",
-        "scene_seed": 5,
-        "frames_runs": {"rrt_connect": RUN, "il": RUN, "il_hybrid": RUN},
+def methods_data(repo_root: Path) -> dict:
+    """The shipped config of the animation of the methods as plain data."""
+    return to_data(
+        load_config(repo_root / "configs" / "viz" / "methods_animation.yaml", MethodsRenderConfig)
+    )
+
+
+def test_animation_of_the_methods_shows_the_example_scenes_of_the_final_runs_of_seed_0(
+    repo_root: Path,
+) -> None:
+    config = load_config(
+        repo_root / "configs" / "viz" / "methods_animation.yaml", MethodsRenderConfig
+    )
+
+    runs = {entry.table: to_data(entry.runs) for entry in config.sets}
+    assert runs == {
+        "final_test": {
+            "rrt_connect": "2026-12-08_1220_final_test_rrt_connect_p0",
+            "il": "2026-12-08_1250_final_test_il_n16_s0",
+            "il_hybrid": "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
+        },
+        "ood_size_yaw": {
+            "rrt_connect": "2026-12-10_2244_final_ood_size_yaw_rrt_connect_p0",
+            "il": "2026-12-10_2259_final_ood_size_yaw_il_n16_s0",
+            "il_hybrid": "2026-12-10_2318_final_ood_size_yaw_il_hybrid_n16_b0p05_s0",
+        },
     }
-    values = {
-        "clips": [clip],
-        "panel_width": 480,
-        "title_height": 30,
-        "label_height": 46,
-        "font_size": 16,
-        "background": "#0b0f17",
-        "text_color": "#e6e9ef",
-        "clip_hold": 1.0,
-        "max_megabytes": 5.0,
-        "reduced_width": 960,
-        "reduced_frames_per_second": 12,
-        "dither_strength": 3.0,
-        "palette_frames": 10,
-        "palette_count_exponent": 0.5,
-        "palette_outlier_colors": 64,
-        "palette_refinements": 10,
+    clips = [
+        (
+            clip.example,
+            clip.scene_seed,
+            round(math.degrees(clip.azimuth_offset)),
+            round(math.degrees(-clip.elevation)),
+        )
+        for clip in config.clips
+    ]
+    # The views approved from the contact sheets (2026-12-12).
+    assert clips == [
+        ("left", 121007, 100, 50),
+        ("right", 121010, -40, 40),
+        ("over", 121018, 60, 12),
+        ("under", 121143, 100, 12),
+        ("ood_size_yaw", 130006, 40, 60),
+    ]
+    look, timing, static = config.look, config.timing, config.static
+    # Three 4:3 panels of 500 x 375 px; text of 23 px, about 12.7 px at 830 px wide.
+    assert (look.panel_width, look.panel_height, look.gap) == (500, 375, 4)
+    assert (look.font_size, look.row_height, look.camera_margin) == (23, 38, 1.06)
+    assert to_data(look.names) == {
+        "rrt_connect": "RRT-Connect",
+        "il": "MoveFree-IL",
+        "il_hybrid": "MoveFree-IL-Hybrid",
     }
-    return values | changes
+    assert (look.repaired, look.fell_back) == ("repaired", "fell back")
+    assert look.no_path == "no path ({status})"
+    assert (timing.frames_per_second, timing.ghost_fade) == (20, 0.3)
+    assert (static.width, static.max_kilobytes, static.jpeg_quality) == (1500, 1500.0, 90)
 
 
-def test_animation_of_the_methods_is_read_from_its_config() -> None:
-    config = from_dict(MethodsAnimationConfig, methods_animation())
+def test_animation_of_the_methods_applies_the_rule_of_the_path_quality_analysis(
+    repo_root: Path,
+) -> None:
+    methods = load_config(
+        repo_root / "configs" / "viz" / "methods_animation.yaml", MethodsRenderConfig
+    )
+    quality = load_config(
+        repo_root / "configs" / "analysis" / "path_quality.yaml", PathQualityConfig
+    )
 
-    (clip,) = config.clips
-    assert clip.scene_seed == 5 and clip.frames_runs.il_hybrid == RUN
-    assert config.panel_width == 480 and config.max_megabytes == 5.0
-    assert (config.reduced_width, config.reduced_frames_per_second) == (960, 12)
+    assert methods.examples == quality.examples
+
+
+def test_animation_of_the_methods_uses_the_runs_of_the_final_report(repo_root: Path) -> None:
+    report = yaml.safe_load(
+        (repo_root / "configs" / "report" / "final.yaml").read_text(encoding="utf-8")
+    )
+    config = load_config(
+        repo_root / "configs" / "viz" / "methods_animation.yaml", MethodsRenderConfig
+    )
+
+    def strings(value: object) -> set[str]:
+        if isinstance(value, dict):
+            return set().union(*(strings(item) for item in value.values()))
+        if isinstance(value, list):
+            return set().union(*(strings(item) for item in value))
+        return {value} if isinstance(value, str) else set()
+
+    listed = strings(report)
+    for entry in config.sets:
+        assert set(to_data(entry.runs).values()) <= listed
+
+
+def test_animation_of_the_methods_draws_the_colours_of_the_result_figures(
+    repo_root: Path,
+) -> None:
+    methods = load_config(
+        repo_root / "configs" / "viz" / "methods_animation.yaml", MethodsRenderConfig
+    )
+    results = load_config(repo_root / "configs" / "viz" / "results.yaml", ResultsFiguresConfig)
+
+    assert methods.look.colors == results.methods
 
 
 @pytest.mark.parametrize(
-    ("changes", "message"),
+    ("path", "value", "message"),
     [
-        ({"clips": []}, "at least one clip"),
-        ({"panel_width": 0}, "panel_width"),
-        ({"font_size": 0}, "at least 1"),
-        ({"background": "black"}, "background"),
-        ({"clip_hold": -1.0}, "clip_hold"),
-        ({"reduced_width": 0}, "reduced_width"),
-        ({"reduced_frames_per_second": 0}, "reduced_frames_per_second"),
-        ({"max_megabytes": 0.0}, "max_megabytes"),
-        ({"palette_outlier_colors": 256}, "palette_outlier_colors"),
-        (
-            {
-                "clips": [
-                    {
-                        "title": " ",
-                        "scene_seed": 5,
-                        "frames_runs": {"rrt_connect": RUN, "il": RUN, "il_hybrid": RUN},
-                    }
-                ]
-            },
-            "title",
-        ),
-        (
-            {
-                "clips": [
-                    {
-                        "title": "t",
-                        "scene_seed": 5,
-                        "frames_runs": {"rrt_connect": "frames", "il": RUN, "il_hybrid": RUN},
-                    }
-                ]
-            },
-            "run folder",
-        ),
+        (("sets", 0, "table"), "Final test", "table"),
+        (("sets", 0, "runs", "il"), "final_test_il", "run folder"),
+        (("sets", 1, "table"), "final_test", "table of its own"),
+        (("sets", 1, "table"), "ood_place", "which sets lack"),
+        (("clips", 0, "example"), "right", "in order"),
+        (("clips", 0, "scene_seed"), -1, "scene_seed"),
+        (("clips", 0, "azimuth_offset"), 3.5, "azimuth_offset"),
+        (("clips", 0, "elevation"), 0.1, "elevation"),
+        (("clips", 0, "caption"), " ", "caption"),
+        (("look", "panel_width"), 0, "panel_width"),
+        (("look", "gap"), -1, "gap"),
+        (("look", "font_size"), 38, "smaller than row_height"),
+        (("look", "camera_margin"), 0.9, "camera_margin"),
+        (("look", "box"), "grey", "box"),
+        (("look", "colors", "il"), "orange", "il"),
+        (("look", "names", "il"), " ", "name of il"),
+        (("look", "fell_back"), "", "fell_back"),
+        (("look", "no_path"), "no path", "status"),
+        (("look", "no_path"), "no path ({status}) {x}", "no other field"),
+        (("look", "no_path"), "no path ({status}) {0}", "no other field"),
+        (("scoring", "end_distance"), 0.0, "end_distance"),
+        (("static", "top_elevation"), 0.0, "top_elevation"),
+        (("static", "top_label"), "", "top_label"),
+        (("static", "max_kilobytes"), 0.0, "max_kilobytes"),
+        (("static", "jpeg_quality"), 96, "jpeg_quality"),
+        (("timing", "ghost_fade"), -0.1, "must not be negative"),
     ],
 )
-def test_animation_of_the_methods_refuses_values_it_cannot_play(
-    changes: dict, message: str
+def test_animation_of_the_methods_refuses_values_out_of_its_schema(
+    repo_root: Path, path: tuple, value: object, message: str
 ) -> None:
+    data = methods_data(repo_root)
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
     with pytest.raises(ConfigError, match=message):
-        from_dict(MethodsAnimationConfig, methods_animation(**changes))
+        from_dict(MethodsRenderConfig, data)
 
 
 def test_figure_of_the_path_quality_names_its_run_sets_and_styles() -> None:
@@ -690,8 +757,10 @@ def hero_asset(**changes: object) -> dict:
     values = {
         "run": "2026-01-01_0000_hero",
         "max_megabytes": 5.0,
-        "reduced_width": 960,
-        "reduced_frames_per_second": 12,
+        "reductions": [
+            {"width": 960, "frames_per_second": 20},
+            {"width": 960, "frames_per_second": 12},
+        ],
         "dither_strength": 3.0,
         "palette_frames": 10,
         "palette_count_exponent": 0.5,
@@ -702,10 +771,13 @@ def hero_asset(**changes: object) -> dict:
 
 
 def test_gif_of_the_hero_names_its_run_and_its_size_limit() -> None:
-    config = from_dict(HeroAssetConfig, hero_asset())
+    config = from_dict(AnimationAssetConfig, hero_asset())
 
     assert config.run == "2026-01-01_0000_hero" and config.max_megabytes == 5.0
-    assert (config.reduced_width, config.reduced_frames_per_second) == (960, 12)
+    assert [(step.width, step.frames_per_second) for step in config.reductions] == [
+        (960, 20),
+        (960, 12),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -713,13 +785,53 @@ def test_gif_of_the_hero_names_its_run_and_its_size_limit() -> None:
     [
         ({"run": "hero"}, "run folder"),
         ({"max_megabytes": 0.0}, "max_megabytes"),
-        ({"reduced_width": 0}, "reduced_width"),
-        ({"reduced_frames_per_second": 0}, "reduced_frames_per_second"),
-        ({"reduced_frames_per_second": 51}, "reduced_frames_per_second"),
+        ({"reductions": []}, "at least one step"),
+        ({"reductions": [{"width": 0, "frames_per_second": 20}]}, "width"),
+        ({"reductions": [{"width": 960, "frames_per_second": 0}]}, "frames_per_second"),
+        ({"reductions": [{"width": 960, "frames_per_second": 51}]}, "frames_per_second"),
+        (
+            {
+                "reductions": [
+                    {"width": 960, "frames_per_second": 12},
+                    {"width": 960, "frames_per_second": 12},
+                ]
+            },
+            "must differ from the one before",
+        ),
+        (
+            {
+                "reductions": [
+                    {"width": 960, "frames_per_second": 12},
+                    {"width": 800, "frames_per_second": 20},
+                ]
+            },
+            "must not be larger",
+        ),
+        # A wider step after a narrower one, at a lower frame rate.
+        (
+            {
+                "reductions": [
+                    {"width": 960, "frames_per_second": 12},
+                    {"width": 1200, "frames_per_second": 10},
+                ]
+            },
+            "must not be larger",
+        ),
+        # Every pair of steps is checked, not only the first.
+        (
+            {
+                "reductions": [
+                    {"width": 1200, "frames_per_second": 20},
+                    {"width": 960, "frames_per_second": 20},
+                    {"width": 960, "frames_per_second": 25},
+                ]
+            },
+            "must not be larger",
+        ),
         # One entry of the palette is the transparent one.
         ({"palette_outlier_colors": 255}, "palette_outlier_colors"),
     ],
 )
 def test_gif_of_the_hero_refuses_values_it_cannot_write(changes: dict, message: str) -> None:
     with pytest.raises(ConfigError, match=message):
-        from_dict(HeroAssetConfig, hero_asset(**changes))
+        from_dict(AnimationAssetConfig, hero_asset(**changes))

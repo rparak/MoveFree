@@ -39,6 +39,7 @@ Configs of development runs are not kept here. Every stored run holds its resolv
 | `viz/results.yaml` | final | the result figures | `plot_results.py` |
 | `viz/readme_assets.yaml` | final | the runs that the README figures and animation are made from | `make_readme_assets.py` |
 | `viz/hero.yaml` | final | the hero animation: the nine scenes and their rule, the views a camera is chosen from, look and timing | `render_hero.py` |
+| `viz/methods_animation.yaml` | final | the animation of the three methods: the runs, the rule of the example scenes, the fixed view of every clip, look, timing and the still image | `render_methods.py` |
 | `viz/how_it_works.yaml` | final | the four-panel images of "How it works": scene rules, cameras and look | `render_how_it_works.py` |
 
 The tests check the final configs against the published runs: `tests/unit/config/` loads every

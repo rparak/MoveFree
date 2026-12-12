@@ -31,58 +31,18 @@ training:
   # have a contrast of 6.66 and 4.38, at least 3:1.
   styles: [light, dark]
 
-# The three methods side by side on the same scenes, as a GIF. Each panel is a run of scripts/replay.py --mode frames
-# --frames-per-second 20 --evaluation-run <evaluation run>, which draws the stored
-# path and trajectory of that run, not a new plan. The runs are those of planner seed
-# 0 and of the models of seed 0. The scenes are chosen by a rule, not by eye: on the
-# final test the lowest seed after the warm-up queries that all three methods solve
-# with MoveFree-IL-Hybrid ending at the check (121006), and the lowest seed where
-# MoveFree-IL fails and MoveFree-IL-Hybrid repairs a candidate (121005); on "OOD size
-# and yaw" the lowest seed after the warm-up queries that all three methods solve
-# (130005).
-methods:
-  clips:
-    - title: "Final test, scene 121006"
-      scene_seed: 121006
-      frames_runs:
-        rrt_connect: 2026-12-11_1224_readme_frames_test_rrt_connect
-        il: 2026-12-11_1228_readme_frames_test_il
-        il_hybrid: 2026-12-11_1231_readme_frames_test_il_hybrid
-    - title: "Final test, scene 121005: MoveFree-IL finds no free candidate"
-      scene_seed: 121005
-      frames_runs:
-        rrt_connect: 2026-12-11_1224_readme_frames_test_rrt_connect
-        il: 2026-12-11_1228_readme_frames_test_il
-        il_hybrid: 2026-12-11_1231_readme_frames_test_il_hybrid
-    - title: "OOD size and yaw, scene 130005"
-      scene_seed: 130005
-      frames_runs:
-        rrt_connect: 2026-12-11_1234_readme_frames_ood_rrt_connect
-        il: 2026-12-11_1237_readme_frames_ood_il
-        il_hybrid: 2026-12-11_1239_readme_frames_ood_il_hybrid
-  # Each panel 480 px wide, 16:9 like the frames: 480 x 270 px.
-  panel_width: 480
-  # The heights of the row with the title of the clip and of the row with the
-  # method and its outcome, both above the panels [px].
-  title_height: 30
-  label_height: 48
-  font_size: 16
-  # The colours of the dark scene.
-  background: "#0b0f17"
-  text_color: "#e6e9ef"
-  # The end of every clip is shown this much longer [s].
-  clip_hold: 1.0
-  # A GIF larger than this at full size is made again at 960 px and 12 frames per
-  # second; if it is still larger, it is not written [MB].
-  max_megabytes: 5.0
-  reduced_width: 960
-  reduced_frames_per_second: 12
-  # The palette of the GIF as for the motion above.
-  dither_strength: 3.0
-  palette_frames: 10
-  palette_count_exponent: 0.5
-  palette_outlier_colors: 64
-  palette_refinements: 10
+# The three methods side by side on the example scenes, as a GIF, and its still image:
+# made from the frames of a run of scripts/render_methods.py --config
+# configs/viz/methods_animation.yaml, which draws the stored paths and trajectories of
+# the final runs; null until that run exists.
+# Both animations are GIFs of at most 5 MB (owner, 2026-12-12): made at full size and
+# 20 frames per second; if larger, at 960 px and 20 frames per second; only if still
+# larger, at 960 px and 12 frames per second:
+#   max_megabytes: 5.0
+#   reductions:
+#     - {width: 960, frames_per_second: 20}
+#     - {width: 960, frames_per_second: 12}
+methods: null
 
 # The four-panel images of "How it works": copied as they are from a run of
 # scripts/render_how_it_works.py --config configs/viz/how_it_works.yaml, which

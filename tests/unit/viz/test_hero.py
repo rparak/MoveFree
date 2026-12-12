@@ -443,3 +443,39 @@ def test_score_counts_a_sample_over_the_box_that_no_pose_hides(
     assert score.over_box == pytest.approx(0.5)
     # A robot without parts that are drawn has none behind the box.
     assert score.robot_hidden == 0.0
+
+
+def test_score_of_several_paths_holds_the_largest_share_of_any_and_the_size_of_the_picture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sizes = []
+
+    def project(points: np.ndarray, pose: CameraPose, **view: float) -> tuple:
+        sizes.append((view["width"], view["height"]))
+        return np.asarray(points)[:, :2], np.asarray(points)[:, 2]
+
+    monkeypatch.setattr(hero_module, "project", project)
+    # One path with a sample over the box and one free; the other with a sample
+    # hidden behind a surface that is not the box, and one free.
+    over = np.array([[3.5, 3.5, 9.0], [2.5, 0.5, 2.0], [1.5, 1.5, 2.0], [0.5, 3.5, 9.0]])
+    hidden = np.array([[3.5, 3.5, 9.0], [0.5, 0.5, 4.0], [1.5, 2.5, 2.0], [0.5, 3.5, 9.0]])
+    none = np.empty((0, 3))
+    renderer = FakeRenderer(
+        {
+            START[0]: (picture(r0c2=3.0, r0c0=1.0), mask("r0c2"), none),
+            GOAL[0]: (picture(), mask(), none),
+        }
+    )
+
+    score = hero_module.score_view(
+        renderer, None, SCENE, [over, hidden], POSE, (0.3, -0.5), (0.5, 0.01), (6, 4)
+    )
+
+    assert score.hidden == pytest.approx(0.5)
+    assert score.over_box == pytest.approx(0.5)
+    # Width and height reach the projection as they are given.
+    assert set(sizes) == {(6, 4)}
+    alone = hero_module.score_view(
+        renderer, None, SCENE, [over], POSE, (0.3, -0.5), (0.5, 0.01), (6, 4)
+    )
+    assert (alone.hidden, alone.over_box) == (0.0, pytest.approx(0.5))

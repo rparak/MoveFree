@@ -15,7 +15,7 @@ import yaml
 from matplotlib import image as mpl_image
 from PIL import Image
 
-from movefree.config import HeroAssetConfig, MethodsAnimationConfig, MotionGifConfig, from_dict
+from movefree.config import AnimationAssetConfig, MotionGifConfig, from_dict
 
 TRAIN_COMMIT = "1" * 40
 OOD_COMMIT = "2" * 40
@@ -1057,270 +1057,6 @@ def test_figure_of_the_training_is_drawn_from_the_histories_of_its_runs(
     ]
 
 
-@pytest.mark.parametrize(
-    ("query", "text"),
-    [
-        ({"success": True, "planning_time": 0.3083}, "planned in 308 ms"),
-        (
-            {"success": True, "planning_time": 0.01706, "stage": "check"},
-            "planned in 17.1 ms, candidate passed",
-        ),
-        (
-            {"success": True, "planning_time": 0.054, "stage": "repair"},
-            "planned in 54.0 ms, repaired",
-        ),
-        (
-            {"success": True, "planning_time": 0.2, "stage": "fallback"},
-            "planned in 200 ms, fell back",
-        ),
-        (
-            {"success": False, "planning_time": 0.0027, "status": "no_free_candidate"},
-            "no path (no free candidate) after 2.7 ms",
-        ),
-        (
-            {"success": False, "planning_time": 5.2, "status": "success", "over_time_limit": True},
-            "over the time limit after 5200 ms",
-        ),
-        (
-            {"success": False, "planning_time": 0.3, "status": "success", "path_valid": False},
-            "path rejected by the judge after 300 ms",
-        ),
-    ],
-)
-def test_label_of_a_panel_says_what_its_query_gave(
-    script: ModuleType, query: dict, text: str
-) -> None:
-    assert script.outcome_text(query) == text
-
-
-def test_a_record_that_contradicts_itself_has_no_label(script: ModuleType) -> None:
-    # A valid path within the time limit is a success; a record that says it failed is wrong.
-    query = {
-        "success": False,
-        "planning_time": 0.3,
-        "status": "success",
-        "path_valid": True,
-        "over_time_limit": False,
-    }
-    with pytest.raises(script.AssetError, match="the record contradicts itself"):
-        script.outcome_text(query)
-
-
-METHOD_RUNS = {
-    "rrt_connect": ("2026-01-01_0010_frames_rrt", "2026-01-01_0020_eval_rrt", None),
-    "il": ("2026-01-01_0011_frames_il", "2026-01-01_0021_eval_il", "2026-01-01_0030_cvae"),
-    "il_hybrid": (
-        "2026-01-01_0012_frames_hybrid",
-        "2026-01-01_0022_eval_hybrid",
-        "2026-01-01_0030_cvae",
-    ),
-}
-
-
-def write_method_runs(
-    runs_dir: Path,
-    frames: dict[str, int],
-    seed: int = 121005,
-    rates: dict[str, int] | None = None,
-    sizes: dict[str, tuple[int, int]] | None = None,
-) -> None:
-    """Hand-made frames runs of stored queries of the three methods, of one scene.
-
-    ``rates`` and ``sizes`` change the frame rate and the frame size (height,
-    width) of a method from 20 per second and 36 x 64 px.
-    """
-    rates, sizes = rates or {}, sizes or {}
-    write_config_run(
-        runs_dir, "2026-01-01_0030_cvae", {"script": "train.py", "training": {"model": "cvae"}}, {}
-    )
-    for method, (frames_run, evaluation_run, training) in METHOD_RUNS.items():
-        planner = {} if training is None else {"training_run": f"runs/{training}"}
-        write_config_run(
-            runs_dir, evaluation_run, {"script": "evaluate.py", "planner": planner}, {}
-        )
-        run_dir = write_config_run(
-            runs_dir,
-            frames_run,
-            {
-                "script": "replay.py",
-                "mode": "frames",
-                "render": {"playback": {"frames_per_second": rates.get(method, 20)}},
-                "evaluation_run": {
-                    "run": evaluation_run,
-                    "method": method,
-                    "setting": method,
-                    "model": None if training is None else "s0",
-                },
-            },
-            {
-                "scenes": [
-                    {
-                        "scene_seed": seed,
-                        "frames": {"directory": "frames/scene", "count": frames[method]},
-                        "evaluation_query": {
-                            "success": method != "il",
-                            "status": "success" if method != "il" else "no_free_candidate",
-                            "planning_time": 0.2 if method == "rrt_connect" else 0.01,
-                            "stage": "repair" if method == "il_hybrid" else None,
-                        },
-                    }
-                ]
-            },
-        )
-        directory = run_dir / "frames" / "scene"
-        directory.mkdir(parents=True)
-        for index in range(frames[method]):
-            image = np.full((*sizes.get(method, (36, 64)), 3), 0.1)
-            image[:, 8 * index : 8 * index + 8] = (0.2, 0.9, 0.4)
-            mpl_image.imsave(directory / f"frame_{index:04d}.png", image)
-
-
-def methods_asset(**changes: object) -> dict:
-    clip = {
-        "title": "Final test, scene 121005",
-        "scene_seed": 121005,
-        "frames_runs": {method: runs[0] for method, runs in METHOD_RUNS.items()},
-    }
-    values = {
-        "clips": [clip],
-        "panel_width": 64,
-        "title_height": 12,
-        "label_height": 25,
-        "font_size": 8,
-        "background": "#0b0f17",
-        "text_color": "#e6e9ef",
-        "clip_hold": 0.5,
-        "max_megabytes": 5.0,
-        "reduced_width": 96,
-        "reduced_frames_per_second": 12,
-        "dither_strength": 3.0,
-        "palette_frames": 4,
-        "palette_count_exponent": 0.5,
-        "palette_outlier_colors": 16,
-        "palette_refinements": 2,
-    }
-    return values | changes
-
-
-def test_methods_play_side_by_side_with_their_names_and_outcomes(
-    script: ModuleType, tmp_path: Path
-) -> None:
-    write_method_runs(tmp_path / "runs", {"rrt_connect": 6, "il": 1, "il_hybrid": 4})
-    settings = from_dict(MethodsAnimationConfig, methods_asset())
-
-    clips, shown, sources = script.read_methods(tmp_path / "runs", settings)
-
-    ((_, panels),) = clips
-    assert [panel.name for panel in panels] == [
-        "RRT-Connect (baseline)",
-        "MoveFree-IL (CVAE)",
-        "MoveFree-IL-Hybrid (CVAE)",
-    ]
-    assert [panel.outcome for panel in panels] == [
-        "planned in 200 ms",
-        "no path (no free candidate) after 10.0 ms",
-        "planned in 10.0 ms, repaired",
-    ]
-    assert shown[0]["panels"][2]["evaluation_run"] == "2026-01-01_0022_eval_hybrid"
-    # Every frames run and every evaluation run once.
-    assert len(sources) == 6
-    pictures, ends = script.methods_pictures(clips, settings)
-    # As long as the longest motion; a shorter one holds its last frame.
-    assert len(pictures) == 6 and ends == [5]
-    height, width = pictures[0].shape[:2]
-    assert (width, height) == (3 * 64, 12 + 25 + 36)
-    panel_top = 12 + 25
-    assert np.array_equal(
-        pictures[5][panel_top : panel_top + 36, 128:], pictures[3][panel_top : panel_top + 36, 128:]
-    )
-    assert not np.array_equal(pictures[5][panel_top:, :64], pictures[3][panel_top:, :64])
-
-
-def test_animation_of_the_methods_is_a_gif_that_holds_the_end_of_a_clip(
-    script: ModuleType, arguments: list[str], tmp_path: Path
-) -> None:
-    write_method_runs(tmp_path / "runs", {"rrt_connect": 6, "il": 1, "il_hybrid": 4})
-    assets_dir = tmp_path / "assets"
-    assets_dir.mkdir()
-    # The video that an earlier config asked for.
-    (assets_dir / "methods.mp4").write_bytes(b"video")
-
-    assert script.main(with_assets(arguments, methods=methods_asset())) == 0
-
-    with Image.open(assets_dir / "methods.gif") as gif:
-        durations = []
-        for index in range(gif.n_frames):
-            gif.seek(index)
-            durations.append(gif.info["duration"])
-    # 50 ms a frame; the last one of the clip held for 0.5 s more. Frames that do not
-    # change are merged by the writer, so only the total is fixed.
-    assert sum(durations) == 6 * 50 + 500
-    record = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
-    data = record["methods"]["data"]["gif"]
-    assert record["methods"]["files"] == ["methods.gif"]
-    assert (data["frames"], data["clip_hold_s"], data["frames_per_second"]) == (6, 0.5, 20)
-    assert data["reduced"] is False
-    assert (assets_dir / "methods.gif").stat().st_size == data["bytes"]
-    assert not (assets_dir / "methods.mp4").exists()
-
-    # Without the asset in the config the file leaves the assets.
-    assert script.main(with_assets(arguments, methods=None)) == 0
-    assert not (assets_dir / "methods.gif").exists()
-
-
-def test_a_frames_run_of_another_method_makes_no_animation(
-    script: ModuleType, arguments: list[str], tmp_path: Path
-) -> None:
-    write_method_runs(tmp_path / "runs", {"rrt_connect": 2, "il": 2, "il_hybrid": 2})
-    clip = methods_asset()["clips"][0]
-    clip["frames_runs"] = clip["frames_runs"] | {"il": METHOD_RUNS["il_hybrid"][0]}
-
-    assert script.main(with_assets(arguments, methods=methods_asset(clips=[clip]))) == 1
-    assert not (tmp_path / "assets" / "methods.gif").exists()
-
-
-@pytest.mark.parametrize(
-    "rates",
-    [
-        # One clip at two frame rates.
-        {"il": 25},
-        # A GIF shows a frame for at least a hundredth of a second.
-        {"rrt_connect": 120, "il": 120, "il_hybrid": 120},
-    ],
-)
-def test_frames_at_a_rate_that_a_gif_cannot_play_make_no_animation(
-    script: ModuleType, arguments: list[str], tmp_path: Path, rates: dict[str, int]
-) -> None:
-    write_method_runs(tmp_path / "runs", {"rrt_connect": 2, "il": 2, "il_hybrid": 2}, rates=rates)
-
-    assert script.main(with_assets(arguments, methods=methods_asset())) == 1
-    assert not (tmp_path / "assets" / "methods.gif").exists()
-
-
-def test_frames_of_another_size_make_no_animation(script: ModuleType, tmp_path: Path) -> None:
-    write_method_runs(
-        tmp_path / "runs", {"rrt_connect": 2, "il": 2, "il_hybrid": 2}, sizes={"il": (40, 64)}
-    )
-    settings = from_dict(MethodsAnimationConfig, methods_asset())
-    clips, _, _ = script.read_methods(tmp_path / "runs", settings)
-
-    with pytest.raises(script.AssetError, match="the first frame of the animation 64 x 36 px"):
-        script.methods_pictures(clips, settings)
-
-
-def test_animation_over_its_limit_also_when_reduced_leaves_the_assets_as_they_are(
-    script: ModuleType, arguments: list[str], tmp_path: Path
-) -> None:
-    write_method_runs(tmp_path / "runs", {"rrt_connect": 2, "il": 2, "il_hybrid": 2})
-    assert script.main(arguments) == 0
-    assets_dir = tmp_path / "assets"
-    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
-
-    assert script.main(with_assets(arguments, methods=methods_asset(max_megabytes=1e-4))) == 1
-
-    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
-
-
 def test_survey_plots_and_motion_leave_the_assets_when_the_config_names_none(
     script: ModuleType, arguments: list[str], tmp_path: Path
 ) -> None:
@@ -1528,26 +1264,28 @@ def moving_bar(count: int, rows: int = 90, columns: int = 160) -> list[np.ndarra
 HERO_RUN = "2026-01-01_0040_hero"
 
 
-def hero_settings(**changes: object) -> HeroAssetConfig:
+def animation_settings(**changes: object) -> AnimationAssetConfig:
     values = {
         "run": HERO_RUN,
         "max_megabytes": 5.0,
-        "reduced_width": 80,
-        "reduced_frames_per_second": 12,
+        "reductions": [
+            {"width": 80, "frames_per_second": 20},
+            {"width": 80, "frames_per_second": 12},
+        ],
         "dither_strength": 3.0,
         "palette_frames": 10,
         "palette_count_exponent": 0.5,
         "palette_outlier_colors": 16,
         "palette_refinements": 2,
     }
-    return HeroAssetConfig(**(values | changes))
+    return from_dict(AnimationAssetConfig, values | changes)
 
 
 def test_frames_store_only_what_changed_and_show_exactly_the_dithered_pictures(
     script: ModuleType, tmp_path: Path
 ) -> None:
     pictures = moving_bar(5)
-    settings = hero_settings()
+    settings = animation_settings()
 
     data = script.write_gif(pictures, [50] * 5, tmp_path / "bar.gif", settings)
 
@@ -1576,7 +1314,7 @@ def test_frames_store_only_what_changed_and_show_exactly_the_dithered_pictures(
 
 def test_frames_and_their_times_must_match_in_number(script: ModuleType, tmp_path: Path) -> None:
     with pytest.raises(ValueError):
-        script.write_gif(moving_bar(3), [50, 50], tmp_path / "bar.gif", hero_settings())
+        script.write_gif(moving_bar(3), [50, 50], tmp_path / "bar.gif", animation_settings())
 
 
 def test_merged_frames_longer_than_a_gif_can_hold_are_refused(
@@ -1585,7 +1323,9 @@ def test_merged_frames_longer_than_a_gif_can_hold_are_refused(
     picture = moving_bar(1)[0]
 
     with pytest.raises(ValueError, match="a GIF holds at most"):
-        script.write_gif([picture, picture], [655_350, 10], tmp_path / "rest.gif", hero_settings())
+        script.write_gif(
+            [picture, picture], [655_350, 10], tmp_path / "rest.gif", animation_settings()
+        )
 
 
 @pytest.mark.parametrize(
@@ -1641,51 +1381,66 @@ def test_resampling_refuses_times_it_cannot_keep(
         script.resample(moving_bar(3), durations, rate)
 
 
-def test_animation_over_its_limit_is_made_again_smaller_and_slower(
-    script: ModuleType, tmp_path: Path
-) -> None:
-    pictures = moving_bar(8)
-    durations = [50] * 7 + [550]
-    full = script.write_budgeted_gif(
-        pictures, durations, 20, tmp_path / "a.gif", hero_settings(), "a"
-    )
-    assert full["reduced"] is False and full["width"] == 160 and full["frames_per_second"] == 20
-    limit = (full["bytes"] - 1) / 1e6
-
-    small = script.write_budgeted_gif(
-        pictures, durations, 20, tmp_path / "b.gif", hero_settings(max_megabytes=limit), "b"
-    )
-
-    assert small["reduced"] is True and small["full_size_bytes"] == full["bytes"]
-    assert (small["width"], small["height"], small["frames_per_second"]) == (80, 45, 12)
-    assert small["bytes"] == (tmp_path / "b.gif").stat().st_size < full["bytes"]
-    assert small["duration_s"] == pytest.approx(0.9)
-    # The file holds the frames of the lower rate: at 0, 80, 170, 250, 330 and 420 ms,
-    # the last one held to the end of the pass.
-    with Image.open(tmp_path / "b.gif") as gif:
+def gif_times(file: Path) -> list[int]:
+    with Image.open(file) as gif:
         times = []
         for index in range(gif.n_frames):
             gif.seek(index)
             times.append(gif.info["duration"])
-    assert times == [80, 90, 80, 80, 90, 480] and small["frames"] == 6
-    with pytest.raises(script.AssetError, match="is not smaller"):
-        script.write_budgeted_gif(
-            pictures,
-            durations,
-            20,
-            tmp_path / "d.gif",
-            hero_settings(max_megabytes=limit, reduced_width=160),
-            "d",
-        )
-    with pytest.raises(script.AssetError, match="the hero animation would have"):
-        script.write_budgeted_gif(
-            pictures,
-            durations,
-            20,
-            tmp_path / "c.gif",
-            hero_settings(max_megabytes=1e-6),
-            "the hero animation",
-        )
+    return times
+
+
+def test_animation_over_its_limit_is_made_again_at_each_step_until_it_fits(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    pictures = moving_bar(8)
+    durations = [50] * 7 + [550]
+
+    def write(name: str, **changes: object) -> dict:
+        settings = animation_settings(**changes)
+        return script.write_budgeted_gif(pictures, durations, 20, tmp_path / name, settings, name)
+
+    full = write("a.gif")
+    assert full["reduced"] is False and full["width"] == 160 and full["frames_per_second"] == 20
+    assert full["attempts"] == [{"width": 160, "frames_per_second": 20, "bytes": full["bytes"]}]
+
+    # Over the limit at full size: the first step, smaller at the same frame rate.
+    narrow = write("b.gif", max_megabytes=(full["bytes"] - 1) / 1e6)
+    assert narrow["reduced"] is True and narrow["full_size_bytes"] == full["bytes"]
+    assert (narrow["width"], narrow["height"], narrow["frames_per_second"]) == (80, 45, 20)
+    assert gif_times(tmp_path / "b.gif") == [50] * 7 + [550]
+    assert [attempt["width"] for attempt in narrow["attempts"]] == [160, 80]
+
+    # Over the limit at the first step too: the second, at the lower frame rate.
+    slow = write("c.gif", max_megabytes=(narrow["bytes"] - 1) / 1e6)
+    assert (slow["width"], slow["frames_per_second"]) == (80, 12)
+    assert slow["bytes"] == (tmp_path / "c.gif").stat().st_size < narrow["bytes"]
+    assert [(a["width"], a["frames_per_second"]) for a in slow["attempts"]] == [
+        (160, 20),
+        (80, 20),
+        (80, 12),
+    ]
+    assert slow["attempts"][1]["bytes"] == narrow["bytes"]
+    assert slow["duration_s"] == pytest.approx(0.9)
+    # The file holds the frames of the lower rate: at 0, 80, 170, 250, 330 and 420 ms,
+    # the last one held to the end of the pass.
+    assert gif_times(tmp_path / "c.gif") == [80, 90, 80, 80, 90, 480]
+    assert slow["frames"] == 6
+
+    # A file exactly at the limit fits.
+    exact = write("f.gif", max_megabytes=full["bytes"] / 1e6)
+    assert exact["reduced"] is False and exact["bytes"] == full["bytes"]
+
+    # The steps are checked before the first GIF, also when it would fit at full size.
+    for reductions, message in (
+        ([{"width": 160, "frames_per_second": 12}], "the step of 160 px"),
+        ([{"width": 80, "frames_per_second": 25}], "the step of 25 frames per second"),
+    ):
+        with pytest.raises(script.AssetError, match=message):
+            write("d.gif", reductions=reductions)
+        assert not (tmp_path / "d.gif").exists()
+    with pytest.raises(script.AssetError, match="at 80 px and 12 frames per second, its last"):
+        write("e.gif", max_megabytes=1e-6)
 
 
 HERO_PANEL = {
@@ -1717,7 +1472,7 @@ def write_hero_run(runs_dir: Path, count: int = 5, rate: int = 20) -> Path:
 
 
 def hero_asset(**changes: object) -> dict:
-    return dataclasses.asdict(hero_settings(**changes))
+    return dataclasses.asdict(animation_settings(**changes))
 
 
 def test_hero_animation_is_a_gif_of_its_frames_with_its_panels_recorded(
@@ -1795,5 +1550,218 @@ def test_hero_run_that_does_not_fit_leaves_the_assets_as_they_are(
     spoil(run_dir)
 
     assert script.main(with_assets(arguments, hero=hero_asset())) == 1
+
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+METHODS_RUN = "2026-01-01_0012_methods_animation"
+METHODS_CLIP = {
+    "example": "ood_size_yaw",
+    "table": "ood_size_yaw",
+    "scene_seed": 130006,
+    "level": None,
+    "caption": r"Out of distribution $\cdot$ MoveFree-IL finds no free candidate",
+    "first_frame": 0,
+    "frames": 5,
+    "azimuth": 0.7,
+    "elevation": -1.05,
+    "hidden": 0.005,
+    "over_box": 0.0,
+    "robot_hidden": 0.0,
+    "methods": {
+        "rrt_connect": {"success": True, "planning_time": 0.414, "label": "RRT-Connect"},
+        "il": {"success": False, "status": "no_free_candidate", "label": "MoveFree-IL"},
+        "il_hybrid": {"success": True, "stage": "repair", "label": "MoveFree-IL-Hybrid"},
+    },
+}
+
+
+def write_methods_run(
+    runs_dir: Path, count: int = 5, rate: int = 20, still: str = "still.png"
+) -> Path:
+    """A hand-made run of render_methods.py with ``count`` frames of a moving bar."""
+    run_dir = write_config_run(runs_dir, METHODS_RUN, {"script": "render_methods.py"}, {})
+    (run_dir / "frames").mkdir()
+    for index, picture in enumerate(moving_bar(count)):
+        Image.fromarray(picture).save(run_dir / "frames" / f"frame_{index:04d}.png")
+    kind = "JPEG" if still.endswith(".jpg") else "PNG"
+    Image.fromarray(moving_bar(1)[0]).save(run_dir / still, format=kind)
+    metrics = {
+        "frames": count,
+        "frames_per_second": rate,
+        "clips": [METHODS_CLIP],
+        "still": {
+            "file": still,
+            "width": 160,
+            "height": 90,
+            "bytes": (run_dir / still).stat().st_size,
+        },
+    }
+    _write_metrics(run_dir, metrics)
+    return run_dir
+
+
+def methods_asset(**changes: object) -> dict:
+    return dataclasses.asdict(animation_settings(run=METHODS_RUN, **changes))
+
+
+def test_animation_of_the_methods_is_a_gif_of_its_frames_with_its_still_image(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    run_dir = write_methods_run(tmp_path / "runs")
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir()
+    # The video that an earlier config asked for.
+    (assets_dir / "methods.mp4").write_bytes(b"video")
+
+    assert script.main(with_assets(arguments, methods=methods_asset())) == 0
+
+    record = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    methods = record["methods"]
+    assert methods["files"] == ["methods.gif", "methods_still.png"]
+    assert methods["runs"] == [
+        {"run": METHODS_RUN, "git_commit": FRAMES_COMMIT, "work_tree_modified": False}
+    ]
+    # The clips as the run recorded them, without the frames they take.
+    (clip,) = methods["data"]["clips"]
+    assert clip == {key: METHODS_CLIP[key] for key in script.METHODS_CLIP_KEYS}
+    assert "first_frame" not in clip
+    gif = methods["data"]["gif"]
+    assert (gif["frames"], gif["frames_per_second"], gif["reduced"]) == (5, 20, False)
+    assert gif["duration_s"] == pytest.approx(0.25)
+    assert len(frames_of(assets_dir / "methods.gif")) == 5
+    # The still image byte for byte.
+    still = (run_dir / "still.png").read_bytes()
+    assert (assets_dir / "methods_still.png").read_bytes() == still
+    assert methods["data"]["still"] == {"file": "methods_still.png", "bytes": len(still)}
+    assert not (assets_dir / "methods.mp4").exists()
+
+    # Without the asset in the config its files leave the assets.
+    assert script.main(with_assets(arguments, methods=None)) == 0
+    assert not (assets_dir / "methods.gif").exists()
+    assert not (assets_dir / "methods_still.png").exists()
+
+
+def test_still_image_of_the_methods_keeps_the_format_its_run_wrote(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir()
+    # The PNG of an earlier run.
+    (assets_dir / "methods_still.png").write_bytes(b"png")
+    run_dir = write_methods_run(tmp_path / "runs", still="still.jpg")
+
+    assert script.main(with_assets(arguments, methods=methods_asset())) == 0
+
+    assert (assets_dir / "methods_still.jpg").read_bytes() == (run_dir / "still.jpg").read_bytes()
+    assert not (assets_dir / "methods_still.png").exists()
+
+
+def _spoil_still(run: Path, file: str) -> None:
+    metrics = json.loads((run / "metrics.json").read_text(encoding="utf-8"))
+    metrics["still"]["file"] = file
+    _write_metrics(run, metrics)
+
+
+def _link_frames(run: Path) -> None:
+    outside = run.parent / "outside_frames"
+    shutil.copytree(run / "frames", outside)
+    shutil.rmtree(run / "frames")
+    (run / "frames").symlink_to(outside)
+
+
+def _link_frame(run: Path) -> None:
+    outside = run.parent / "outside_frame.png"
+    shutil.copyfile(run / "frames" / "frame_0001.png", outside)
+    (run / "frames" / "frame_0001.png").unlink()
+    (run / "frames" / "frame_0001.png").symlink_to(outside)
+
+
+def _replace_still(run: Path) -> None:
+    Image.new("RGB", (40, 30), (200, 10, 10)).save(run / "still.png")
+
+
+def _link_still(run: Path) -> None:
+    outside = run.parent / "outside.png"
+    shutil.copyfile(run / "still.png", outside)
+    (run / "still.png").unlink()
+    (run / "still.png").symlink_to(outside)
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda run: (run / "frames" / "frame_0003.png").unlink(),
+        lambda run: Image.new("RGB", (160, 80)).save(run / "frames" / "frame_0002.png"),
+        lambda run: (run / "config.yaml").write_text("script: render_hero.py\n", encoding="utf-8"),
+        lambda run: (run / "still.png").unlink(),
+        lambda run: _spoil_still(run, "still.gif"),
+        lambda run: _spoil_still(run, "../still.png"),
+        _link_still,
+        _replace_still,
+        _link_frames,
+        _link_frame,
+        lambda run: _write_metrics(run, {"frames": 5, "frames_per_second": 20, "clips": []}),
+        lambda run: _write_metrics(
+            run,
+            {
+                "frames": 5,
+                "frames_per_second": 20,
+                "clips": [{"example": "left"}],
+                "still": {"file": "still.png"},
+            },
+        ),
+        lambda run: _write_metrics(
+            run,
+            {
+                "frames": 5,
+                "frames_per_second": 20,
+                "clips": [],
+                "still": {"file": "still.png"},
+            },
+        ),
+    ],
+    ids=[
+        "missing frame",
+        "frame size",
+        "other script",
+        "missing still",
+        "still format",
+        "still outside the run",
+        "still a link",
+        "still replaced",
+        "frames a link",
+        "frame a link",
+        "no still",
+        "clip keys",
+        "no clip",
+    ],
+)
+def test_methods_run_that_does_not_fit_leaves_the_assets_as_they_are(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    spoil: Callable[[Path], object],
+) -> None:
+    run_dir = write_methods_run(tmp_path / "runs")
+    assert script.main(arguments) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+    spoil(run_dir)
+
+    assert script.main(with_assets(arguments, methods=methods_asset())) == 1
+
+    assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+def test_animation_over_its_limit_also_when_reduced_leaves_the_assets_as_they_are(
+    script: ModuleType, arguments: list[str], tmp_path: Path
+) -> None:
+    write_methods_run(tmp_path / "runs")
+    assert script.main(arguments) == 0
+    assets_dir = tmp_path / "assets"
+    before = {path.name: path.read_bytes() for path in assets_dir.iterdir()}
+
+    assert script.main(with_assets(arguments, methods=methods_asset(max_megabytes=1e-4))) == 1
 
     assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before

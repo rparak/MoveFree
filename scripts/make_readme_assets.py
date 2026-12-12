@@ -37,11 +37,10 @@ Assets today:
 * ``training_history``, if the config names runs for it: the loss and the
   validation any-of-N rate over the epochs of a CVAE and an MSE model, with
   the selected epoch, as a PNG image in every style of the config;
-* ``methods``, if the config names clips for it: the three methods side by
-  side on the same scenes, as a GIF, made from frames runs of
-  ``scripts/replay.py --mode frames --evaluation-run``, with the title of each
-  clip and, above each panel, the method and the outcome that its evaluation
-  run recorded;
+* ``methods``, if the config names a run for it: the three methods side by
+  side on the example scenes, as a GIF made from the frames of a run of
+  ``scripts/render_methods.py``, and its still image (``methods_still.png``,
+  or ``.jpg`` where the run wrote a JPEG), copied as it is;
 * ``hero``, if the config names a run for it: the hero animation of the
   README, MoveFree-IL-Hybrid on nine scenes at once, as a GIF made from the
   frames of a run of ``scripts/render_hero.py``.
@@ -50,8 +49,8 @@ Every animation is a GIF within the size limit of its config. A frame stores
 only the pixels that differ from the frame before; the others are
 transparent, so that the frame before shows through them. An animation that
 is larger than its limit at the size and the frame rate of its frames is made
-once more at the smaller width and the lower frame rate of its config; if it
-is still larger, it is not written.
+again at the steps of its config, a smaller width or a lower frame rate each,
+until it fits; if it is still larger at the last step, it is not written.
 
 The survey figures are written as a vector file (PDF) and as a PNG image, the
 other figures as PNG images, in the plot style of the project
@@ -67,7 +66,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import logging
 import math
@@ -79,26 +77,21 @@ from typing import Any
 
 import numpy as np
 import yaml
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 from movefree.bench.homotopy import Passage
 from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, stored_git_state
 from movefree.config import (
     GIF_MAX_FRAMES_PER_SECOND,
-    METHODS,
+    AnimationAssetConfig,
     ConfigError,
-    HeroAssetConfig,
     HowItWorksAssetConfig,
-    MethodClip,
-    MethodsAnimationConfig,
     MotionGifConfig,
     PathQualityFigureConfig,
     ReadmeAssetsConfig,
     RenderConfig,
     ResultFiguresAssetConfig,
     TrainingCurvesConfig,
-    display_name,
-    hex_to_rgb,
     load_config,
 )
 from movefree.viz.how_it_works import JPEG as FOUR_PANEL_JPEG
@@ -168,18 +161,35 @@ HOW_IT_WORKS_SCRIPT = "render_how_it_works.py"
 HOW_IT_WORKS = "how_it_works"
 # The formats that a four-panel image is written in.
 HOW_IT_WORKS_SUFFIXES = tuple(f".{suffix}" for suffix in (FOUR_PANEL_PNG, FOUR_PANEL_JPEG))
-EVALUATION_SCRIPT = "evaluate.py"
 RESULTS_PREFIX = "results_"
 TRAINING = "training_history"
 METHODS_ANIMATION = "methods"
+METHODS_SCRIPT = "render_methods.py"
 METHODS_GIF = "methods.gif"
+# The still image of the methods, copied as the run wrote it: PNG, or JPEG over its budget.
+METHODS_STILL = "methods_still"
+STILL_SUFFIXES = (".png", ".jpg")
+# What the record of the animation of the methods keeps of every clip.
+METHODS_CLIP_KEYS = (
+    "example",
+    "table",
+    "scene_seed",
+    "level",
+    "caption",
+    "azimuth",
+    "elevation",
+    "hidden",
+    "over_box",
+    "robot_hidden",
+    "methods",
+)
 # The video of the methods that earlier configs asked for; it is removed where it is left.
 METHODS_VIDEO = "methods.mp4"
 HERO_SCRIPT = "render_hero.py"
 HERO = "hero"
 HERO_GIF = "hero.gif"
-# The folder of the frames in a run of render_hero.py.
-HERO_FRAMES = "frames"
+# The folder of the frames in a run of render_hero.py or render_methods.py.
+ANIMATION_FRAMES = "frames"
 # What the record of the hero animation keeps of every panel.
 HERO_PANEL_KEYS = (
     "set",
@@ -195,14 +205,6 @@ FIGURE_SUFFIXES = tuple(f".{suffix}" for suffix in FORMATS)
 # The two styles of a figure. A run of plot_results.py from before the dark style names
 # no styles; its figures are those of the light style.
 LIGHT, DARK = STYLES
-# The names of the stages at which IL-Hybrid ends a query, in the labels of the animation.
-STAGE_WORDS = {"check": "candidate passed", "repair": "repaired", "fallback": "fell back"}
-# Below this planning time a label shows a tenth of a millisecond [ms].
-_FINE_MILLISECONDS = 100.0
-# Space between the text and the edge of its row, as a share of the font size.
-_TEXT_INSET = 0.5
-# Lines of text in the label of a panel: the method and its outcome.
-_LABEL_LINES = 2
 TRAIN_TITLE = "Training scenes"
 OOD_TITLE = "OOD scenes"
 
@@ -343,7 +345,7 @@ def read_motion(
 
 def motion_palette(
     frames: list[np.ndarray],
-    motion: MotionGifConfig | MethodsAnimationConfig | HeroAssetConfig,
+    motion: MotionGifConfig | AnimationAssetConfig,
     colors: int = GIF_COLORS,
 ) -> np.ndarray:
     """Builds the one palette of an animation from the colours of its frames.
@@ -546,7 +548,7 @@ def write_gif(
     pictures: list[np.ndarray],
     durations: list[int],
     target: Path,
-    settings: MotionGifConfig | MethodsAnimationConfig | HeroAssetConfig,
+    settings: MotionGifConfig | AnimationAssetConfig,
 ) -> dict[str, Any]:
     """Writes pictures as an animated picture that plays in a loop, with one palette for all.
 
@@ -743,72 +745,85 @@ def write_budgeted_gif(
     durations: list[int],
     frames_per_second: int,
     target: Path,
-    settings: MethodsAnimationConfig | HeroAssetConfig,
+    settings: AnimationAssetConfig,
     name: str,
 ) -> dict[str, Any]:
     """Writes an animation as a GIF within the size limit of its config.
 
-    The GIF is made at the size and the frame rate of the pictures first. If
-    it is larger than ``settings.max_megabytes``, it is made once more at
-    ``settings.reduced_width`` and ``settings.reduced_frames_per_second``.
+    The GIF is made at the size and the frame rate of the pictures first. While
+    it is larger than ``settings.max_megabytes``, it is made once more at the
+    next step of ``settings.reductions``: its width and frame rate.
 
     Args:
         pictures: The frames, RGB arrays of one size; at least one.
         durations: Time for which every frame is shown [ms], whole hundredths of a second.
         frames_per_second: The frame rate that the pictures were made at.
         target: File of the animation.
-        settings: The size limit, the smaller size, the palette and the dither.
+        settings: The size limit, the smaller sizes, the palette and the dither.
         name: What the animation is, for the error.
 
     Returns:
         What ``write_gif`` returns, with the ``bytes`` of the file, the
-        ``frames_per_second`` it was made at, whether it was ``reduced``, and,
-        if so, the ``full_size_bytes`` of the first attempt.
+        ``frames_per_second`` it was made at, whether it was ``reduced``, and
+        the ``attempts``: the width, frame rate and bytes of every GIF made,
+        the last one the file. If it was reduced, also the ``full_size_bytes``
+        of the first attempt.
 
     Raises:
-        AssetError: If the GIF is larger than the limit at the smaller size
-            too, or the smaller width is not smaller than that of the pictures.
+        AssetError: If the GIF is larger than the limit at every step, or a
+            step is not smaller than the pictures in width or faster than
+            their frame rate; every step is checked before the first GIF.
         OSError: If the GIF cannot be written.
         ValueError: If the pictures, their times or the settings do not fit.
     """
     limit = settings.max_megabytes * BYTES_PER_MEGABYTE
+    # No pictures are refused by write_gif.
+    full_width = pictures[0].shape[1] if pictures else math.inf
+    for step in settings.reductions:
+        if step.width >= full_width:
+            raise AssetError(
+                f"{name}: the step of {step.width} px of its config is not smaller than its "
+                f"frames of {full_width} px"
+            )
+        if step.frames_per_second > frames_per_second:
+            raise AssetError(
+                f"{name}: the step of {step.frames_per_second} frames per second of its config "
+                f"is faster than its frames of {frames_per_second} per second"
+            )
     written = write_gif(pictures, durations, target, settings)
-    size = target.stat().st_size
-    if size <= limit:
-        return {**written, "bytes": size, "frames_per_second": frames_per_second, "reduced": False}
-    logger.info(
-        "%s: %.2f MB at %d px and %d frames per second, more than %g MB; made again at %d px "
-        "and %d frames per second",
-        name,
-        size / BYTES_PER_MEGABYTE,
-        written["width"],
-        frames_per_second,
-        settings.max_megabytes,
-        settings.reduced_width,
-        settings.reduced_frames_per_second,
+    attempts = [{"width": written["width"], "frames_per_second": frames_per_second}]
+    for step in (None, *settings.reductions):
+        if step is not None:
+            fewer, times = resample(pictures, durations, step.frames_per_second)
+            written = write_gif(scaled(fewer, step.width), times, target, settings)
+            attempts.append({"width": step.width, "frames_per_second": step.frames_per_second})
+        size = target.stat().st_size
+        attempts[-1]["bytes"] = size
+        if size <= limit:
+            reduced = step is not None
+            result = {
+                **written,
+                "bytes": size,
+                "frames_per_second": attempts[-1]["frames_per_second"],
+                "reduced": reduced,
+                "attempts": attempts,
+            }
+            if reduced:
+                result["full_size_bytes"] = attempts[0]["bytes"]
+            return result
+        logger.info(
+            "%s: %.2f MB at %d px and %d frames per second, more than %g MB",
+            name,
+            size / BYTES_PER_MEGABYTE,
+            attempts[-1]["width"],
+            attempts[-1]["frames_per_second"],
+            settings.max_megabytes,
+        )
+    raise AssetError(
+        f"{name} would have {size / BYTES_PER_MEGABYTE:.2f} MB at {attempts[-1]['width']} px "
+        f"and {attempts[-1]['frames_per_second']} frames per second, its last step, more "
+        f"than the {settings.max_megabytes:g} MB that the config allows"
     )
-    if settings.reduced_width >= written["width"]:
-        raise AssetError(
-            f"{name} would have {size / BYTES_PER_MEGABYTE:.2f} MB at {written['width']} px, "
-            f"more than the {settings.max_megabytes:g} MB that the config allows, and its "
-            f"reduced_width of {settings.reduced_width} px is not smaller"
-        )
-    fewer, times = resample(pictures, durations, settings.reduced_frames_per_second)
-    written = write_gif(scaled(fewer, settings.reduced_width), times, target, settings)
-    reduced = target.stat().st_size
-    if reduced > limit:
-        raise AssetError(
-            f"{name} would have {reduced / BYTES_PER_MEGABYTE:.2f} MB at "
-            f"{settings.reduced_width} px and {settings.reduced_frames_per_second} frames per "
-            f"second, more than the {settings.max_megabytes:g} MB that the config allows"
-        )
-    return {
-        **written,
-        "bytes": reduced,
-        "frames_per_second": settings.reduced_frames_per_second,
-        "reduced": True,
-        "full_size_bytes": size,
-    }
 
 
 def _largest_patch_shift(difference: np.ndarray) -> float:
@@ -1066,284 +1081,166 @@ def read_path_quality(
     return sets, shown, provenance
 
 
-@dataclasses.dataclass(frozen=True)
-class MethodPanel:
-    """The frames of one method in one clip of the animation of the methods.
-
-    Attributes:
-        method: The method.
-        name: Its name for readers.
-        outcome: What its query gave, for the label: the planning time and,
-            for IL-Hybrid, the stage; or that it found no path.
-        frames: The image files of its frames, in their order.
-        frames_per_second: The frame rate of its run.
-    """
-
-    method: str
-    name: str
-    outcome: str
-    frames: list[Path]
-    frames_per_second: int
-
-
-def outcome_text(query: dict[str, Any]) -> str:
-    """The second line of the label of a panel, from what the evaluation run recorded.
+def read_frames(run_dir: Path, metrics: dict[str, Any]) -> tuple[list[Path], int]:
+    """The files of the frames of a render run, in their order, and its frame rate.
 
     Raises:
-        AssetError: If the record says that a valid path within the time limit
-            failed, which the judge never records.
+        AssetError: If the run does not describe its frames, its frames are
+            not those it recorded, or a frame or their folder is a link.
     """
-    milliseconds = MILLISECONDS * float(query["planning_time"])
-    time = (
-        f"{milliseconds:.1f} ms" if milliseconds < _FINE_MILLISECONDS else f"{milliseconds:.0f} ms"
-    )
-    if query.get("success"):
-        stage = query.get("stage")
-        return f"planned in {time}" + (f", {STAGE_WORDS[stage]}" if stage in STAGE_WORDS else "")
-    if query.get("status") != "success":
-        return f"no path ({str(query.get('status')).replace('_', ' ')}) after {time}"
-    # The planner returned a path, but the judge did not accept the query.
-    if query.get("over_time_limit"):
-        return f"over the time limit after {time}"
-    if not query.get("path_valid"):
-        return f"path rejected by the judge after {time}"
-    # A valid path within the time limit is a success, so this record cannot be.
-    raise AssetError("the record contradicts itself")
-
-
-def read_method_panel(
-    runs_dir: Path, run: str, method: str, scene_seed: int
-) -> tuple[MethodPanel, dict[str, Any], dict[str, Any]]:
-    """Reads the frames of one method in one scene from a frames run of a stored query.
-
-    Args:
-        runs_dir: Directory of all runs.
-        run: Run folder of ``scripts/replay.py --mode frames --evaluation-run``.
-        method: The method that the run must show.
-        scene_seed: The scene.
-
-    Returns:
-        The panel; what it shows (the evaluation run, setting, model, scene
-        and the recorded outcome of the query); and the provenance of the
-        frames run and of its evaluation run.
-
-    Raises:
-        AssetError: If the run is not such a frames run of the method, does
-            not hold the scene, or lacks a frame.
-    """
-    config, metrics, provenance = read_run(runs_dir, run, REPLAY_SCRIPT)
-    run_dir = runs_dir / run
     try:
-        if config["mode"] != FRAMES_MODE or "evaluation_run" not in config:
-            raise AssetError(f"{run_dir} is not a frames run of an evaluation run")
-        measured = config["evaluation_run"]
-        if measured["method"] != method:
-            raise AssetError(f"{run_dir} shows {measured['method']}, not {method}")
-        kind = None
-        if method != "rrt_connect":
-            evaluation, _, _ = read_run(runs_dir, measured["run"], EVALUATION_SCRIPT)
-            training_run = Path(evaluation["planner"]["training_run"]).name
-            training, _, _ = read_run(runs_dir, training_run, TRAIN_SCRIPT)
-            kind = training["training"]["model"]
-        _, _, evaluation_source = read_run(runs_dir, measured["run"], EVALUATION_SCRIPT)
-        scenes = [scene for scene in metrics["scenes"] if scene["scene_seed"] == scene_seed]
-        if len(scenes) != 1:
-            raise AssetError(f"{run_dir} does not hold scene {scene_seed}")
-        (scene,) = scenes
-        rate = int(config["render"]["playback"]["frames_per_second"])
-        directory = run_dir / scene["frames"]["directory"]
-        count = int(scene["frames"]["count"])
-        query = scene["evaluation_query"]
-        outcome = outcome_text(query)
-    except (KeyError, TypeError, ValueError) as err:
+        count, rate = metrics["frames"], metrics["frames_per_second"]
+        if not (isinstance(count, int) and isinstance(rate, int)):
+            raise TypeError(
+                f"frames {count!r} and frames_per_second {rate!r} must be whole numbers"
+            )
+    except (KeyError, TypeError) as err:
         raise AssetError(
-            f"{run_dir} does not describe the frames of a stored query "
-            f"({type(err).__name__}: {err})"
+            f"{run_dir} does not describe its frames ({type(err).__name__}: {err})"
         ) from err
+    if count < 1 or rate < 1:
+        raise AssetError(f"{run_dir} has no frames to show")
+    directory = run_dir / ANIMATION_FRAMES
     frames = [directory / f"frame_{index:04d}.png" for index in range(count)]
     missing = [frame.name for frame in frames if not frame.is_file()]
-    if count < 1 or missing:
-        raise AssetError(f"{directory} lacks frames")
-    panel = MethodPanel(method, display_name(method, kind), outcome, frames, rate)
-    shown = {
-        "frames_run": run,
-        "evaluation_run": measured["run"],
-        "setting": measured.get("setting"),
-        "model": measured.get("model"),
-        "name": panel.name,
-        "query": query,
-        "frames": count,
-    }
-    return panel, shown, {"frames": provenance, "evaluation": evaluation_source}
+    if missing:
+        raise AssetError(f"{directory} has no {missing[0]}")
+    # The frames are those that the run wrote, not files from elsewhere.
+    links = [path.name for path in (directory, *frames) if path.is_symlink()]
+    if links:
+        raise AssetError(f"{directory}: {links[0]} is a link")
+    found = len(list(directory.glob("frame_*.png")))
+    if found != count:
+        raise AssetError(f"{directory} holds {found} frames, the run recorded {count}")
+    return frames, rate
+
+
+def load_frames(frames: list[Path]) -> list[np.ndarray]:
+    """Reads the frames of an animation as RGB arrays.
+
+    Raises:
+        AssetError: If a frame has another size than the first.
+        OSError: If a frame cannot be read.
+    """
+    pictures, first_size = [], None
+    for frame in frames:
+        with Image.open(frame) as image:
+            if first_size is None:
+                first_size = image.size
+            elif image.size != first_size:
+                raise AssetError(
+                    f"{frame} is {image.size[0]} x {image.size[1]} px, the first frame "
+                    f"{first_size[0]} x {first_size[1]} px"
+                )
+            pictures.append(np.asarray(image.convert("RGB")))
+    return pictures
 
 
 def read_methods(
-    runs_dir: Path, methods: MethodsAnimationConfig
-) -> tuple[list[tuple[MethodClip, list[MethodPanel]]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Reads the panels of every clip of the animation of the methods.
+    runs_dir: Path, methods: AnimationAssetConfig
+) -> tuple[list[Path], int, list[dict[str, Any]], Path, dict[str, Any]]:
+    """Finds the frames of the animation of the methods, its still image and what it shows.
+
+    Args:
+        runs_dir: Directory of all runs.
+        methods: Which run of ``scripts/render_methods.py``.
 
     Returns:
-        Every clip with its panels in the order of the methods; what every
-        clip shows; and the provenance of every run.
+        The files of the frames in their order, the frame rate of the run, what
+        the run recorded of every clip (its scene, view and the outcome of every
+        method), the file of the still image and the provenance of the run.
 
     Raises:
-        AssetError: If a run does not fit, or the runs differ in frame rate.
+        AssetError: If the run is not a finished run of the script, does not
+            describe its frames, clips and still image, lacks one of them, or
+            its still image is not the file it recorded.
     """
-    clips, shown, sources, rates = [], [], [], set()
-    for clip in methods.clips:
-        panels, clip_shown = [], {"title": clip.title, "scene_seed": clip.scene_seed, "panels": []}
-        for method in METHODS:
-            panel, panel_shown, source = read_method_panel(
-                runs_dir, getattr(clip.frames_runs, method), method, clip.scene_seed
-            )
-            panels.append(panel)
-            clip_shown["panels"].append(panel_shown)
-            sources += [source["frames"], source["evaluation"]]
-            rates.add(panel.frames_per_second)
-        clips.append((clip, panels))
-        shown.append(clip_shown)
-    if len(rates) != 1:
-        raise AssetError(f"the frames runs differ in their frame rate: {sorted(rates)}")
-    unique = {(source["run"]): source for source in sources}
-    return clips, shown, list(unique.values())
-
-
-def _text_row(
-    width: int, height: int, texts: list[tuple[int, list[str]]], methods: MethodsAnimationConfig
-) -> np.ndarray:
-    """A row of text: every block of lines starts at its left edge [px]."""
-    image = Image.new("RGB", (width, height), _rgb(methods.background))
-    draw = ImageDraw.Draw(image)
-    font = ImageFont.load_default(size=methods.font_size)
-    inset = round(_TEXT_INSET * methods.font_size)
-    line_height = (height - 2 * inset) / max(len(lines) for _, lines in texts)
-    for left, lines in texts:
-        for number, line in enumerate(lines):
-            top = inset + number * line_height
-            draw.text((left + inset, top), line, font=font, fill=_rgb(methods.text_color))
-    return np.asarray(image)
-
-
-def _rgb(color: str) -> tuple[int, int, int]:
-    return tuple(round(_WHITE * channel) for channel in hex_to_rgb(color))
-
-
-def methods_pictures(
-    clips: list[tuple[MethodClip, list[MethodPanel]]], methods: MethodsAnimationConfig
-) -> tuple[list[np.ndarray], list[int]]:
-    """Builds the frames of the animation of the methods and the frame of every clip end.
-
-    Every frame holds the title of its clip, the label of every method and
-    the pictures of the methods side by side, at the same moment of their
-    motions; a motion that has ended shows its last frame.
-
-    Returns:
-        The frames, RGB arrays of one size, and the index of the last frame
-        of every clip.
-
-    Raises:
-        OSError: If a frame cannot be read.
-        AssetError: If a frame has another size than the first frame of the animation.
-    """
-    pictures, ends, panel_height, first_size = [], [], None, (0, 0)
-    width = methods.panel_width * len(METHODS)
-    for clip, panels in clips:
-        loaded = []
-        for panel in panels:
-            frames = []
-            for frame in panel.frames:
-                with Image.open(frame) as image:
-                    if panel_height is None:
-                        first_size = image.size
-                        panel_height = round(methods.panel_width * image.height / image.width)
-                    elif image.size != first_size:
-                        raise AssetError(
-                            f"{frame} is {image.size[0]} x {image.size[1]} px, the first frame "
-                            f"of the animation {first_size[0]} x {first_size[1]} px"
-                        )
-                    frames.append(
-                        np.asarray(
-                            image.convert("RGB").resize(
-                                (methods.panel_width, panel_height), Image.Resampling.LANCZOS
-                            )
-                        )
-                    )
-            loaded.append(frames)
-        title = _text_row(width, methods.title_height, [(0, [clip.title])], methods)
-        labels = _text_row(
-            width,
-            methods.label_height,
-            [
-                (index * methods.panel_width, [panel.name, panel.outcome])
-                for index, panel in enumerate(panels)
-            ],
-            methods,
+    _, metrics, provenance = read_run(runs_dir, methods.run, METHODS_SCRIPT)
+    run_dir = runs_dir / methods.run
+    frames, rate = read_frames(run_dir, metrics)
+    try:
+        clips = [{key: clip[key] for key in METHODS_CLIP_KEYS} for clip in metrics["clips"]]
+        still = run_dir / metrics["still"]["file"]
+        still_bytes = metrics["still"]["bytes"]
+    except (KeyError, TypeError) as err:
+        raise AssetError(
+            f"{run_dir} does not describe its clips and still image ({type(err).__name__}: {err})"
+        ) from err
+    if not clips:
+        raise AssetError(f"{run_dir} has no clips to show")
+    if (
+        still.suffix not in STILL_SUFFIXES
+        or still.parent != run_dir
+        or still.is_symlink()
+        or not still.is_file()
+    ):
+        raise AssetError(f"{run_dir} has no still image {still.name}")
+    if still.stat().st_size != still_bytes:
+        raise AssetError(
+            f"{still} has {still.stat().st_size} bytes, the run recorded {still_bytes}"
         )
-        height = methods.title_height + methods.label_height + panel_height
-        for index in range(max(len(frames) for frames in loaded)):
-            canvas = np.empty((height, width, 3), dtype=np.uint8)
-            canvas[:] = _rgb(methods.background)
-            canvas[: methods.title_height] = title
-            canvas[methods.title_height : methods.title_height + methods.label_height] = labels
-            top = methods.title_height + methods.label_height
-            for column, frames in enumerate(loaded):
-                left = column * methods.panel_width
-                canvas[top : top + panel_height, left : left + methods.panel_width] = frames[
-                    min(index, len(frames) - 1)
-                ]
-            pictures.append(canvas)
-        ends.append(len(pictures) - 1)
-    return pictures, ends
+    return frames, rate, clips, still, provenance
 
 
 def write_methods_animation(
     runs_dir: Path,
     assets_dir: Path,
-    methods: MethodsAnimationConfig,
+    methods: AnimationAssetConfig,
     drafts: list[Path],
     staged: list[tuple[Path, Path]],
 ) -> dict[str, Any]:
-    """Writes the animation of the methods as the draft of a GIF.
+    """Writes the animation of the methods as the draft of a GIF, and its still image.
+
+    The still image is copied as it is.
 
     Args:
         runs_dir: Directory of all runs.
         assets_dir: Directory of the assets.
-        methods: The clips and the settings of the animation.
+        methods: The run and the settings of the GIF.
         drafts: The drafts of the script, which this extends.
         staged: The drafts with their places, which this extends.
 
     Returns:
-        The record of the asset: its files, runs and what it shows.
+        The record of the asset: its files, its run, the clips and what was written.
 
     Raises:
-        AssetError: If a run does not fit, or the GIF is larger than the
-            config allows at the smaller size too.
+        AssetError: If the run does not fit, a frame has another size than
+            the first, or the GIF does not fit the steps of its config (see
+            ``write_budgeted_gif``).
         OSError: If a frame cannot be read or a draft cannot be written.
-        ValueError: If the frame rate of the runs is one that a GIF cannot play.
+        ValueError: If the frame rate of the run is one that a GIF cannot play.
     """
-    clips, shown, sources = read_methods(runs_dir, methods)
-    pictures, ends = methods_pictures(clips, methods)
-    rate = clips[0][1][0].frames_per_second
-    hold_ms = round(methods.clip_hold / GIF_TIME_UNIT) * MILLISECONDS_PER_UNIT
-    durations = [
-        time + (hold_ms if index in ends else 0)
-        for index, time in enumerate(frame_durations(len(pictures), rate))
-    ]
+    frames, rate, clips, still, provenance = read_methods(runs_dir, methods)
+    pictures = load_frames(frames)
     draft = assets_dir / f".draft_{METHODS_GIF}"
     drafts.append(draft)
     gif = write_budgeted_gif(
-        pictures, durations, rate, draft, methods, "the animation of the methods"
+        pictures,
+        frame_durations(len(pictures), rate),
+        rate,
+        draft,
+        methods,
+        "the animation of the methods",
     )
     staged.append((draft, assets_dir / METHODS_GIF))
+    still_name = f"{METHODS_STILL}{still.suffix}"
+    still_draft = assets_dir / f".draft_{still_name}"
+    drafts.append(still_draft)
+    shutil.copyfile(still, still_draft)
+    staged.append((still_draft, assets_dir / still_name))
     return {
-        "files": [METHODS_GIF],
-        "runs": sources,
-        "data": {"clips": shown, "gif": {**gif, "clip_hold_s": hold_ms / MILLISECONDS}},
+        "files": [METHODS_GIF, still_name],
+        "runs": [provenance],
+        "data": {
+            "clips": clips,
+            "gif": gif,
+            "still": {"file": still_name, "bytes": still.stat().st_size},
+        },
     }
 
 
 def read_hero(
-    runs_dir: Path, hero: HeroAssetConfig
+    runs_dir: Path, hero: AnimationAssetConfig
 ) -> tuple[list[Path], int, list[dict[str, Any]], dict[str, Any]]:
     """Finds the frames of the hero animation and what its panels show.
 
@@ -1362,34 +1259,22 @@ def read_hero(
     """
     _, metrics, provenance = read_run(runs_dir, hero.run, HERO_SCRIPT)
     run_dir = runs_dir / hero.run
+    frames, rate = read_frames(run_dir, metrics)
     try:
-        count, rate = metrics["frames"], metrics["frames_per_second"]
-        if not (isinstance(count, int) and isinstance(rate, int)):
-            raise TypeError(
-                f"frames {count!r} and frames_per_second {rate!r} must be whole numbers"
-            )
         panels = [{key: panel[key] for key in HERO_PANEL_KEYS} for panel in metrics["panels"]]
-    except (KeyError, TypeError, ValueError) as err:
+    except (KeyError, TypeError) as err:
         raise AssetError(
-            f"{run_dir} does not describe its frames and panels ({type(err).__name__}: {err})"
+            f"{run_dir} does not describe its panels ({type(err).__name__}: {err})"
         ) from err
-    if count < 1 or rate < 1 or not panels:
-        raise AssetError(f"{run_dir} has no frames or no panels to show")
-    directory = run_dir / HERO_FRAMES
-    frames = [directory / f"frame_{index:04d}.png" for index in range(count)]
-    missing = [frame.name for frame in frames if not frame.is_file()]
-    if missing:
-        raise AssetError(f"{directory} has no {missing[0]}")
-    found = len(list(directory.glob("frame_*.png")))
-    if found != count:
-        raise AssetError(f"{directory} holds {found} frames, the run recorded {count}")
+    if not panels:
+        raise AssetError(f"{run_dir} has no panels to show")
     return frames, rate, panels, provenance
 
 
 def write_hero_animation(
     runs_dir: Path,
     assets_dir: Path,
-    hero: HeroAssetConfig,
+    hero: AnimationAssetConfig,
     drafts: list[Path],
     staged: list[tuple[Path, Path]],
 ) -> dict[str, Any]:
@@ -1407,23 +1292,13 @@ def write_hero_animation(
 
     Raises:
         AssetError: If the run does not fit, a frame has another size than
-            the first, or the GIF is larger than the config allows at the
-            smaller size too.
+            the first, or the GIF does not fit the steps of its config (see
+            ``write_budgeted_gif``).
         OSError: If a frame cannot be read or the draft cannot be written.
         ValueError: If the frame rate of the run is one that a GIF cannot play.
     """
     frames, rate, panels, provenance = read_hero(runs_dir, hero)
-    pictures, first_size = [], None
-    for frame in frames:
-        with Image.open(frame) as image:
-            if first_size is None:
-                first_size = image.size
-            elif image.size != first_size:
-                raise AssetError(
-                    f"{frame} is {image.size[0]} x {image.size[1]} px, the first frame "
-                    f"{first_size[0]} x {first_size[1]} px"
-                )
-            pictures.append(np.asarray(image.convert("RGB")))
+    pictures = load_frames(frames)
     draft = assets_dir / f".draft_{HERO_GIF}"
     drafts.append(draft)
     gif = write_budgeted_gif(
@@ -1676,6 +1551,7 @@ def main(argv: list[str] | None = None) -> int:
                     for suffix in FIGURE_SUFFIXES
                 ),
                 args.assets_dir / METHODS_GIF,
+                *(args.assets_dir / f"{METHODS_STILL}{suffix}" for suffix in STILL_SUFFIXES),
                 args.assets_dir / METHODS_VIDEO,
                 args.assets_dir / HERO_GIF,
             ]

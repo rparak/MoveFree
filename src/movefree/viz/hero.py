@@ -410,6 +410,86 @@ def pick_view(scores: Sequence[ViewScore], tolerance: float) -> int:
     return next(index for index, score in enumerate(scores) if score.total <= least + tolerance)
 
 
+def score_view(
+    renderer: HeroRenderer,
+    scorer: mujoco.Renderer,
+    scene: Scene,
+    tools: Sequence[np.ndarray],
+    pose: CameraPose,
+    view: tuple[float, float],
+    tolerances: tuple[float, float],
+    size: tuple[int, int],
+) -> ViewScore:
+    """The score of one view of a scene with one or more paths of the tool.
+
+    Every path is scored as the hero scores its one path; the score of the view
+    holds the largest share of any path that is hidden, and the largest that is
+    shown over the box. The robot is scored at the start and at the goal.
+
+    Args:
+        renderer: The renderer of the scene, its camera placed for the view.
+        scorer: An offscreen renderer of this model at the size of the picture.
+        scene: The scene.
+        tools: The tool positions along every path, each of shape ``(m, 3)`` [m].
+        pose: Where the camera looks from and at.
+        view: Its azimuth and elevation [rad].
+        tolerances: The distance from the start and the goal within which path
+            samples do not count [m], and the depth beyond which a sample
+            counts as hidden [m].
+        size: Width and height of the picture [px].
+
+    Returns:
+        The score of the view.
+    """
+    azimuth, elevation = view
+    end_distance, depth_tolerance = tolerances
+    width, height = size
+    field_of_view = math.radians(float(renderer.model.vis.global_.fovy))
+
+    def to_picture(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return project(
+            points,
+            pose,
+            azimuth=azimuth,
+            elevation=elevation,
+            field_of_view=field_of_view,
+            width=width,
+            height=height,
+        )
+
+    images, robot_hidden = [], []
+    for q in (scene.q_start, scene.q_goal):
+        depth_image, box = renderer.depth_and_box(np.asarray(q), scorer)
+        images.append((depth_image, box))
+        # A part of the robot whose centre the box covers in the picture, nearer
+        # to the camera than the centre.
+        centers, center_depth = to_picture(renderer.data.geom_xpos[renderer.robot_geoms()])
+        behind, _ = occluded(centers, center_depth, depth_image, box, depth_tolerance)
+        robot_hidden.append(behind & covered(centers, center_depth, box))
+    hidden_share, over_share = 0.0, 0.0
+    for tool in tools:
+        counted = counted_samples(tool, end_distance)
+        pixels, depth = to_picture(tool)
+        hidden = np.zeros(len(depth), dtype=bool)
+        over_box = np.zeros(len(depth), dtype=bool)
+        for depth_image, box in images:
+            hides, over = occluded(pixels, depth, depth_image, box, depth_tolerance)
+            hidden |= hides
+            over_box |= over
+        over_box &= ~hidden
+        share = 1.0 / max(int(counted.sum()), 1)
+        hidden_share = max(hidden_share, float(hidden[counted].sum() * share))
+        over_share = max(over_share, float(over_box[counted].sum() * share))
+    parts = np.concatenate(robot_hidden)
+    return ViewScore(
+        azimuth=azimuth,
+        elevation=elevation,
+        hidden=hidden_share,
+        over_box=over_share,
+        robot_hidden=float(parts.mean()) if len(parts) else 0.0,
+    )
+
+
 def _score_view(
     renderer: HeroRenderer,
     scorer: mujoco.Renderer,
@@ -420,44 +500,16 @@ def _score_view(
     views: HeroViews,
     size: int,
 ) -> ViewScore:
-    """The score of one view, with the camera of the renderer placed for it."""
-    field_of_view = math.radians(float(renderer.model.vis.global_.fovy))
-
-    def to_picture(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        return project(
-            points,
-            pose,
-            azimuth=azimuth,
-            elevation=elevation,
-            field_of_view=field_of_view,
-            width=size,
-            height=size,
-        )
-
-    counted = counted_samples(hero.tool_positions, views.end_distance)
-    pixels, depth = to_picture(hero.tool_positions)
-    hidden = np.zeros(len(depth), dtype=bool)
-    over_box = np.zeros(len(depth), dtype=bool)
-    robot_hidden = []
-    for q in (hero.scene.q_start, hero.scene.q_goal):
-        depth_image, box = renderer.depth_and_box(np.asarray(q), scorer)
-        hides, over = occluded(pixels, depth, depth_image, box, views.depth_tolerance)
-        hidden |= hides
-        over_box |= over
-        # A part of the robot whose centre the box covers in the picture, nearer
-        # to the camera than the centre.
-        centers, center_depth = to_picture(renderer.data.geom_xpos[renderer.robot_geoms()])
-        behind, _ = occluded(centers, center_depth, depth_image, box, views.depth_tolerance)
-        robot_hidden.append(behind & covered(centers, center_depth, box))
-    over_box &= ~hidden
-    share = 1.0 / max(int(counted.sum()), 1)
-    parts = np.concatenate(robot_hidden)
-    return ViewScore(
-        azimuth=azimuth,
-        elevation=elevation,
-        hidden=float(hidden[counted].sum() * share),
-        over_box=float(over_box[counted].sum() * share),
-        robot_hidden=float(parts.mean()) if len(parts) else 0.0,
+    """The score of one view of a hero panel, with the camera of the renderer placed for it."""
+    return score_view(
+        renderer,
+        scorer,
+        hero.scene,
+        [hero.tool_positions],
+        pose,
+        (azimuth, elevation),
+        (views.end_distance, views.depth_tolerance),
+        (size, size),
     )
 
 
