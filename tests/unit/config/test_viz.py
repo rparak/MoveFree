@@ -15,6 +15,7 @@ from movefree.config import (
     ConfigError,
     FourPanelImage,
     FourPanelLook,
+    HeroConfig,
     HowItWorksAssetConfig,
     HowItWorksConfig,
     MethodsAnimationConfig,
@@ -595,3 +596,87 @@ def test_four_panel_asset_names_its_run_and_images() -> None:
             HowItWorksAssetConfig(run=RUN, images=bad)
     with pytest.raises(ValueError, match="run folder"):
         HowItWorksAssetConfig(run="how_it_works", images=("how_it_works_sides",))
+
+
+def hero_data(repo_root: Path) -> dict:
+    """The shipped config of the hero animation as plain data."""
+    return to_data(load_config(repo_root / "configs" / "viz" / "hero.yaml", HeroConfig))
+
+
+def test_hero_config_plays_the_nine_approved_scenes_of_the_hybrid_runs_of_seed_0(
+    repo_root: Path,
+) -> None:
+    config = load_config(repo_root / "configs" / "viz" / "hero.yaml", HeroConfig)
+
+    runs = {entry.key: entry.run for entry in config.sets}
+    assert runs == {
+        "final_test": "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
+        "ood_size_yaw": "2026-12-10_2318_final_ood_size_yaw_il_hybrid_n16_b0p05_s0",
+        "ood_place": "2026-12-11_0019_final_ood_place_il_hybrid_n16_b0p05_s0",
+    }
+    panels = [(p.set, p.stage, p.passage, p.scene_seed) for p in config.panels]
+    assert panels == [
+        ("final_test", "check", "left", 121006),
+        ("final_test", "check", "right", 121010),
+        ("final_test", "check", "over", 121008),
+        ("final_test", "check", "under", 121143),
+        ("final_test", "repair", None, 121005),
+        ("ood_size_yaw", "check", None, 130005),
+        ("ood_size_yaw", "repair", None, 130006),
+        ("ood_place", "check", None, 140005),
+        ("ood_place", "fallback", None, 140014),
+    ]
+    look, timing = config.look, config.timing
+    # A grid of 3 x 3 panels of 400 px, the line in the green of MoveFree-IL-Hybrid.
+    assert (look.columns, look.panel_size) == (3, 400)
+    assert look.path == "#00b894"
+    # 0.5 s at the start, real time, 2.5 s at the end, at 20 fps; a fade of 0.3 s.
+    assert (timing.frames_per_second, timing.start_hold, timing.end_hold) == (20, 0.5, 2.5)
+    assert timing.ghost_fade == 0.3
+    # The low views come last, after the views from 20 to 50 deg above.
+    degrees = [round(math.degrees(-elevation)) for elevation in config.views.elevations]
+    assert degrees == [30, 20, 40, 50, 12, 8]
+    assert config.views.azimuth_offsets[0] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        (("sets", 0, "key"), "Final test", "key"),
+        (("sets", 0, "run"), "final_test_hybrid", "run folder"),
+        (("panels", 0, "stage"), "candidate", "stage"),
+        (("panels", 0, "passage"), "around", "passage"),
+        (("panels", 0, "set"), "ood_far", "unknown sets"),
+        (("panels", 1, "scene_seed"), 121006, "scene of its own"),
+        (("look", "columns"), 4, "whole rows of 4"),
+        (("look", "gap"), -1, "gap"),
+        (("look", "camera_margin"), 0.9, "camera_margin"),
+        (("look", "box"), "grey", "box"),
+        (("look", "path_radius"), 0.0, "path_radius"),
+        (("views", "elevations"), [0.1], "from above"),
+        (("views", "elevations"), [], "at least one"),
+        (("views", "azimuth_offsets"), [3.5], "azimuth"),
+        (("views", "tolerance"), 1.0, "tolerance"),
+        (("views", "depth_tolerance"), 0.0, "depth_tolerance"),
+        (("timing", "frames_per_second"), 0, "frames_per_second"),
+        (("timing", "end_hold"), -0.5, "must not be negative"),
+        (("timing", "ghost_fade"), -0.1, "must not be negative"),
+    ],
+)
+def test_hero_config_refuses_values_out_of_its_schema(
+    repo_root: Path, path: tuple, value: object, message: str
+) -> None:
+    data = hero_data(repo_root)
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    with pytest.raises(ConfigError, match=message):
+        from_dict(HeroConfig, data)
+
+
+def test_hero_config_refuses_two_sets_with_one_key(repo_root: Path) -> None:
+    data = hero_data(repo_root)
+    data["sets"][1]["key"] = "final_test"
+    with pytest.raises(ConfigError, match="key of its own"):
+        from_dict(HeroConfig, data)

@@ -1,0 +1,89 @@
+# The hero animation of the README: MoveFree-IL-Hybrid (CVAE) on nine scenes at once,
+# each robot moving into a see-through ghost of itself at the goal (configs/viz/
+# render.yaml), with no text in the panels.
+# Schema: movefree.config.HeroConfig. Read by scripts/render_hero.py, which writes the
+# frames into a run; nothing is planned. Media: scripts/make_readme_assets.py encodes
+# the frames into the animation of the README.
+# Run by: python scripts/render_hero.py --config configs/viz/hero.yaml --name hero
+# Angles in radians, lengths in meters, time in seconds.
+
+# The runs of MoveFree-IL-Hybrid with the models of seed 0 and planner seed 0.
+sets:
+  - key: final_test
+    run: 2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0
+  - key: ood_size_yaw
+    run: 2026-12-10_2318_final_ood_size_yaw_il_hybrid_n16_b0p05_s0
+  - key: ood_place
+    run: 2026-12-11_0019_final_ood_place_il_hybrid_n16_b0p05_s0
+
+# Row by row. Each scene is the lowest seed of its set, after the warm-up queries,
+# that succeeded with a valid trajectory, ended at the stage and, if one is given,
+# whose executed path has the label: on the final test one path per label with the
+# candidate passed, and one repaired; on each OOD set one passed, and one repaired or
+# fallen back.
+panels:
+  - {set: final_test, stage: check, passage: left, scene_seed: 121006}
+  - {set: final_test, stage: check, passage: right, scene_seed: 121010}
+  - {set: final_test, stage: check, passage: over, scene_seed: 121008}
+  - {set: final_test, stage: check, passage: under, scene_seed: 121143}
+  - {set: final_test, stage: repair, passage: null, scene_seed: 121005}
+  - {set: ood_size_yaw, stage: check, passage: null, scene_seed: 130005}
+  - {set: ood_size_yaw, stage: repair, passage: null, scene_seed: 130006}
+  - {set: ood_place, stage: check, passage: null, scene_seed: 140005}
+  - {set: ood_place, stage: fallback, passage: null, scene_seed: 140014}
+
+look:
+  # Three by three panels of 400 x 400 px with 4 px between them: 1208 x 1208 px.
+  columns: 3
+  panel_size: 400
+  gap: 4
+  gap_color: "#1a2130"
+  camera_margin: 1.2
+  # The neutral grey box of the four-panel images, opaque here: no path enters it.
+  box: "#9aa3ad"
+  box_edge: "#f2f5f8"
+  # The green of MoveFree-IL-Hybrid (configs/viz/results.yaml).
+  path: "#00b894"
+  path_radius: 0.007
+  marks: "#e6e9ef"
+  start_ring_radius: 0.05
+  goal_radius: 0.024
+
+views:
+  # Across the motion, then 20, 40, 60, 80 and 100 deg to either side; the
+  # elevations are tried in the outer loop, the azimuths in the inner one.
+  azimuth_offsets:
+    - 0.0
+    - -0.3490658503988659 # -20 deg
+    - 0.3490658503988659 # 20 deg
+    - -0.6981317007977318 # -40 deg
+    - 0.6981317007977318 # 40 deg
+    - -1.0471975511965976 # -60 deg
+    - 1.0471975511965976 # 60 deg
+    - -1.3962634015954636 # -80 deg
+    - 1.3962634015954636 # 80 deg
+    - -1.7453292519943295 # -100 deg
+    - 1.7453292519943295 # 100 deg
+  # 30, 20, 40 and 50 deg above first; 12 and 8 deg last, for a path that passes
+  # just above the box: from higher up it lies within the outline of the box. A
+  # low view flattens the ring at the start, so it is taken only when it is
+  # clearly better.
+  elevations:
+    - -0.5235987755982988 # -30 deg
+    - -0.3490658503988659 # -20 deg
+    - -0.6981317007977318 # -40 deg
+    - -0.8726646259971648 # -50 deg
+    - -0.20943951023931956 # -12 deg
+    - -0.13962634015954636 # -8 deg
+  end_distance: 0.08
+  depth_tolerance: 0.01
+  tolerance: 0.02
+
+timing:
+  frames_per_second: 20
+  start_hold: 0.5
+  end_hold: 2.5
+  # The ghost at the goal (configs/viz/render.yaml) fades out over this time, ending
+  # as the robot reaches the goal: where they coincide, the ghost would wash out the
+  # robot.
+  ghost_fade: 0.3

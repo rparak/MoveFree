@@ -242,24 +242,24 @@ def side_azimuth(start: np.ndarray, goal: np.ndarray, obstacle: Obstacle) -> flo
     return math.remainder(azimuth, 2.0 * math.pi)
 
 
-def _line(positions: np.ndarray, color: str, radius: float) -> PathOverlay:
-    """A plain line without markers."""
+def line_overlay(positions: np.ndarray, color: str, radius: float) -> PathOverlay:
+    """A plain line through tool positions, without markers [m]."""
     return PathOverlay(np.asarray(positions, dtype=float), _NO_POINTS, color, radius, color, radius)
 
 
-def _dot(position: np.ndarray, color: str, radius: float) -> PathOverlay:
-    """A filled marker at one point."""
+def dot_overlay(position: np.ndarray, color: str, radius: float) -> PathOverlay:
+    """A filled marker at one point [m]."""
     point = np.asarray(position, dtype=float)[None]
     return PathOverlay(point, point, color, radius, color, radius)
 
 
-def _ring(center: np.ndarray, color: str, radius: float, line_radius: float) -> PathOverlay:
-    """A horizontal ring around a point."""
+def ring_overlay(center: np.ndarray, color: str, radius: float, line_radius: float) -> PathOverlay:
+    """A horizontal ring of a radius around a point [m]."""
     angles = np.linspace(0.0, 2.0 * math.pi, _RING_PIECES + 1)
     points = np.asarray(center) + radius * np.column_stack(
         [np.cos(angles), np.sin(angles), np.zeros_like(angles)]
     )
-    return _line(points, color, line_radius)
+    return line_overlay(points, color, line_radius)
 
 
 class _SeeThroughRenderer(SceneRenderer):
@@ -383,22 +383,24 @@ def render_panels(
     q_start, q_goal = np.asarray(scene.q_start), np.asarray(scene.q_goal)
     start, goal = paths.mse[0], paths.mse[-1]
     marks = [
-        _ring(start, look.marks, look.start_ring_radius, look.path_radius),
-        _dot(goal, look.marks, look.goal_radius),
+        ring_overlay(start, look.marks, look.start_ring_radius, look.path_radius),
+        dot_overlay(goal, look.marks, look.goal_radius),
     ]
-    mse = _line(paths.mse, look.mse, look.path_radius)
+    mse = line_overlay(paths.mse, look.mse, look.path_radius)
     lines, ends = inside_stretches(paths.mse, paths.mse_inside)
     collision = [
-        *(_line(stretch, look.collision, look.collision_radius) for stretch in lines),
-        *(_dot(point, look.collision, look.collision_dot_radius) for point in ends),
+        *(line_overlay(stretch, look.collision, look.collision_radius) for stretch in lines),
+        *(dot_overlay(point, look.collision, look.collision_dot_radius) for point in ends),
     ]
-    candidates = [_line(tool, look.candidates, look.candidate_radius) for tool in paths.candidates]
+    candidates = [
+        line_overlay(tool, look.candidates, look.candidate_radius) for tool in paths.candidates
+    ]
     others = [
-        _line(tool, look.other_candidates, look.other_radius)
+        line_overlay(tool, look.other_candidates, look.other_radius)
         for index, tool in enumerate(paths.candidates)
         if index != paths.chosen
     ]
-    chosen = _line(paths.candidates[paths.chosen], look.candidates, look.chosen_radius)
+    chosen = line_overlay(paths.candidates[paths.chosen], look.candidates, look.chosen_radius)
     see_through = look.ghost_opacity if image.see_through_start else None
     with _SeeThroughRenderer(robot, scene, look_render, root) as renderer:
         renderer.frame([q_start, q_goal], [*candidates, mse, *marks])

@@ -1175,3 +1175,204 @@ class HowItWorksConfig:
         names = [image.name for image in self.images]
         if len(set(names)) != len(names):
             raise ValueError(f"every image needs a name of its own, got {names}")
+
+
+# The stages of a query of MoveFree-IL-Hybrid, in the order of the pipeline.
+HERO_STAGES = ("check", "repair", "fallback")
+
+
+@dataclass(frozen=True)
+class HeroSet:
+    """A scene set of the hero animation and the run of MoveFree-IL-Hybrid on it.
+
+    Attributes:
+        key: Short name that the panels use, e.g. ``final_test``.
+        run: Run of ``scripts/evaluate.py`` of MoveFree-IL-Hybrid on the set.
+    """
+
+    key: str
+    run: str
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.key):
+            raise ValueError(f"key must be lowercase words joined by '_', got {self.key!r}")
+        _check_run_folder("run", self.run)
+
+
+@dataclass(frozen=True)
+class HeroPanel:
+    """One panel of the hero animation: the scene that its rule picks.
+
+    The rule is the lowest scene seed of the set, after the warm-up queries,
+    whose query succeeded with a valid trajectory, ended at the stage and, if one
+    is given, whose executed path has the homotopy label.
+
+    Attributes:
+        set: Key of the scene set.
+        stage: Stage at which MoveFree-IL-Hybrid ended: check, repair or fallback.
+        passage: Homotopy label of the executed path, or ``None`` for any.
+        scene_seed: The seed that the rule finds; the script refuses another.
+    """
+
+    set: str
+    stage: str
+    passage: str | None
+    scene_seed: int
+
+    def __post_init__(self) -> None:
+        if self.stage not in HERO_STAGES:
+            raise ValueError(f"stage must be one of {HERO_STAGES}, got {self.stage!r}")
+        if self.passage is not None and self.passage not in _PASSAGES:
+            raise ValueError(f"passage must be one of {_PASSAGES} or null, got {self.passage!r}")
+
+
+@dataclass(frozen=True)
+class HeroLook:
+    """How the hero animation looks.
+
+    Attributes:
+        columns: Panels per row of the grid.
+        panel_size: Width and height of a panel [px].
+        gap: Space between neighbouring panels [px].
+        gap_color: Colour of that space.
+        camera_margin: Free space around what a panel frames; 1 would just fit it.
+        box: Colour of the box; it is opaque.
+        box_edge: Colour of the edges of the box.
+        path: Colour of the path, that of MoveFree-IL-Hybrid.
+        path_radius: Radius of the line of the path [m].
+        marks: Colour of the ring at the start and of the marker at the goal.
+        start_ring_radius: Radius of the ring at the start [m].
+        goal_radius: Radius of the marker at the goal [m].
+    """
+
+    columns: int
+    panel_size: int
+    gap: int
+    gap_color: str
+    camera_margin: float
+    box: str
+    box_edge: str
+    path: str
+    path_radius: float
+    marks: str
+    start_ring_radius: float
+    goal_radius: float
+
+    def __post_init__(self) -> None:
+        _require_positive(
+            self,
+            (
+                "columns",
+                "panel_size",
+                "camera_margin",
+                "path_radius",
+                "start_ring_radius",
+                "goal_radius",
+            ),
+        )
+        if self.gap < 0:
+            raise ValueError(f"gap must not be negative, got {self.gap}")
+        if self.camera_margin < 1.0:
+            raise ValueError(f"camera_margin must be at least 1, got {self.camera_margin}")
+        _require_colors(self, ("gap_color", "box", "box_edge", "path", "marks"))
+
+
+@dataclass(frozen=True)
+class HeroViews:
+    """The views from which the camera of a panel is chosen.
+
+    Every view is an azimuth, relative to the direction across the motion of the
+    scene toward the robot base, and an elevation; the camera frames the scene
+    from each and is scored by the share of the path that it hides: behind the
+    robot at the start or at the goal, or behind the box; that it shows over the
+    box in the image, where a free path would read as crossing it; and by the
+    share of the robot that the box hides. The view chosen is the first, with the
+    elevations in the outer and the azimuths in the inner loop, whose score is
+    within ``tolerance`` of the least.
+
+    Attributes:
+        azimuth_offsets: Azimuths relative to the direction across the motion [rad].
+        elevations: Elevations of the direction of view, below 0: from above [rad].
+        end_distance: Path samples closer than this to the start or the goal are
+            not counted; the wrist of the robot surrounds them [m].
+        depth_tolerance: A path sample counts as hidden if something is more than
+            this much nearer to the camera at its pixel [m].
+        tolerance: A view is as good as the best if its score is at most this
+            much higher, as a share of the path.
+    """
+
+    azimuth_offsets: tuple[float, ...]
+    elevations: tuple[float, ...]
+    end_distance: float
+    depth_tolerance: float
+    tolerance: float
+
+    def __post_init__(self) -> None:
+        if not self.azimuth_offsets or not self.elevations:
+            raise ValueError("at least one azimuth and one elevation are needed")
+        if any(abs(offset) > math.pi for offset in self.azimuth_offsets):
+            raise ValueError("every azimuth offset must lie within [-pi, pi]")
+        if any(not -math.pi / 2.0 < elevation < 0.0 for elevation in self.elevations):
+            raise ValueError("every elevation must lie within (-pi/2, 0): a view from above")
+        _require_positive(self, ("end_distance", "depth_tolerance"))
+        if not 0.0 <= self.tolerance < 1.0:
+            raise ValueError(f"tolerance must lie within [0, 1), got {self.tolerance}")
+
+
+@dataclass(frozen=True)
+class HeroTiming:
+    """The timing of the hero animation; the motions are played in real time.
+
+    Attributes:
+        frames_per_second: Frame rate.
+        start_hold: Every robot rests at its start this long [s].
+        end_hold: After the longest motion, all rest at their goals this long [s].
+        ghost_fade: The ghost at the goal fades out over this time, ending as the
+            robot reaches the goal [s]; 0 leaves it out from then on.
+    """
+
+    frames_per_second: int
+    start_hold: float
+    end_hold: float
+    ghost_fade: float
+
+    def __post_init__(self) -> None:
+        _require_positive(self, ("frames_per_second",))
+        if self.start_hold < 0.0 or self.end_hold < 0.0 or self.ghost_fade < 0.0:
+            raise ValueError("the holds and the fade must not be negative")
+
+
+@dataclass(frozen=True)
+class HeroConfig:
+    """The hero animation of the README: MoveFree-IL-Hybrid on several scenes at once.
+
+    Every panel plays the stored timed trajectory of one query; nothing is planned.
+
+    Attributes:
+        sets: The scene sets and their runs.
+        panels: The panels, row by row.
+        look: How the animation looks.
+        views: The views from which each camera is chosen.
+        timing: Its timing.
+    """
+
+    sets: tuple[HeroSet, ...]
+    panels: tuple[HeroPanel, ...]
+    look: HeroLook
+    views: HeroViews
+    timing: HeroTiming
+
+    def __post_init__(self) -> None:
+        keys = [entry.key for entry in self.sets]
+        if len(set(keys)) != len(keys):
+            raise ValueError(f"every set needs a key of its own, got {keys}")
+        if not self.panels or len(self.panels) % self.look.columns:
+            raise ValueError(
+                f"the panels must fill whole rows of {self.look.columns}, got {len(self.panels)}"
+            )
+        unknown = sorted({panel.set for panel in self.panels} - set(keys))
+        if unknown:
+            raise ValueError(f"panels of unknown sets: {unknown}")
+        picked = [(panel.set, panel.scene_seed) for panel in self.panels]
+        if len(set(picked)) != len(picked):
+            raise ValueError("every panel needs a scene of its own")
