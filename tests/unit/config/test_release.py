@@ -101,3 +101,5 @@ def test_shipped_release_names_the_final_models_of_the_report(repo_root: Path) -
     assert {f"runs/{run}" for run in config.models} == {runs[name] for name in named}
     for asset in ASSET_NAMES:
         assert getattr(config.assets, asset).file == f"movefree-v{config.version}-{asset}.zip"
+        # Packed and pinned: a download is always checked.
+        assert getattr(config.assets, asset).sha256 is not None

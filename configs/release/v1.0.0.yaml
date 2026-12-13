@@ -24,9 +24,18 @@ models:
 # The model after the last epoch of a training run: no planner and no result reads it.
 left_out: [checkpoint_last.pt]
 
-# The sha256 of every archive is pinned once it has been packaged; null until then.
+# The sha256 of every archive, as package_release.py packed it at e57e205
+# (data/release/v1.0.0/SHA256SUMS); a download is checked against it.
 assets:
-  models: {file: movefree-v1.0.0-models.zip, sha256: null}
-  runs: {file: movefree-v1.0.0-runs.zip, sha256: null}
-  paths: {file: movefree-v1.0.0-paths.zip, sha256: null}
-  report: {file: movefree-v1.0.0-report.zip, sha256: null}
+  models:
+    file: movefree-v1.0.0-models.zip
+    sha256: 2621d8a04ef48a42e6205021d412fc02951931dd847910b7399a03831fc8235b
+  runs:
+    file: movefree-v1.0.0-runs.zip
+    sha256: ff6da0fe8ef32bd5262a67cdacad3e41d244b0d590f076dd57dcea5fc3db596f
+  paths:
+    file: movefree-v1.0.0-paths.zip
+    sha256: d412c3777169f25a18eb31117eecac31e5c88e32b877e0541cbd37f471d10c16
+  report:
+    file: movefree-v1.0.0-report.zip
+    sha256: 217974824ae92398f04de87c5fc02969246b3655148ab2f7752d7d94f6368637
