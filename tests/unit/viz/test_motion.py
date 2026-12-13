@@ -53,7 +53,7 @@ def test_the_motion_plays_the_trajectory_from_the_start_to_the_goal(
 ) -> None:
     scene, result, render = planned
 
-    motion = result_motion(ur5e, scene, collision_config, render, result, repo_root)
+    motion = result_motion(ur5e, scene, collision_config, render, result, "rrt_connect", repo_root)
 
     np.testing.assert_allclose(motion.frames[0], scene.q_start)
     np.testing.assert_allclose(motion.frames[-1], scene.q_goal)
@@ -61,9 +61,9 @@ def test_the_motion_plays_the_trajectory_from_the_start_to_the_goal(
     # Real time: at least as many frames as the trajectory lasts at the frame rate.
     assert len(motion.frames) >= result.duration * render.playback.frames_per_second
     (overlay,) = motion.overlays
-    # The line is the tool path of the spline, its markers the waypoints of the path.
-    assert len(overlay.waypoints) == len(result.path)
+    # The line is the dense tool path of the spline, in the colour of the method.
     assert len(overlay.tool_positions) > len(result.path)
+    assert overlay.color == render.palette.methods.rrt_connect
     assert len(motion.shown) == len(motion.frames) + 2
     np.testing.assert_array_equal(motion.shown[1], motion.goal)
 
@@ -80,4 +80,6 @@ def test_a_result_without_a_path_is_refused(
     )
 
     with pytest.raises(ValueError, match=r"no path to show \(timeout\)"):
-        result_motion(ur5e, scene, collision_config, render, failed, repo_root)
+        result_motion(ur5e, scene, collision_config, render, failed, "rrt_connect", repo_root)
+    with pytest.raises(ValueError, match="method must be one of"):
+        result_motion(ur5e, scene, collision_config, render, result, "rrt-connect", repo_root)

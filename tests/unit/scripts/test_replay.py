@@ -10,10 +10,11 @@ from types import ModuleType
 
 import numpy as np
 import pytest
+import yaml
 
 from movefree.bench.homotopy import Passage
 from movefree.bench.stored import PathStore
-from movefree.config import RenderConfig, from_dict
+from movefree.config import RenderConfig, from_dict, load_config, to_data
 from movefree.optim import PathSpline, PostProcessStatus, Trajectory
 from movefree.planning import PlanResult, PlanStatus
 from movefree.scenes import Obstacle, Scene
@@ -75,20 +76,20 @@ def render(render_config_data: Callable[[], dict]) -> RenderConfig:
     return from_dict(RenderConfig, render_config_data())
 
 
-def test_shortened_path_is_drawn_in_the_one_path_colour_with_direction_marks(
+def test_shortened_path_is_drawn_in_the_colour_of_its_method_with_direction_marks(
     script: ModuleType, render: RenderConfig
 ) -> None:
     (overlay,) = script.overlays_of(SOLVED, render, with_raw_path=False)
+    (stored,) = script.overlays_of(SOLVED, render, with_raw_path=False, method="il_hybrid")
 
-    assert overlay.color == "#8fe3a0"
+    # A path that replay plans is one of RRT-Connect; a stored one has the colour of the
+    # method of its evaluation run.
+    assert overlay.color == "#257de0"
+    assert stored.color == "#00b894"
     assert overlay.radius == 0.006
     assert np.array_equal(overlay.tool_positions, SHORTENED.tool_positions)
-    # A marker at every waypoint, the two ends of the path included.
-    assert np.array_equal(overlay.waypoints, SHORTENED.waypoint_positions)
-    assert overlay.waypoints[0].tolist() == SHORTENED.tool_positions[0].tolist()
-    assert overlay.waypoints[-1].tolist() == SHORTENED.tool_positions[-1].tolist()
-    assert overlay.waypoint_radius == 0.02
     assert overlay.direction is not None
+    assert overlay.direction.color == "#e6e9ef"
 
 
 def test_path_is_coloured_by_the_class_of_the_shortened_path_when_asked(
@@ -125,9 +126,11 @@ def test_drawing_of_a_scene_holds_its_paths_and_what_the_camera_keeps_in_the_pic
     plain = script.drawing_of(SOLVED, render, with_raw_path=False)
     with_raw = script.drawing_of(SOLVED, render, with_raw_path=True)
 
-    assert [overlay.color for overlay in plain.overlays] == ["#8fe3a0"]
+    assert [overlay.color for overlay in plain.overlays] == ["#257de0"]
     # The raw path first, so that the planned one is drawn over it.
-    assert [overlay.color for overlay in with_raw.overlays] == ["#8a96a8", "#8fe3a0"]
+    assert [overlay.color for overlay in with_raw.overlays] == ["#8a96a8", "#257de0"]
+    stored = script.drawing_of(SOLVED, render, with_raw_path=False, method="il")
+    assert [overlay.color for overlay in stored.overlays] == ["#f47230"]
     for drawing in (plain, with_raw):
         assert np.array_equal(
             np.array(drawing.shown), np.array(script.shown_configurations(SOLVED, render))
@@ -182,9 +185,8 @@ def test_raw_path_is_drawn_first_and_only_when_asked(
     assert raw.color == "#8a96a8"
     assert raw.radius == 0.0025
     assert np.array_equal(raw.tool_positions, RAW.tool_positions)
-    assert len(raw.waypoints) == 0
     assert raw.direction is None
-    assert shortened.color == "#8fe3a0"
+    assert shortened.color == "#257de0"
 
 
 def test_unsolved_scene_has_nothing_to_draw_over_it(
@@ -218,10 +220,8 @@ def test_line_follows_the_spline_and_the_motion_is_the_timed_trajectory(
 ) -> None:
     (overlay,) = script.overlays_of(TIMED, render, with_raw_path=False)
 
-    # The line is the tool path of the spline; the markers stay the waypoints of the
-    # path after shortcut and prune.
+    # The line is the tool path of the spline.
     assert np.array_equal(overlay.tool_positions, SPLINE_POSITIONS)
-    assert np.array_equal(overlay.waypoints, SHORTENED.waypoint_positions)
     # Without a timed trajectory the line is that path itself, with its corners: also
     # when there is a spline that could not be timed, since the motion that is played
     # then follows the path and not the spline.
@@ -429,6 +429,65 @@ def test_only_a_finished_evaluation_run_gives_its_configs(
     write_evaluation_run(bare)
     with pytest.raises(script.ReplayError, match="does not store its robot"):
         script.evaluation_configs(bare)
+
+
+def write_stored_configs(
+    run_dir: Path, script: ModuleType, repo_root: Path, method: object, *, early: bool = False
+) -> None:
+    """A finished evaluation run that stores the configs replay reads, and a method.
+
+    An early run stores its method only within its evaluation config.
+    """
+    stored = {
+        option: to_data(load_config(repo_root / "configs" / path, schema))
+        for option, (path, schema) in script.DEFAULT_CONFIGS.items()
+        if option in script.EVALUATION_CONFIGS
+    }
+    config = {"script": "evaluate.py", "evaluation": {"planner_seed": 3, "method": method}}
+    if not early:
+        config["method"] = method
+    run_dir.mkdir(exist_ok=True)
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(config | stored), encoding="utf-8")
+    (run_dir / "metrics.json").write_text("{}", encoding="utf-8")
+
+
+def test_an_evaluation_run_gives_the_method_that_colours_its_paths(
+    script: ModuleType, repo_root: Path, tmp_path: Path
+) -> None:
+    write_stored_configs(tmp_path / "hybrid", script, repo_root, "il_hybrid")
+    _, measured = script.evaluation_configs(tmp_path / "hybrid")
+    assert (measured["method"], measured["planner_seed"]) == ("il_hybrid", 3)
+
+    write_stored_configs(tmp_path / "early", script, repo_root, "rrt_connect", early=True)
+    assert script.evaluation_configs(tmp_path / "early")[1]["method"] == "rrt_connect"
+
+    for name, method in (("unknown", "mse"), ("none", None)):
+        write_stored_configs(tmp_path / name, script, repo_root, method)
+        with pytest.raises(script.ReplayError, match="does not store a known method"):
+            script.evaluation_configs(tmp_path / name)
+    assert script.method_of(None) == "rrt_connect"
+
+
+def test_the_paths_of_an_evaluation_run_are_drawn_in_the_colour_of_its_method(
+    script: ModuleType, repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "evaluation"
+    write_evaluation_run(run_dir)
+    write_stored_configs(run_dir, script, repo_root, "il_hybrid")
+    drawn = []
+
+    def fake_render(*arguments: object) -> int:
+        drawn.append(arguments[-1])
+        return 0
+
+    monkeypatch.setattr(script, "_render", fake_render)
+    common = ("--mode", "image", "--scene-seeds", "4", "--runs-dir", str(tmp_path / "runs"))
+
+    assert script.main([*common, "--name", "stored", "--evaluation-run", str(run_dir)]) == 0
+    assert script.main([*common, "--name", "planned", "--planner-seed", "0"]) == 0
+
+    # The method of the run, and RRT-Connect for the paths that replay plans itself.
+    assert drawn == ["il_hybrid", "rrt_connect"]
 
 
 def test_stored_path_is_drawn_without_a_raw_path(script: ModuleType, render: RenderConfig) -> None:

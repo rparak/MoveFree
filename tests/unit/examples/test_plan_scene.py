@@ -13,7 +13,15 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from movefree.config import CollisionConfig, ReleaseConfig, RenderConfig, RobotConfig, load_config
+from movefree.config import (
+    CollisionConfig,
+    DatasetConfig,
+    EvaluationConfig,
+    ReleaseConfig,
+    RenderConfig,
+    RobotConfig,
+    load_config,
+)
 from movefree.learning import TrainedRunError
 from movefree.planning import PlanResult, PlanStatus, build_planning_scene
 from movefree.scenes import Obstacle, SceneGenerationError
@@ -136,27 +144,170 @@ def test_an_invalid_start_is_refused_in_one_line(
 
 def test_replay_plays_the_timed_motion_of_the_result(
     example: ModuleType,
-    example_run: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     played = {}
 
-    def fake_play(
-        renderer: object,
-        frames: np.ndarray,
-        ghost: np.ndarray,
-        overlays: tuple,
-        frames_per_second: int,
-    ) -> None:
-        played.update(frames=frames, ghost=ghost, overlays=overlays, fps=frames_per_second)
+    def fake_play(renderer: object, clips: list, frames_per_second: int) -> None:
+        played.update(clips=clips, fps=frames_per_second)
 
-    monkeypatch.setattr(example, "play_in_window", fake_play)
+    monkeypatch.setattr(example, "play_clips_in_window", fake_play)
     run(example, capsys, "--seed", SCENE_SEED, "--method", "rrt-connect", "--replay")
 
-    assert len(played["overlays"]) == 1
-    np.testing.assert_array_equal(played["frames"][-1], played["ghost"])
-    assert len(played["frames"]) > played["fps"]
+    (clip,) = played["clips"]
+    assert clip.label == "RRT-Connect (baseline)"
+    assert len(clip.overlays) == 1
+    np.testing.assert_array_equal(clip.frames[-1], clip.ghost)
+    assert len(clip.frames) > played["fps"]
+
+
+def test_all_methods_play_one_after_another_labelled_in_their_colours_without_markers(
+    example: ModuleType,
+    example_run: SimpleNamespace,
+    repo_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    played = {}
+    monkeypatch.setattr(
+        example, "play_clips_in_window", lambda renderer, clips, fps: played.update(clips=clips)
+    )
+
+    lines = run(
+        example,
+        capsys,
+        *("--seed", SCENE_SEED, "--replay", "--training-run", str(example_run.training_run)),
+    )
+
+    render = load_config(repo_root / "configs/viz/render.yaml", RenderConfig)
+    methods = render.palette.methods
+    solved = {
+        "RRT-Connect (baseline)": methods.rrt_connect,
+        "MoveFree-IL (CVAE)": methods.il,
+        "MoveFree-IL-Hybrid (CVAE)": methods.il_hybrid,
+    }
+    # The small model of the example may find no free candidate: MoveFree-IL is then
+    # left out, and says so.
+    if any("MoveFree-IL (CVAE) found no path" in line for line in lines):
+        del solved["MoveFree-IL (CVAE)"]
+    clips = played["clips"]
+    assert [clip.label for clip in clips] == list(solved)
+    for clip, color in zip(clips, solved.values(), strict=True):
+        (overlay,) = clip.overlays
+        assert overlay.color == color
+        # A line with a ring at its start and a marker at its goal; nothing at the
+        # waypoints, which an overlay no longer has.
+        assert overlay.direction.color == render.palette.marks
+        assert not hasattr(overlay, "waypoints")
+        np.testing.assert_array_equal(clip.ghost, clip.frames[-1])
+
+
+def test_the_shipped_render_config_has_the_look_of_the_readme_media(repo_root: Path) -> None:
+    render = load_config(repo_root / "configs/viz/render.yaml", RenderConfig)
+
+    palette = render.palette
+    assert (palette.methods.rrt_connect, palette.methods.il, palette.methods.il_hybrid) == (
+        "#257de0",
+        "#f47230",
+        "#00b894",
+    )
+    assert (palette.obstacle, palette.obstacle_edge) == ("#9aa3ad", "#f2f5f8")
+    assert palette.marks == "#e6e9ef"
+    assert palette.ghost_opacity < 0.5
+
+
+def test_without_a_seed_a_random_scene_is_drawn_and_its_seed_printed(
+    example: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    drawn = iter([417, 52_300])
+    monkeypatch.setattr(example.secrets, "randbelow", lambda bound: next(drawn))
+
+    first = run(example, capsys, "--method", "rrt-connect")
+    second = run(example, capsys, "--method", "rrt-connect")
+    again = run(example, capsys, "--method", "rrt-connect", "--seed", "900417")
+
+    assert first[0] == "scene seed 900417, rerun with --seed 900417"
+    assert second[0] == "scene seed 952300, rerun with --seed 952300"
+    assert again[0] == first[0]
+    # The same scene by its seed: the same path, so the same motion.
+    motion = [line.split("motion")[-1] for line in (*rows(first), *rows(again))]
+    assert motion[0] == motion[1]
+    assert rows(first) != [] and rows(second) != []
+
+
+def test_a_random_seed_without_a_valid_scene_is_skipped(
+    example: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    drawn = iter([1, 2])
+    monkeypatch.setattr(example.secrets, "randbelow", lambda bound: next(drawn))
+    made = Setup.random_scene
+
+    def first_fails(self: Setup, seed: int) -> object:
+        if seed == 900_001:
+            raise SceneGenerationError("no valid scene for seed 900001", rejections=None)
+        return made(self, seed)
+
+    monkeypatch.setattr(Setup, "random_scene", first_fails)
+
+    lines = run(example, capsys, "--method", "rrt-connect")
+
+    assert lines[0] == "scene seed 900002, rerun with --seed 900002"
+
+
+def test_the_output_ends_with_how_to_watch_or_save_the_motion(
+    example: ModuleType, example_run: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = run(example, capsys, "--seed", SCENE_SEED, "--method", "rrt-connect")
+
+    again = f"examples/plan_scene.py --seed {SCENE_SEED} --method rrt-connect"
+    assert lines[-2] == f"Watch it in the viewer: mjpython {again} --replay   (python on Linux)"
+    assert lines[-1] == f"Save it as an image: python {again} --image scene.png"
+    own = run(example, capsys, "--own-scene", "--method", "rrt-connect")
+    assert "mjpython examples/plan_scene.py --own-scene --method rrt-connect --replay" in own[-2]
+    # With a model of its own and every method: the same model again, and one image each.
+    model = str(example_run.training_run)
+    every = run(example, capsys, "--seed", SCENE_SEED, "--training-run", model)
+    again = f"examples/plan_scene.py --seed {SCENE_SEED} --training-run {model}"
+    assert every[-2] == f"Watch them in the viewer: mjpython {again} --replay   (python on Linux)"
+    assert every[-1] == f"Save them as images: python {again} --image scene.png"
+
+
+def test_when_no_method_finds_a_path_nothing_is_shown(
+    example: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(Setup, "planner", lambda self, method, training_run: NoPath())
+    monkeypatch.setattr(
+        example,
+        "load_trained_run",
+        lambda run: SimpleNamespace(training=SimpleNamespace(model="cvae")),
+    )
+
+    with pytest.raises(SystemExit, match="^error: no method found a path to show$"):
+        example.main(["--seed", SCENE_SEED, "--image", str(tmp_path / "scene.png")])
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_image_of_every_method_is_its_own_file(
+    example: ModuleType,
+    example_run: SimpleNamespace,
+    offscreen_rendering: None,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lines = run(
+        example,
+        capsys,
+        *("--seed", SCENE_SEED, "--image", str(tmp_path / "scene.png")),
+        *("--training-run", str(example_run.training_run)),
+    )
+
+    written = sorted(path.name for path in tmp_path.iterdir())
+    assert "scene_rrt_connect.png" in written
+    assert "scene_il_hybrid.png" in written
+    assert set(written) <= {"scene_rrt_connect.png", "scene_il.png", "scene_il_hybrid.png"}
+    assert any(line.endswith("scene_rrt_connect.png (RRT-Connect (baseline))") for line in lines)
 
 
 def test_the_image_shows_the_scene_without_a_display(
@@ -203,7 +354,16 @@ def test_a_result_without_a_path_is_not_shown(
     monkeypatch.setattr(Setup, "planner", lambda self, method, training_run: NoPath())
 
     with pytest.raises(SystemExit, match="^error: RRT-Connect \\(baseline\\) found no path"):
-        example.main(["--method", "rrt-connect", "--image", str(tmp_path / "scene.png")])
+        example.main(
+            [
+                "--seed",
+                SCENE_SEED,
+                "--method",
+                "rrt-connect",
+                "--image",
+                str(tmp_path / "scene.png"),
+            ]
+        )
 
     assert not (tmp_path / "scene.png").exists()
 
@@ -214,7 +374,7 @@ def test_a_viewer_that_cannot_open_ends_with_a_one_line_error(
     def fail(*arguments: object) -> None:
         raise ViewerWindowError("the viewer needs mjpython on macOS")
 
-    monkeypatch.setattr(example, "play_in_window", fail)
+    monkeypatch.setattr(example, "play_clips_in_window", fail)
 
     with pytest.raises(SystemExit, match="^error: the viewer needs mjpython on macOS$"):
         example.main(["--seed", SCENE_SEED, "--method", "rrt-connect", "--replay"])
@@ -223,7 +383,9 @@ def test_a_viewer_that_cannot_open_ends_with_a_one_line_error(
 def test_a_missing_model_ends_with_a_one_line_error(example: ModuleType, tmp_path: Path) -> None:
     # A run that the user names: the error, without the hint to fetch the released models.
     with pytest.raises(SystemExit) as named:
-        example.main(["--method", "il", "--training-run", str(tmp_path / "missing")])
+        example.main(
+            ["--seed", SCENE_SEED, "--method", "il", "--training-run", str(tmp_path / "missing")]
+        )
 
     assert re.fullmatch(
         r"error: \S+ is not a finished run: metrics.json is missing", str(named.value)
@@ -239,7 +401,7 @@ def test_a_missing_released_model_ends_with_how_to_fetch_it(
     monkeypatch.setattr(Setup, "planner", missing)
 
     with pytest.raises(SystemExit) as released:
-        example.main(["--method", "il"])
+        example.main(["--seed", SCENE_SEED, "--method", "il"])
 
     assert str(released.value).startswith("error: runs/released is not a finished run")
     assert str(released.value).endswith(
@@ -318,3 +480,17 @@ def test_a_relative_training_run_is_read_from_the_repository_root_not_the_cwd(
     )
 
     assert len(rows(lines)) == 1
+
+
+def test_random_scenes_lie_above_every_published_set(example: ModuleType, repo_root: Path) -> None:
+    configs = repo_root / "configs"
+    published = [
+        split.scene_seeds
+        for path in sorted((configs / "datasets").glob("*.yaml"))
+        for split in load_config(path, DatasetConfig).splits
+    ] + [
+        load_config(path, EvaluationConfig).scene_seeds
+        for path in sorted((configs / "evaluation").glob("*.yaml"))
+    ]
+
+    assert max(seeds.stop - 1 for seeds in published) < min(example.RANDOM_SEEDS)

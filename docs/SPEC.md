@@ -423,10 +423,10 @@ The last frame of each scene of the README animation: RRT-Connect (baseline), Mo
 
 ## Visualization
 
-- **Renders** come from the MuJoCo renderer, with a dark background (`#0b0f17`) and a muted blue-grey floor. In the media of the README the box is a neutral grey (`#9aa3ad`) with light edges, partly see-through in the four-panel images so that a path inside it shows. The TCP path is a line in the colour of its method, without waypoint markers: the 16 waypoints of the learned methods are a fixed output format. The robot at the goal is a light, see-through ghost.
+- **Renders** come from the MuJoCo renderer, with a dark background (`#0b0f17`) and a muted blue-grey floor. The box is a neutral grey (`#9aa3ad`) with light edges, partly see-through in the four-panel images so that a path inside it shows. The TCP path is a line in the colour of its method, without waypoint markers: the 16 waypoints of the learned methods are a fixed output format. The robot at the goal is a light, see-through ghost.
 - **Method colours**, in every figure and render: RRT-Connect (baseline) `#257de0`, MoveFree-IL `#f47230`, MoveFree-IL-Hybrid `#00b894`. On the dark background their contrast is 4.65, 6.66 and 7.57; every figure names the methods in a legend and gives each its own marker.
 - **Figures** use Computer Modern text and come in a light and a dark style from the same numbers. The dark style matches the renders: dark background, light text and axes, thin lines and no grid; the light style keeps a faint horizontal grid. The stages of MoveFree-IL-Hybrid use a ramp of one hue, light to dark on the light style and dark to light on the dark one. This document uses the dark figures; the README shows the variant of the reader's colour scheme.
-- **Replay.** `scripts/replay.py` plays a stored result in the MuJoCo viewer or saves it as images; the config is `configs/viz/render.yaml`.
+- **Replay.** `examples/plan_scene.py` and `scripts/replay.py` play a result in the MuJoCo viewer or save it as images, with the same look as the media of the README: the grey box, the path in the colour of its method, a ring at its start, a marker at its goal and the ghost. The config is `configs/viz/render.yaml`.
 
 ## Media
 

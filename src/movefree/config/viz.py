@@ -2,7 +2,8 @@
 
 ``render.yaml`` (``RenderConfig``) holds everything that decides how a rendered
 scene looks: the image, the camera, the lights, the colour palette, the floor,
-the path overlay and the playback.
+the path overlay and the playback. A path has the colour of the method that
+planned it, without waypoint markers.
 
 Units: angles in radians, lengths in meters, time in seconds. Colours are hex
 strings ``#rrggbb``; opacities and light intensities lie within [0, 1].
@@ -210,6 +211,24 @@ class PassageColors:
 
 
 @dataclass(frozen=True)
+class MethodColors:
+    """Colour of the path of each compared method.
+
+    Attributes:
+        rrt_connect: Colour of a path of RRT-Connect (baseline).
+        il: Colour of a path of MoveFree-IL.
+        il_hybrid: Colour of a path of MoveFree-IL-Hybrid.
+    """
+
+    rrt_connect: str
+    il: str
+    il_hybrid: str
+
+    def __post_init__(self) -> None:
+        _require_colors(self, ("rrt_connect", "il", "il_hybrid"))
+
+
+@dataclass(frozen=True)
 class PaletteConfig:
     """The colours of everything in a rendered scene, in one place.
 
@@ -227,9 +246,9 @@ class PaletteConfig:
             show its depth when a face looks straight at the camera.
         ghost: Colour of the robot at the goal configuration.
         ghost_opacity: Opacity of that robot.
-        path: Colour of a planned path, whatever its homotopy class.
-        waypoint: Colour of the waypoint markers and of the marks at the
-            start and at the goal of a path.
+        methods: Colour of a planned path by the method that planned it.
+        marks: Colour of the ring at the start and of the marker at the goal
+            of a path.
         raw_path: Colour of the raw search path, drawn for comparison.
         passages: Colour of a planned path by its homotopy label, used only
             when the overlay colours paths by class.
@@ -243,8 +262,8 @@ class PaletteConfig:
     obstacle_edge: str
     ghost: str
     ghost_opacity: float
-    path: str
-    waypoint: str
+    methods: MethodColors
+    marks: str
     raw_path: str
     passages: PassageColors
 
@@ -258,8 +277,7 @@ class PaletteConfig:
                 "obstacle",
                 "obstacle_edge",
                 "ghost",
-                "path",
-                "waypoint",
+                "marks",
                 "raw_path",
             ),
         )
@@ -294,22 +312,18 @@ class OverlayConfig:
 
     Attributes:
         color_path_by_class: Draw a planned path in the colour of its
-            homotopy label (``palette.passages``) instead of the one path
-            colour. For checks of a dataset; off by default.
+            homotopy label (``palette.passages``) instead of the colour of
+            its method. For checks of a dataset; off by default.
         emission: How much a path, its marks and the edges of the box glow in
             their own colour,
             within [0, 1]. At 0 they are lit like objects and go dark in a
             shadow; at 1 they keep their colour everywhere.
         path_radius: Radius of the line that shows the tool path [m].
         raw_path_radius: Radius of the line of the raw search path [m].
-        waypoint_radius: Radius of a waypoint marker [m].
         start_ring_radius: Radius of the ring that marks the start of a
             path [m].
         goal_marker_radius: Radius of the filled marker at the goal of a
             path [m].
-        arrow_length: Length of the arrow that shows the direction of motion
-            in the middle of a path [m].
-        arrow_radius: Radius of the shaft of that arrow [m].
         obstacle_edge_radius: Radius of the lines along the edges of the box [m].
     """
 
@@ -317,11 +331,8 @@ class OverlayConfig:
     emission: float
     path_radius: float
     raw_path_radius: float
-    waypoint_radius: float
     start_ring_radius: float
     goal_marker_radius: float
-    arrow_length: float
-    arrow_radius: float
     obstacle_edge_radius: float
 
     def __post_init__(self) -> None:
@@ -331,11 +342,8 @@ class OverlayConfig:
             (
                 "path_radius",
                 "raw_path_radius",
-                "waypoint_radius",
                 "start_ring_radius",
                 "goal_marker_radius",
-                "arrow_length",
-                "arrow_radius",
                 "obstacle_edge_radius",
             ),
         )

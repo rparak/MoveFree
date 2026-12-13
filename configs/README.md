@@ -47,9 +47,10 @@ Every scene is a pure function of its seed, so the seed ranges keep the sets apa
 | 130000–130999 | OOD size and yaw |
 | 140000–140999 | OOD place |
 | 900000 and up | the scenes of `examples/make_dataset.py` (`--seed`, default 900000): training scenes, then the validation scenes |
+| 900000–999999 | the random scenes of `examples/plan_scene.py`, a new one on every run (they may be scenes of `examples/make_dataset.py`) |
 
 Choose a seed of 900000 or more for scenes of your own, so they never overlap a published set.
-A unit test checks that the example's seeds lie above every published range.
+Unit tests check that the seeds of both examples lie above every published range.
 
 The tests check the final configs against the published runs: `tests/unit/config/` loads every
 config, and `tests/integration/test_final_training_configs.py` compares `training/final/*.yaml`

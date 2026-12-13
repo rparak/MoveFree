@@ -13,7 +13,12 @@ from movefree.viz.scene import (
     planned_path_overlay,
     raw_path_overlay,
 )
-from movefree.viz.window import ViewerWindowError, play_in_window
+from movefree.viz.window import (
+    ViewerWindowError,
+    WindowClip,
+    play_clips_in_window,
+    play_in_window,
+)
 
 __all__ = [
     "CameraPose",
@@ -24,6 +29,7 @@ __all__ = [
     "ResultMotion",
     "SceneRenderer",
     "ViewerWindowError",
+    "WindowClip",
     "build_visual_model",
     "camera_axes",
     "constant_speed_frames",
@@ -31,6 +37,7 @@ __all__ = [
     "path_color",
     "plan_for_display",
     "planned_path_overlay",
+    "play_clips_in_window",
     "play_in_window",
     "playback_frames",
     "raw_path_overlay",

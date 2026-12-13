@@ -80,7 +80,7 @@ def test_ghost_and_path_are_drawn_over_the_scene(
 ) -> None:
     # Thicker than the configured line, which is thinner than a pixel of this small image.
     overlay = dataclasses.replace(
-        planned_path_overlay(render, LINE, LINE, Passage.LEFT), radius=0.03, waypoint_radius=0.05
+        planned_path_overlay(render, LINE, "il_hybrid", Passage.LEFT), radius=0.03
     )
     with SceneRenderer(arm3, SCENE, render, fixtures_root) as renderer:
         plain = renderer.render(START)
@@ -90,7 +90,8 @@ def test_ghost_and_path_are_drawn_over_the_scene(
     # The ghost adds a see-through arm: it changes pixels, but only lightly tinted ones.
     ghost_pixels = difference(with_ghost, plain) > VISIBLE
     assert 0.002 < ghost_pixels.mean() < 0.2
-    # The path adds pixels in the one path colour, a pastel green, whatever its label.
+    # The path adds pixels in the colour of its method, the green of MoveFree-IL-Hybrid,
+    # whatever its label.
     path_pixels = difference(with_path, plain) > VISIBLE
     assert path_pixels.sum() > 50
     red, green, blue = (with_path[path_pixels][:, channel].mean() for channel in range(3))

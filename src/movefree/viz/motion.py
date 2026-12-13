@@ -25,7 +25,8 @@ class ResultMotion:
             rest. A path without a timed trajectory is played at the constant
             speed of the render config.
         overlays: The path to draw: the tool path of the spline of the
-            trajectory, or of the path itself without one, with its waypoints.
+            trajectory, or of the path itself without one, in the colour of
+            the method.
         goal: Goal configuration of the query, drawn as a see-through robot [rad].
     """
 
@@ -45,6 +46,7 @@ def result_motion(
     collision: CollisionConfig,
     render: RenderConfig,
     result: PlanResult,
+    method: str,
     root: Path,
 ) -> ResultMotion:
     """The motion of the result of a query, as it is drawn and played.
@@ -59,13 +61,16 @@ def result_motion(
             densely the tool path is sampled.
         render: Render config: the look of the path and the playback.
         result: The result of the query; it must have a path.
+        method: The method that planned it, one of ``METHODS``; it colours
+            the path.
         root: Directory that ``robot.mjcf_path`` is relative to.
 
     Returns:
         The motion.
 
     Raises:
-        ValueError: If the result has no path.
+        ValueError: If the result has no path, or the method is not one of
+            ``METHODS``.
     """
     if result.path is None:
         raise ValueError(f"the result has no path to show ({result.status.value})")
@@ -83,6 +88,6 @@ def result_motion(
     )
     shown = planned.shortened
     line = shown.tool_positions if planned.spline_positions is None else planned.spline_positions
-    overlay = planned_path_overlay(render, line, shown.waypoint_positions, None)
+    overlay = planned_path_overlay(render, line, method, None)
     frames = playback_frames(shown.waypoints, render.playback, planned.trajectory)
     return ResultMotion(frames=frames, overlays=(overlay,), goal=np.array(scene.q_goal))

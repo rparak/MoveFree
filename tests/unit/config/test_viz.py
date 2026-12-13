@@ -70,7 +70,9 @@ def test_valid_render_config_is_loaded(render_config_data: Callable[[], dict]) -
         (("palette", "background"), "white", "background: expected a colour of the form #rrggbb"),
         (("palette", "obstacle"), "#12345", "obstacle: expected a colour of the form #rrggbb"),
         (("palette", "ghost_opacity"), 1.2, "ghost_opacity must lie within [0, 1]"),
-        (("palette", "path"), "green", "path: expected a colour of the form #rrggbb"),
+        (("palette", "methods", "il"), "green", "il: expected a colour of the form #rrggbb"),
+        (("palette", "methods", "mse"), "#000000", "unknown key"),
+        (("palette", "marks"), "white", "marks: expected a colour of the form #rrggbb"),
         (("palette", "floor_alternate"), "#55", "floor_alternate: expected a colour"),
         (("floor", "tile_size"), 0.0, "tile_size must be positive"),
         (("floor", "haze"), -0.1, "haze must lie within [0, 1]"),
@@ -79,7 +81,7 @@ def test_valid_render_config_is_loaded(render_config_data: Callable[[], dict]) -
         (("overlay", "path_radius"), 0.0, "path_radius must be positive"),
         (("overlay", "emission"), 1.5, "emission must lie within [0, 1]"),
         (("overlay", "start_ring_radius"), 0.0, "start_ring_radius must be positive"),
-        (("overlay", "arrow_length"), -0.1, "arrow_length must be positive"),
+        (("overlay", "goal_marker_radius"), 0.0, "goal_marker_radius must be positive"),
         (("overlay", "color_path_by_class"), "no", "expected bool, got str"),
         (("playback", "joint_speed"), 0.0, "joint_speed must be positive"),
         (("playback", "frames_per_second"), 0, "frames_per_second must be positive"),
@@ -130,20 +132,21 @@ def test_shipped_render_config_is_valid(repo_root: Path) -> None:
     palette = config.palette
     passages = palette.passages
     assert len({passages.left, passages.right, passages.over, passages.under}) == 4
-    # By default a path has one colour, the box hides what is behind it, and the ghost is
-    # see-through.
+    # By default a path has the colour of its method, the box hides what is behind it,
+    # and the ghost is see-through.
     assert config.overlay.color_path_by_class is False
     assert palette.obstacle_opacity == 1.0
     assert palette.ghost_opacity < 0.5
-    # The scene is dark, and the path is clearly lighter than the box: by the relative
-    # luminance of the two colours.
+    # The colours of the README media: the three methods as in the result figures, and a
+    # neutral grey box, so that only the paths carry colour.
+    methods = palette.methods
+    assert (methods.rrt_connect, methods.il, methods.il_hybrid) == ("#257de0", "#f47230", "#00b894")
+    red, green, blue = hex_to_rgb(palette.obstacle)
+    assert max(red, green, blue) - min(red, green, blue) < 0.1
+    # The scene is dark, and every path and the marks are clearly lighter than it.
     assert luminance(palette.background) < 0.02
-    assert luminance(palette.path) > 2.0 * luminance(palette.obstacle)
-    # The markers are in the green of the path, not white: green is their strongest
-    # channel by far, and they are deeper than the path.
-    red, green, blue = hex_to_rgb(palette.waypoint)
-    assert green > 1.3 * max(red, blue)
-    assert luminance(palette.waypoint) < luminance(palette.path)
+    for color in (methods.rrt_connect, methods.il, methods.il_hybrid, palette.marks):
+        assert luminance(color) > 10 * luminance(palette.background)
     # The edges of the box are a lighter tint of the box.
     assert luminance(palette.obstacle_edge) > luminance(palette.obstacle)
 

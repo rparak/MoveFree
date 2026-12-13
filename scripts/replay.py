@@ -6,13 +6,12 @@ time limit, so what a picture shows is a pure function of its seeds), and the
 path gets the post-processing of every method: a spline, and a timed
 trajectory along it. The scene is drawn: the robot at the start, a
 see-through ghost of the robot at the goal, the box, the floor, and the tool
-path of the spline as a line, with the waypoints of the path after shortcut
-and prune as markers. A ring marks the start of the path, a
-filled marker its goal, and an arrow in its middle points toward the goal.
-The box has lines along the edges that the camera sees.
+path of the spline as a line in the colour of the method that planned it,
+without waypoint markers. A ring marks the start of the path and a filled
+marker its goal. The box has lines along the edges that the camera sees.
 ``--raw-path`` adds the raw search path as a thin grey line, and
 ``--class-colors`` draws the path in the colour of its homotopy class instead
-of the one path colour. The camera frames each scene on what it shows, unless
+of the colour of its method. The camera frames each scene on what it shows, unless
 the render config sets a fixed camera.
 
 ``--evaluation-run`` draws, instead of planning, the paths that a finished run
@@ -86,6 +85,7 @@ from movefree.bench.runs import (
 )
 from movefree.bench.stored import PATHS_FILE, StoredPathsError, read_paths
 from movefree.config import (
+    METHODS,
     CollisionConfig,
     PostProcessingConfig,
     RenderConfig,
@@ -136,6 +136,8 @@ NO_MOTION = "none: the start at rest"
 SPLINE_LINE = "spline"
 PATH_LINE = "path after shortcut and prune"
 EVALUATION_SCRIPT = "evaluate.py"
+# The method of the paths that replay plans itself.
+PLANNING_METHOD = "rrt_connect"
 EVALUATION_QUERIES = "queries.jsonl"
 # The configs that an evaluation run stored and that decide its scenes and its motions.
 EVALUATION_CONFIGS = ("robot", "scenes", "collision", "postprocessing")
@@ -148,7 +150,11 @@ class ReplayError(RuntimeError):
 
 
 def overlays_of(
-    planned: PlannedScene, render: RenderConfig, with_raw_path: bool
+    planned: PlannedScene,
+    render: RenderConfig,
+    with_raw_path: bool,
+    *,
+    method: str = PLANNING_METHOD,
 ) -> list[PathOverlay]:
     """The paths to draw for a planned scene: the planned path and, if asked, the raw one.
 
@@ -156,16 +162,17 @@ def overlays_of(
         planned: The planned scene.
         render: Render config.
         with_raw_path: Also draw the raw search path.
+        method: The method that planned the path, which colours it:
+            RRT-Connect, unless the path comes from an evaluation run.
 
     Returns:
         The overlays, the raw path first so that the planned one is drawn
         over it; empty if there is no path. A stored path has no raw path. The line of the planned
         path is the curve of the motion that is played: the spline if the
         path has a timed trajectory, and the path after shortcut and prune
-        otherwise, also if it has a spline that could not be timed. Its
-        markers are the waypoints of that path either way, and with class
-        colours it has the colour of the label of that path, which is the
-        label that a dataset stores.
+        otherwise, also if it has a spline that could not be timed. With
+        class colours it has the colour of the label of that path, which is
+        the label that a dataset stores.
     """
     if planned.shortened is None:
         return []
@@ -177,9 +184,7 @@ def overlays_of(
     line = planned.shortened.tool_positions
     if planned.trajectory is not None and planned.spline_positions is not None:
         line = planned.spline_positions
-    overlays.append(
-        planned_path_overlay(render, line, planned.shortened.waypoint_positions, passage)
-    )
+    overlays.append(planned_path_overlay(render, line, method, passage))
     return overlays
 
 
@@ -211,19 +216,26 @@ class Drawing:
     shown: list[np.ndarray]
 
 
-def drawing_of(planned: PlannedScene, render: RenderConfig, *, with_raw_path: bool) -> Drawing:
+def drawing_of(
+    planned: PlannedScene,
+    render: RenderConfig,
+    *,
+    with_raw_path: bool,
+    method: str = PLANNING_METHOD,
+) -> Drawing:
     """Gathers what is drawn for a planned scene.
 
     Args:
         planned: The planned scene.
         render: Render config.
         with_raw_path: Also draw the raw search path.
+        method: The method that planned the path, which colours it.
 
     Returns:
         The paths of ``overlays_of`` and the configurations that the camera
         keeps in the picture.
     """
-    overlays = overlays_of(planned, render, with_raw_path)
+    overlays = overlays_of(planned, render, with_raw_path, method=method)
     return Drawing(overlays, shown_configurations(planned, render))
 
 
@@ -384,14 +396,30 @@ def evaluation_configs(evaluation_run: Path) -> tuple[dict[str, Any], dict[str, 
         for option in EVALUATION_CONFIGS
     }
     measured = {
-        "method": stored.get("method"),
+        # Early runs store the method only within their evaluation config.
+        "method": stored.get("method", stored["evaluation"].get("method")),
         "setting": stored.get("setting"),
         "model": stored.get("model"),
         "planner_seed": stored["evaluation"].get("planner_seed"),
     }
     if not isinstance(measured["planner_seed"], int):
         raise ReplayError(f"{evaluation_run} does not store its planner seed")
+    if measured["method"] not in METHODS:
+        raise ReplayError(f"{evaluation_run} does not store a known method: {measured['method']!r}")
     return configs, measured
+
+
+def method_of(measured: dict[str, Any] | None) -> str:
+    """The method whose colour the paths are drawn in.
+
+    Args:
+        measured: What an evaluation run measured (``evaluation_configs``), or
+            ``None`` if replay plans the paths itself.
+
+    Returns:
+        The method of the evaluation run, or RRT-Connect, which replay plans with.
+    """
+    return PLANNING_METHOD if measured is None else measured["method"]
 
 
 def evaluation_queries(
@@ -485,7 +513,7 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--class-colors",
         action="store_true",
-        help="draw the path in the colour of its homotopy class instead of the one path colour",
+        help="draw the path in the colour of its homotopy class, not in that of its method",
     )
     parser.add_argument(
         "--frames-per-second",
@@ -657,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("error: %s", err)
         return 1
 
-    return _render(args, configs, generator, run_dir, evaluated)
+    return _render(args, configs, generator, run_dir, evaluated, method_of(measured))
 
 
 def _render(
@@ -666,6 +694,7 @@ def _render(
     generator: SceneGenerator,
     run_dir: Path | None,
     evaluated: dict[int, EvaluatedQuery],
+    method: str,
 ) -> int:
     """Plans, or takes from an evaluation run, and draws every scene; returns the exit code."""
     robot, render = configs["robot"], configs["render"]
@@ -726,7 +755,7 @@ def _render(
                 )
             else:
                 _warn_if_labels_differ(scene_seed, planned)
-        drawing = drawing_of(planned, render, with_raw_path=args.raw_path)
+        drawing = drawing_of(planned, render, with_raw_path=args.raw_path, method=method)
         overlays = drawing.overlays
         with SceneRenderer(robot, scene, render, REPO_ROOT) as renderer:
             renderer.frame(drawing.shown, overlays)

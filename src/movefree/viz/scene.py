@@ -13,9 +13,10 @@ is not part of the model is appended to such a scene by ``SceneRenderer.decorate
 * the ghost, by ``mujoco.mjv_addGeoms`` from a second ``MjData`` that holds the
   goal configuration, recoloured to one see-through tint;
 * a path, as capsules between neighbouring tool positions
-  (``mujoco.mjv_connector``) and a sphere per waypoint (``mujoco.mjv_initGeom``);
-* the direction of a path: a ring around its start, a filled marker at its
-  goal and an arrow on it;
+  (``mujoco.mjv_connector``), in the colour of the method that planned it and
+  without waypoint markers;
+* the direction of a path: a ring around its start and a filled marker at its
+  goal (``mujoco.mjv_initGeom``);
 * lines along the edges of the box that the camera sees, which show its depth.
 
 The ghost is see-through, so an edge of the box behind it would shine through
@@ -44,7 +45,7 @@ import mujoco
 import numpy as np
 
 from movefree.bench.homotopy import Passage
-from movefree.config import RenderConfig, RobotConfig, hex_to_rgb
+from movefree.config import METHODS, RenderConfig, RobotConfig, hex_to_rgb
 from movefree.robots import RobotModel
 from movefree.scenes import (
     FLOOR_GEOM_NAME,
@@ -77,8 +78,8 @@ _SPACE = 3
 _LINE_ENDS = 2
 # Straight pieces that the ring at the start of a path is made of.
 _RING_SEGMENTS = 32
-# Geoms of the direction marks: the ring, the marker at the goal and the arrow.
-_MARK_GEOMS = _RING_SEGMENTS + 2
+# Geoms of the direction marks: the ring and the marker at the goal.
+_MARK_GEOMS = _RING_SEGMENTS + 1
 # The corners of a box, as signs along its three axes.
 _CORNERS = np.array(list(itertools.product((-1.0, 1.0), repeat=_SPACE)))
 # Pairs of corners that differ along one axis: the twelve edges of a box.
@@ -112,25 +113,16 @@ class DirectionMarks:
     Attributes:
         start_ring_radius: Radius of the horizontal ring around the start [m].
         goal_marker_radius: Radius of the filled marker at the goal [m].
-        arrow_length: Length of the arrow in the middle of the path [m].
-        arrow_radius: Radius of the shaft of the arrow [m].
         color: Colour of the marks as ``#rrggbb``.
     """
 
     start_ring_radius: float
     goal_marker_radius: float
-    arrow_length: float
-    arrow_radius: float
     color: str
 
     def __post_init__(self) -> None:
         hex_to_rgb(self.color)
-        sizes = (
-            self.start_ring_radius,
-            self.goal_marker_radius,
-            self.arrow_length,
-            self.arrow_radius,
-        )
+        sizes = (self.start_ring_radius, self.goal_marker_radius)
         if not all(size > 0.0 for size in sizes):
             raise ValueError(f"the sizes of the direction marks must be positive, got {sizes}")
 
@@ -143,94 +135,89 @@ class PathOverlay:
         tool_positions: Tool positions along the path in the world frame, from
             its start to its goal, shape ``(n, 3)`` [m]. Neighbours are joined
             by straight lines, so a smooth line needs dense positions.
-        waypoints: Positions of the waypoint markers, shape ``(k, 3)`` [m];
-            ``k`` may be 0.
         color: Colour of the line as ``#rrggbb``.
         radius: Radius of the line [m].
-        waypoint_color: Colour of the waypoint markers.
-        waypoint_radius: Radius of a waypoint marker [m].
         direction: Marks of the direction of travel, or ``None`` for a line
             without them.
     """
 
     tool_positions: np.ndarray
-    waypoints: np.ndarray
     color: str
     radius: float
-    waypoint_color: str
-    waypoint_radius: float
     direction: DirectionMarks | None = None
 
     def __post_init__(self) -> None:
-        for name in ("tool_positions", "waypoints"):
-            positions = getattr(self, name)
-            if positions.ndim != _POSITIONS_NDIM or positions.shape[1] != _SPACE:
-                raise ValueError(f"{name} must have the shape (n, 3), got {positions.shape}")
-            if not np.all(np.isfinite(positions)):
-                raise ValueError(f"{name} must be finite")
+        positions = self.tool_positions
+        if positions.ndim != _POSITIONS_NDIM or positions.shape[1] != _SPACE:
+            raise ValueError(f"tool_positions must have the shape (n, 3), got {positions.shape}")
+        if not np.all(np.isfinite(positions)):
+            raise ValueError("tool_positions must be finite")
         hex_to_rgb(self.color)
-        hex_to_rgb(self.waypoint_color)
-        if not (self.radius > 0.0 and self.waypoint_radius > 0.0):
-            raise ValueError("radius and waypoint_radius must be positive")
+        if not self.radius > 0.0:
+            raise ValueError(f"radius must be positive, got {self.radius}")
 
 
-def path_color(render: RenderConfig, passage: Passage | None) -> str:
+def path_color(render: RenderConfig, method: str, passage: Passage | None) -> str:
     """Colour of a planned path.
 
     Args:
         render: Render config; its palette holds the colours and its overlay
             says whether paths are coloured by class.
+        method: The method that planned the path, one of ``METHODS``.
         passage: Homotopy label of the path, or ``None`` for a path without one.
 
     Returns:
-        The one path colour, or the colour of the label if paths are coloured
-        by class and the path has a label, as ``#rrggbb``.
+        The colour of the method, or the colour of the label if paths are
+        coloured by class and the path has a label, as ``#rrggbb``.
+
+    Raises:
+        ValueError: If the method is not one of ``METHODS``.
     """
+    if method not in METHODS:
+        raise ValueError(f"method must be one of {METHODS}, got {method!r}")
     if render.overlay.color_path_by_class and passage is not None:
         return getattr(render.palette.passages, passage.value)
-    return render.palette.path
+    return getattr(render.palette.methods, method)
 
 
 def planned_path_overlay(
     render: RenderConfig,
     tool_positions: np.ndarray,
-    waypoints: np.ndarray,
+    method: str,
     passage: Passage | None,
 ) -> PathOverlay:
-    """The overlay of a planned path: a line with waypoints and the marks of its direction.
+    """The overlay of a planned path: a line and the marks of its direction.
 
     Args:
         render: Render config.
         tool_positions: Dense tool positions along the path, from its start to
             its goal, shape ``(n, 3)`` [m].
-        waypoints: Tool positions of the waypoints of the path, its two ends
-            included, shape ``(k, 3)`` [m].
+        method: The method that planned the path, one of ``METHODS``; it
+            colours the line.
         passage: Homotopy label of the path, or ``None``; it colours the line
-            only if the render config colours paths by class.
+            instead only if the render config colours paths by class.
 
     Returns:
         The overlay.
+
+    Raises:
+        ValueError: If the method is not one of ``METHODS``.
     """
     overlay = render.overlay
     return PathOverlay(
         tool_positions=np.asarray(tool_positions, dtype=float),
-        waypoints=np.asarray(waypoints, dtype=float),
-        color=path_color(render, passage),
+        color=path_color(render, method, passage),
         radius=overlay.path_radius,
-        waypoint_color=render.palette.waypoint,
-        waypoint_radius=overlay.waypoint_radius,
         direction=DirectionMarks(
             start_ring_radius=overlay.start_ring_radius,
             goal_marker_radius=overlay.goal_marker_radius,
-            arrow_length=overlay.arrow_length,
-            arrow_radius=overlay.arrow_radius,
-            color=render.palette.waypoint,
+            color=render.palette.marks,
         ),
     )
 
 
 def raw_path_overlay(render: RenderConfig, tool_positions: np.ndarray) -> PathOverlay:
-    """The overlay of a raw search path: a thin neutral line without markers.
+    """The overlay of a raw search path: a thin neutral line without marks.
 
     Args:
         render: Render config.
@@ -241,11 +228,8 @@ def raw_path_overlay(render: RenderConfig, tool_positions: np.ndarray) -> PathOv
     """
     return PathOverlay(
         tool_positions=np.asarray(tool_positions, dtype=float),
-        waypoints=np.empty((0, _SPACE)),
         color=render.palette.raw_path,
         radius=render.overlay.raw_path_radius,
-        waypoint_color=render.palette.raw_path,
-        waypoint_radius=render.overlay.waypoint_radius,
     )
 
 
@@ -482,8 +466,6 @@ class SceneRenderer:
         for overlay in overlays:
             centers.append(overlay.tool_positions)
             radii.append(np.full(len(overlay.tool_positions), overlay.radius))
-            centers.append(overlay.waypoints)
-            radii.append(np.full(len(overlay.waypoints), overlay.waypoint_radius))
             marks = overlay.direction
             if marks is not None and len(overlay.tool_positions):
                 # The ring around the start and the marker at the goal.
@@ -714,11 +696,11 @@ class SceneRenderer:
             geom.objtype = mujoco.mjtObj.mjOBJ_UNKNOWN
 
     def _add_path(self, scene: mujoco.MjvScene, overlay: PathOverlay) -> None:
-        """Appends the line, the waypoint markers and the direction marks of a path."""
+        """Appends the line and the direction marks of a path."""
         line = _thinned(overlay.tool_positions, overlay.radius)
         marks = overlay.direction if len(line) else None
         pieces = list(zip(line[:-1], line[1:], strict=True))
-        needed = len(pieces) + len(overlay.waypoints) + (_MARK_GEOMS if marks is not None else 0)
+        needed = len(pieces) + (_MARK_GEOMS if marks is not None else 0)
         if scene.ngeom + needed > scene.maxgeom:
             raise ValueError(
                 f"the scene has no room for a path of {needed} geoms "
@@ -729,22 +711,13 @@ class SceneRenderer:
             self._add_connector(
                 scene, mujoco.mjtGeom.mjGEOM_CAPSULE, overlay.radius, start, end, color
             )
-        marker = _rgba(overlay.waypoint_color)
-        size = np.array([overlay.waypoint_radius, 0.0, 0.0])
-        for position in overlay.waypoints:
-            self._new_decoration(scene, mujoco.mjtGeom.mjGEOM_SPHERE, size, position, marker)
         if marks is not None:
-            self._add_direction_marks(scene, line, overlay.waypoints, marks, overlay.radius)
+            self._add_direction_marks(scene, line, marks, overlay.radius)
 
     def _add_direction_marks(
-        self,
-        scene: mujoco.MjvScene,
-        line: np.ndarray,
-        waypoints: np.ndarray,
-        marks: DirectionMarks,
-        radius: float,
+        self, scene: mujoco.MjvScene, line: np.ndarray, marks: DirectionMarks, radius: float
     ) -> None:
-        """Appends a ring at the start of a line, a marker at its end and an arrow between."""
+        """Appends a ring at the start of a line and a filled marker at its end."""
         color = _rgba(marks.color)
         # A horizontal ring around the start: an ellipse from every direction of view
         # but straight from the side.
@@ -756,26 +729,6 @@ class SceneRenderer:
             self._add_connector(scene, mujoco.mjtGeom.mjGEOM_CAPSULE, radius, start, end, color)
         size = np.array([marks.goal_marker_radius, 0.0, 0.0])
         self._new_decoration(scene, mujoco.mjtGeom.mjGEOM_SPHERE, size, line[-1], color)
-        # The arrow lies on the line and points toward the goal: in the middle of the
-        # longest stretch between two waypoint markers, where it is not mistaken for one.
-        along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
-        marked = sorted(
-            {0.0, float(along[-1])}
-            | {
-                float(along[np.argmin(np.linalg.norm(line - waypoint, axis=1))])
-                for waypoint in waypoints
-            }
-        )
-        longest = int(np.argmax(np.diff(marked)))
-        middle = (marked[longest] + marked[longest + 1]) / 2.0
-        half = min(marks.arrow_length, marked[longest + 1] - marked[longest]) / 2.0
-        tail, tip = (
-            np.array([np.interp(distance, along, line[:, axis]) for axis in range(_SPACE)])
-            for distance in (middle - half, middle + half)
-        )
-        self._add_connector(
-            scene, mujoco.mjtGeom.mjGEOM_ARROW, marks.arrow_radius, tail, tip, color
-        )
 
     def _add_connector(
         self,
@@ -786,7 +739,7 @@ class SceneRenderer:
         end: np.ndarray,
         rgba: np.ndarray,
     ) -> mujoco.MjvGeom:
-        """Appends a capsule or an arrow from one point to another."""
+        """Appends a geom from one point to another, such as a capsule."""
         geom = self._new_decoration(scene, geom_type, _NO_SIZE, _ORIGIN, rgba)
         # Sets the size and the pose of the geom between the two points.
         mujoco.mjv_connector(geom, geom_type, radius, start, end)

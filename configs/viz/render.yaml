@@ -1,8 +1,8 @@
 # Rendering of scenes and motions: scripts/replay.py and movefree.viz.
 # Schema: movefree.config.RenderConfig. Units: rad, m, s; colours as "#rrggbb".
-# Everything that decides the look of a rendered scene is in this file: a dark
-# scene with a muted blue-grey floor, in which the box and the path are the
-# only saturated colours.
+# Everything that decides the look of a rendered scene is in this file, the look
+# of the README media: a dark scene with a muted blue-grey floor, a neutral grey
+# box with light edges, and the path as a line in the colour of its method.
 
 image:
   # 16:9, the format of the README pictures.
@@ -55,23 +55,29 @@ palette:
   # Two close, muted blue-grey tones.
   floor: "#55667a"
   floor_alternate: "#4a5a6d"
-  # The box: a muted coral. Opaque, so that it hides what is behind it.
-  obstacle: "#e0766b"
+  # The box: a neutral grey, so that only the paths carry colour. Opaque, so that
+  # it hides what is behind it.
+  obstacle: "#9aa3ad"
   obstacle_opacity: 1.0
-  # A lighter coral along the edges of the box that the camera sees, which shows
-  # its depth.
-  obstacle_edge: "#f3aaa1"
+  # Light lines along the edges of the box that the camera sees, which show its
+  # depth.
+  obstacle_edge: "#f2f5f8"
   # The robot at the goal configuration: one light tint, see-through. The robot
   # at the start keeps the colours of its model.
   ghost: "#e4edfb"
   ghost_opacity: 0.34
-  # A planned path: one pastel green for every homotopy class, clearly lighter
-  # than the coral of the box. Its markers are a deeper green of the same family.
-  path: "#8fe3a0"
-  waypoint: "#55cc85"
+  # A planned path in the colour of its method, as in the README and the result
+  # figures. It has no waypoint markers: the 16 waypoints of the learned methods
+  # are a fixed output format, not a measure of the path.
+  methods:
+    rrt_connect: "#257de0"
+    il: "#f47230"
+    il_hybrid: "#00b894"
+  # The ring at the start of a path and the filled marker at its goal.
+  marks: "#e6e9ef"
   raw_path: "#8a96a8"
   # Only with overlay.color_path_by_class: the path in the colour of its
-  # homotopy label. The four colours pass the checks for neighbours in this
+  # homotopy label, instead of the colour of its method. The four colours pass the checks for neighbours in this
   # order on a dark surface (lightness band, chroma, separation under simulated
   # protanopia and deuteranopia, separation in normal vision).
   passages:
@@ -96,15 +102,12 @@ overlay:
   # A path and its marks glow in their own colour, so that they do not go dark
   # where a shadow falls on them.
   emission: 0.3
-  path_radius: 0.006
+  path_radius: 0.007
   raw_path_radius: 0.0025
-  waypoint_radius: 0.02
-  # The direction of motion: a ring around the start of the path, a filled
-  # marker at its goal, and an arrow in the longest stretch between two waypoints.
-  start_ring_radius: 0.06
-  goal_marker_radius: 0.026
-  arrow_length: 0.16
-  arrow_radius: 0.016
+  # The direction of motion: a ring around the start of the path and a filled
+  # marker at its goal.
+  start_ring_radius: 0.05
+  goal_marker_radius: 0.024
   obstacle_edge_radius: 0.0035
 
 # A timed trajectory is played in real time. A path without one (its

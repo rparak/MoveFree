@@ -11,7 +11,7 @@ from typing import Any, Never
 import numpy as np
 import pytest
 
-from movefree.viz import ViewerWindowError, play_in_window
+from movefree.viz import ViewerWindowError, WindowClip, play_clips_in_window, play_in_window
 
 
 class FakeCamera:
@@ -30,6 +30,9 @@ class FakeViewer:
         self.user_scn = types.SimpleNamespace(ngeom=5)
         self.synced = 0
         self.close_after = close_after
+        # The label shown at each synced frame: the text of set_texts, or None if cleared.
+        self.label: str | None = None
+        self.labels: list[str | None] = []
 
     def __enter__(self) -> FakeViewer:
         return self
@@ -45,6 +48,13 @@ class FakeViewer:
 
     def sync(self) -> None:
         self.synced += 1
+        self.labels.append(self.label)
+
+    def set_texts(self, texts: tuple) -> None:
+        _font, _place, self.label, _second = texts
+
+    def clear_texts(self) -> None:
+        self.label = None
 
 
 class FakeRenderer:
@@ -156,4 +166,42 @@ def test_it_refuses_a_rate_or_loops_below_one(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         play_in_window(FakeRenderer(), FRAMES, None, [], frames_per_second, loops)
+    assert viewer_module["launched"] == []
+
+
+def test_clips_play_one_after_another_each_with_its_label(
+    viewer_module: dict[str, Any],
+) -> None:
+    renderer = FakeRenderer()
+    other = FRAMES[::-1][:2]
+    clips = [
+        WindowClip(FRAMES, GHOST, ("blue path",), "RRT-Connect (baseline)"),
+        WindowClip(other, None, ("green path",), "MoveFree-IL-Hybrid (CVAE)"),
+    ]
+
+    play_clips_in_window(renderer, clips, frames_per_second=20, loops=2)
+
+    viewer = viewer_module["viewer"]
+    once = ["RRT-Connect (baseline)"] * len(FRAMES) + ["MoveFree-IL-Hybrid (CVAE)"] * len(other)
+    assert viewer.labels == once + once
+    np.testing.assert_array_equal(np.array(renderer.shown), np.vstack([FRAMES, other] * 2))
+    # Each clip is drawn with its own ghost and paths.
+    decorated = [(ghost, overlays) for _, ghost, overlays, _ in renderer.decorations]
+    assert decorated[: len(FRAMES)] == [(GHOST, ("blue path",))] * len(FRAMES)
+    assert decorated[len(FRAMES) : len(FRAMES) + len(other)] == [(None, ("green path",))] * len(
+        other
+    )
+
+
+def test_a_clip_without_a_label_clears_the_text(viewer_module: dict[str, Any]) -> None:
+    clips = [WindowClip(FRAMES[:1], None, (), "labelled"), WindowClip(FRAMES[:1], None, ())]
+
+    play_clips_in_window(FakeRenderer(), clips, frames_per_second=20, loops=1)
+
+    assert viewer_module["viewer"].labels == ["labelled", None]
+
+
+def test_no_clip_is_refused(viewer_module: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="at least one clip"):
+        play_clips_in_window(FakeRenderer(), [], frames_per_second=20)
     assert viewer_module["launched"] == []
