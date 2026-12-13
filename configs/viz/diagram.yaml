@@ -1,0 +1,90 @@
+# The diagram of "How it works": training offline, and one query of MoveFree-IL-Hybrid
+# (CVAE). Drawn by scripts/make_readme_assets.py (movefree.viz.diagram) as SVG, with
+# its text in Computer Modern stored as outlines, so a browser needs no font.
+# Schema: movefree.config.DiagramConfig. Coordinates are SVG units, from the lower left;
+# the README shows the 1600 units at about 830 px, so 26 units are about 13 px.
+
+width: 1600
+height: 900
+font_size: 26
+box_font_size: 28
+title_font_size: 30
+box_height: 104
+corner_radius: 12
+line_width: 1.6
+accent_height: 7
+arrow_head: 12
+label_gap: 10
+
+# One variant per README theme; the dark one is the default. The accents are the
+# colours of the methods and of the stages of MoveFree-IL-Hybrid in the figures
+# (configs/viz/results.yaml): blue RRT-Connect, orange the CVAE, the green ramp the
+# check, the repair and the fallback (the dark ramp on the dark background).
+styles:
+  - name: dark
+    background: "#0b0f17"
+    text: "#e6e9ef"
+    muted: "#8a93a3"
+    box_face: "#121826"
+    box_edge: "#4a5263"
+    line: "#8a93a3"
+    accents: {expert: "#257de0", cvae: "#f47230", check: "#00866b", repair: "#2fb896", fallback: "#a3ead4"}
+  - name: light
+    background: "#ffffff"
+    text: "#1a1a1a"
+    muted: "#4d4d4d"
+    box_face: "#f6f7f9"
+    box_edge: "#a3a9b4"
+    line: "#4d4d4d"
+    accents: {expert: "#257de0", cvae: "#f47230", check: "#36c4a0", repair: "#008f73", fallback: "#005446"}
+
+titles:
+  - {text: "Training, offline, once", x: 40, y: 843}
+  - {text: "One query of MoveFree-IL-Hybrid (CVAE)", x: 40, y: 663}
+
+# Each box: its label (at most three words, a newline breaks a line), its center and
+# width, the accent of its top edge, or null for none, and a smaller second line in
+# the muted colour that says what the step does, or none.
+boxes:
+  - {key: expert, label: "RRT-Connect\nexpert", x: 230, y: 755, width: 300, accent: expert}
+  - {key: dataset, label: "Expert path\ndataset", x: 660, y: 755, width: 300, accent: null}
+  - {key: model, label: "CVAE\ntraining", x: 1090, y: 755, width: 300, accent: cvae}
+  - {key: candidates, label: "CVAE:\n16 candidates", x: 330, y: 520, width: 250, accent: cvae}
+  - {key: check, label: "Collision\ncheck", x: 650, y: 520, width: 230, accent: check}
+  - {key: path, label: "Shortest\nfree path", x: 990, y: 520, width: 230, accent: null}
+  - {key: timing, label: "Spline and\nTOPP-RA", x: 1330, y: 520, width: 230, accent: null}
+  - {key: repair, label: "Local repair", detail: "RRT-Connect, colliding stretch", x: 650, y: 350, width: 400, accent: repair}
+  - {key: fallback, label: "Full RRT-Connect", detail: "start to goal", x: 650, y: 180, width: 400, accent: fallback}
+
+# Each arrow: its corners from the tail to the head, and a label at a point, or none.
+# The paths of the repair and of the fallback go to the timing like the shortest free
+# candidate.
+arrows:
+  - {points: [[380, 755], [510, 755]]}
+  - {points: [[810, 755], [940, 755]]}
+  - {points: [[1090, 703], [1090, 630], [330, 630], [330, 572]], label: "trained model", label_x: 1110, label_y: 657, align: left}
+  - {points: [[20, 520], [205, 520]], label: "start, goal, box", label_x: 20, label_y: 537, align: left}
+  - {points: [[455, 520], [535, 520]]}
+  - {points: [[765, 520], [875, 520]], label: "free", label_x: 820, label_y: 537, align: center}
+  - {points: [[1105, 520], [1215, 520]]}
+  - {points: [[1445, 520], [1585, 520]], label: "timed\ntrajectory", label_x: 1515, label_y: 537, align: center}
+  - {points: [[650, 468], [650, 402]], label: "none free", label_x: 670, label_y: 425, align: left}
+  - {points: [[850, 350], [1290, 350], [1290, 468]], label: "repaired", label_x: 865, label_y: 365, align: left}
+  - {points: [[650, 298], [650, 232]], label: "failed", label_x: 670, label_y: 255, align: left}
+  - {points: [[850, 180], [1370, 180], [1370, 468]], label: "path found", label_x: 865, label_y: 195, align: left}
+  - {points: [[450, 180], [330, 180]], label: "failed", label_x: 390, label_y: 195, align: center}
+
+# The note on MoveFree-IL, beside the arrow where it ends without a candidate.
+notes:
+  - {text: "MoveFree-IL fails here", x: 230, y: 427, line: [[515, 435], [640, 435]]}
+
+# Where a query of MoveFree-IL-Hybrid ends without a path: the fallback finds none
+# within the time limit.
+ends:
+  - {text: "no path", x: 235, y: 171}
+
+# Under the query: what the planning time covers, and the post-processing shared by
+# every method.
+brackets:
+  - {start: 205, end: 1105, y: 70, text: "planning time"}
+  - {start: 1215, end: 1445, y: 70, text: "post-processing, same for all methods"}

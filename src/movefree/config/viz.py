@@ -18,6 +18,7 @@ import itertools
 import math
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from movefree.config.analysis import ExampleScenesConfig
 
@@ -740,6 +741,33 @@ class HowItWorksAssetConfig:
 
 
 @dataclass(frozen=True)
+class DiagramAssetConfig:
+    """The diagram of "How it works", drawn from its own config as SVG.
+
+    Attributes:
+        config: Its config (``DiagramConfig``), a YAML file named relative to the
+            directory of the config of the README assets.
+        styles: The variants it is drawn in, among ``PLOT_STYLES``; each must be
+            a style of its config.
+        max_kilobytes: Largest size of each SVG file [kB, 10^3 bytes].
+    """
+
+    config: str
+    styles: tuple[str, ...]
+    max_kilobytes: float
+
+    def __post_init__(self) -> None:
+        path = Path(self.config)
+        if path.is_absolute() or ".." in path.parts or path.suffix != ".yaml":
+            raise ValueError(
+                "config must name a YAML file below the directory of the README assets "
+                f"config, got {self.config!r}"
+            )
+        _check_styles(self.styles)
+        _require_positive(self, ("max_kilobytes",))
+
+
+@dataclass(frozen=True)
 class ReadmeAssetsConfig:
     """The stored runs that the assets of the README are made from.
 
@@ -752,6 +780,7 @@ class ReadmeAssetsConfig:
         path_quality: Run of the figure of the path quality; ``None`` for none.
         how_it_works: Run of the four-panel images of "How it works"; ``None`` for none.
         hero: Run of the hero animation; ``None`` for none.
+        diagram: The diagram of "How it works"; ``None`` for none.
     """
 
     survey_plots: SurveyPlotsConfig | None
@@ -762,6 +791,269 @@ class ReadmeAssetsConfig:
     path_quality: PathQualityFigureConfig | None = None
     how_it_works: HowItWorksAssetConfig | None = None
     hero: AnimationAssetConfig | None = None
+    diagram: DiagramAssetConfig | None = None
+
+
+# The accents a box of the diagram of "How it works" can carry.
+DIAGRAM_ACCENTS = ("expert", "cvae", "check", "repair", "fallback")
+_ALIGNMENTS = ("left", "center", "right")
+
+
+@dataclass(frozen=True)
+class DiagramAccents:
+    """The accent colours of the diagram: the methods and the stages of MoveFree-IL-Hybrid.
+
+    Attributes:
+        expert: Colour of RRT-Connect, the expert.
+        cvae: Colour of the CVAE.
+        check: Colour of the collision check of the candidates.
+        repair: Colour of the local repair.
+        fallback: Colour of the fallback to full RRT-Connect.
+    """
+
+    expert: str
+    cvae: str
+    check: str
+    repair: str
+    fallback: str
+
+    def __post_init__(self) -> None:
+        _require_colors(self, DIAGRAM_ACCENTS)
+
+
+@dataclass(frozen=True)
+class DiagramStyle:
+    """One colour variant of the diagram, for one theme of the README.
+
+    Attributes:
+        name: The variant, among ``PLOT_STYLES``.
+        background: Colour of the background.
+        text: Colour of the text of the boxes and the titles.
+        muted: Colour of the labels of the arrows, the note and the brackets.
+        box_face: Colour of the inside of a box.
+        box_edge: Colour of the outline of a box.
+        line: Colour of the arrows and the brackets.
+        accents: The accent colours.
+    """
+
+    name: str
+    background: str
+    text: str
+    muted: str
+    box_face: str
+    box_edge: str
+    line: str
+    accents: DiagramAccents
+
+    def __post_init__(self) -> None:
+        if self.name not in PLOT_STYLES:
+            raise ValueError(f"name must be one of {PLOT_STYLES}, got {self.name!r}")
+        _require_colors(self, ("background", "text", "muted", "box_face", "box_edge", "line"))
+
+
+@dataclass(frozen=True)
+class DiagramText:
+    """A line of text of the diagram, left-aligned at a point.
+
+    Attributes:
+        text: The text.
+        x: Left end of the text [SVG units].
+        y: Baseline of the text [SVG units, from the bottom].
+    """
+
+    text: str
+    x: float
+    y: float
+
+    def __post_init__(self) -> None:
+        if not self.text.strip():
+            raise ValueError("a text must not be empty")
+
+
+@dataclass(frozen=True)
+class DiagramBox:
+    """A box of the diagram.
+
+    Attributes:
+        key: Name of the box, unique in the diagram.
+        label: Its label; a newline breaks a line.
+        x: Its centre, horizontally [SVG units].
+        y: Its centre, vertically [SVG units, from the bottom].
+        width: Its width [SVG units].
+        accent: The accent of its top edge, among ``DIAGRAM_ACCENTS``, or
+            ``None`` for none.
+        detail: A second, smaller line under the label in the muted colour, or
+            ``None`` for none.
+    """
+
+    key: str
+    label: str
+    x: float
+    y: float
+    width: float
+    accent: str | None
+    detail: str | None = None
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.key):
+            raise ValueError(f"key must be a name, got {self.key!r}")
+        if not self.label.strip():
+            raise ValueError(f"the box {self.key!r} needs a label")
+        _require_positive(self, ("width",))
+        if self.detail is not None and not self.detail.strip():
+            raise ValueError(f"the detail of the box {self.key!r} must not be empty")
+        if self.accent is not None and self.accent not in DIAGRAM_ACCENTS:
+            raise ValueError(
+                f"accent must be one of {DIAGRAM_ACCENTS} or null, got {self.accent!r}"
+            )
+
+
+@dataclass(frozen=True)
+class DiagramArrow:
+    """An arrow of the diagram, a polyline from its tail to its head.
+
+    Attributes:
+        points: Its corners from the tail to the head [SVG units].
+        label: Its label, or ``None`` for none.
+        label_x: Where the label is anchored, horizontally [SVG units].
+        label_y: Baseline of the label [SVG units].
+        align: How the label sits at its anchor: left, center or right.
+    """
+
+    points: tuple[tuple[float, float], ...]
+    label: str | None = None
+    label_x: float | None = None
+    label_y: float | None = None
+    align: str = "left"
+
+    def __post_init__(self) -> None:
+        if len(self.points) < 2:  # noqa: PLR2004 - a tail and a head
+            raise ValueError("an arrow needs at least two points")
+        if any(a == b for a, b in itertools.pairwise(self.points)):
+            raise ValueError(f"two following points of an arrow are equal: {self.points}")
+        has_label = self.label is not None
+        if has_label != (self.label_x is not None) or has_label != (self.label_y is not None):
+            raise ValueError("label, label_x and label_y must be given together, or none")
+        if has_label and not self.label.strip():
+            raise ValueError("a label of an arrow must not be empty")
+        if self.align not in _ALIGNMENTS:
+            raise ValueError(f"align must be one of {_ALIGNMENTS}, got {self.align!r}")
+
+
+@dataclass(frozen=True)
+class DiagramNote:
+    """A note of the diagram with a dashed line to what it is about.
+
+    Attributes:
+        text: The note.
+        x: Left end of the text [SVG units].
+        y: Baseline of the text [SVG units].
+        line: The two ends of the dashed line [SVG units].
+    """
+
+    text: str
+    x: float
+    y: float
+    line: tuple[tuple[float, float], tuple[float, float]]
+
+    def __post_init__(self) -> None:
+        if not self.text.strip():
+            raise ValueError("a note must not be empty")
+
+
+@dataclass(frozen=True)
+class DiagramBracket:
+    """A bracket under a stretch of the diagram, with its text below it.
+
+    Attributes:
+        start: Its left end [SVG units].
+        end: Its right end [SVG units].
+        y: Height of its line [SVG units].
+        text: The text under it, centred.
+    """
+
+    start: float
+    end: float
+    y: float
+    text: str
+
+    def __post_init__(self) -> None:
+        if not self.end > self.start:
+            raise ValueError(f"end must be right of start, got {self.start} and {self.end}")
+        if not self.text.strip():
+            raise ValueError("a bracket needs a text")
+
+
+@dataclass(frozen=True)
+class DiagramConfig:
+    """The diagram of "How it works", drawn as SVG with its text as outlines.
+
+    Attributes:
+        width: Width of the drawing [SVG units].
+        height: Height of the drawing [SVG units].
+        font_size: Size of the labels of the arrows, the details of the boxes,
+            the notes, the ends and the brackets [SVG units].
+        box_font_size: Size of the labels of the boxes [SVG units].
+        title_font_size: Size of the titles [SVG units].
+        box_height: Height of every box [SVG units].
+        corner_radius: Radius of the corners of a box [SVG units].
+        line_width: Width of the outlines, arrows and brackets [SVG units].
+        accent_height: Height of the accent bar on top of a box [SVG units].
+        arrow_head: Length of the head of an arrow [SVG units].
+        label_gap: Gap between a bracket and its text [SVG units].
+        styles: The colour variants, one per name, none twice.
+        titles: The titles of the parts of the diagram.
+        boxes: The boxes.
+        arrows: The arrows.
+        notes: The notes.
+        ends: Where a query ends without a path, each at the head of an arrow.
+        brackets: The brackets.
+    """
+
+    width: float
+    height: float
+    font_size: float
+    box_font_size: float
+    title_font_size: float
+    box_height: float
+    corner_radius: float
+    line_width: float
+    accent_height: float
+    arrow_head: float
+    label_gap: float
+    styles: tuple[DiagramStyle, ...]
+    titles: tuple[DiagramText, ...]
+    boxes: tuple[DiagramBox, ...]
+    arrows: tuple[DiagramArrow, ...]
+    notes: tuple[DiagramNote, ...]
+    ends: tuple[DiagramText, ...]
+    brackets: tuple[DiagramBracket, ...]
+
+    def __post_init__(self) -> None:
+        _require_positive(
+            self,
+            (
+                "width",
+                "height",
+                "font_size",
+                "box_font_size",
+                "title_font_size",
+                "box_height",
+                "corner_radius",
+                "line_width",
+                "accent_height",
+                "arrow_head",
+                "label_gap",
+            ),
+        )
+        names = [variant.name for variant in self.styles]
+        if not names or len(set(names)) != len(names):
+            raise ValueError(f"styles must hold at least one variant, none twice, got {names}")
+        keys = [box.key for box in self.boxes]
+        if not keys or len(set(keys)) != len(keys):
+            raise ValueError(f"boxes must hold at least one box, every key once, got {keys}")
+        if 2 * self.corner_radius > self.box_height:
+            raise ValueError("corner_radius must be at most half of box_height")
 
 
 # Name of the files of a figure: lowercase letters, digits and underscores.

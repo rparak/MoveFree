@@ -43,7 +43,12 @@ Assets today:
   or ``.jpg`` where the run wrote a JPEG), copied as it is;
 * ``hero``, if the config names a run for it: the hero animation of the
   README, MoveFree-IL-Hybrid on nine scenes at once, as a GIF made from the
-  frames of a run of ``scripts/render_hero.py``.
+  frames of a run of ``scripts/render_hero.py``;
+* ``diagram``, if the config names one: the diagram of "How it works", drawn
+  from its own config (``movefree.viz.diagram``) as SVG with its text as
+  outlines, in every style of the config (``diagram.svg`` and
+  ``diagram_dark.svg``). It comes from no run: the record names its config,
+  the SHA-256 of that file and the git commit of the code that drew it.
 
 Every animation is a GIF within the size limit of its config. A frame stores
 only the pixels that differ from the frame before; the others are
@@ -66,6 +71,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import math
@@ -80,11 +86,13 @@ import yaml
 from PIL import Image
 
 from movefree.bench.homotopy import Passage
-from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, stored_git_state
+from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, git_state, stored_git_state
 from movefree.config import (
     GIF_MAX_FRAMES_PER_SECOND,
     AnimationAssetConfig,
     ConfigError,
+    DiagramAssetConfig,
+    DiagramConfig,
     HowItWorksAssetConfig,
     MotionGifConfig,
     PathQualityFigureConfig,
@@ -94,6 +102,7 @@ from movefree.config import (
     TrainingCurvesConfig,
     load_config,
 )
+from movefree.viz.diagram import SVG, write_diagram
 from movefree.viz.how_it_works import JPEG as FOUR_PANEL_JPEG
 from movefree.viz.how_it_works import PNG as FOUR_PANEL_PNG
 from movefree.viz.plots import (
@@ -189,6 +198,8 @@ METHODS_VIDEO = "methods.mp4"
 HERO_SCRIPT = "render_hero.py"
 HERO = "hero"
 HERO_GIF = "hero.gif"
+DIAGRAM = "diagram"
+BYTES_PER_KILOBYTE = 1000
 # The folder of the frames in a run of render_hero.py or render_methods.py.
 ANIMATION_FRAMES = "frames"
 # What the record of the hero animation keeps of every panel.
@@ -967,6 +978,71 @@ def read_how_it_works(
     return files, shown, provenance
 
 
+def write_diagrams(
+    assets_config: Path,
+    assets_dir: Path,
+    diagram: DiagramAssetConfig,
+    drafts: list[Path],
+    staged: list[tuple[Path, Path]],
+) -> dict[str, Any]:
+    """Draws the diagram of "How it works" in every style beside its place in the assets.
+
+    Args:
+        assets_config: The config of the README assets; the config of the
+            diagram is named relative to its directory.
+        assets_dir: Directory of the assets.
+        diagram: Its config, the styles and the size limit.
+        drafts: Files written beside their places; the SVG files are added, so
+            that the caller removes them if anything fails.
+        staged: Every draft with its place; the SVG files are added.
+
+    Returns:
+        The record of the diagram: its files, no runs, and its config with the
+        SHA-256 of that file, the git commit of the code and the size of each file.
+
+    Raises:
+        AssetError: If its config lacks a style, or a file is over the size limit.
+        ConfigError: If its config cannot be read.
+        RunError: If the state of the code cannot be read from git.
+    """
+    path = assets_config.parent / diagram.config
+    config = load_config(path, DiagramConfig)
+    known = {variant.name for variant in config.styles}
+    missing = [style for style in diagram.styles if style not in known]
+    if missing:
+        raise AssetError(f"{path} has no colours for the styles {missing}")
+    files, sizes = [], {}
+    for style in diagram.styles:
+        name = f"{variant_stem(Path(DIAGRAM), style).name}.{SVG}"
+        draft = assets_dir / f".draft_{name}"
+        drafts.append(draft)
+        size = write_diagram(config, style, draft)
+        if size > diagram.max_kilobytes * BYTES_PER_KILOBYTE:
+            raise AssetError(
+                f"the diagram would have {size / BYTES_PER_KILOBYTE:.1f} kB in the style "
+                f"{style}, more than the {diagram.max_kilobytes:g} kB that the config allows"
+            )
+        staged.append((draft, assets_dir / name))
+        files.append(name)
+        sizes[name] = size
+    code = git_state(REPO_ROOT)
+    try:
+        shown_path = path.resolve().relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        shown_path = str(path.resolve())
+    return {
+        "files": files,
+        "runs": [],
+        "data": {
+            "config": shown_path,
+            "config_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "git_commit": code.commit,
+            "git_modified": code.modified,
+            "bytes": sizes,
+        },
+    }
+
+
 def read_training(
     runs_dir: Path, training: TrainingCurvesConfig
 ) -> tuple[list[TrainingHistory], dict[str, Any], list[dict[str, Any]]]:
@@ -1481,6 +1557,10 @@ def main(argv: list[str] | None = None) -> int:
                 record["assets"][HERO] = write_hero_animation(
                     args.runs_dir, args.assets_dir, assets.hero, drafts, staged
                 )
+            if assets.diagram is not None:
+                record["assets"][DIAGRAM] = write_diagrams(
+                    args.config, args.assets_dir, assets.diagram, drafts, staged
+                )
             # The record of the assets before any asset is replaced: a number that it
             # cannot hold stops the script here.
             record_draft.write_text(
@@ -1555,6 +1635,10 @@ def main(argv: list[str] | None = None) -> int:
                 *(args.assets_dir / f"{METHODS_STILL}{suffix}" for suffix in STILL_SUFFIXES),
                 args.assets_dir / METHODS_VIDEO,
                 args.assets_dir / HERO_GIF,
+                *(
+                    variant_stem(args.assets_dir / DIAGRAM, style).with_suffix(f".{SVG}")
+                    for style in STYLES
+                ),
             ]
             for file in stale:
                 if file.name not in kept and file.is_file():
@@ -1565,7 +1649,7 @@ def main(argv: list[str] | None = None) -> int:
             for draft in drafts:
                 draft.unlink(missing_ok=True)
     # A number that JSON cannot hold (NaN) is a ValueError.
-    except (AssetError, ConfigError, OSError, PlotStyleError, ValueError) as err:
+    except (AssetError, ConfigError, OSError, PlotStyleError, RunError, ValueError) as err:
         logger.error("error: %s", err)
         return 1
     logger.info("wrote %s", provenance_file)

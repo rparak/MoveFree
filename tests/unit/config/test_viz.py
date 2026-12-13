@@ -15,6 +15,8 @@ from movefree.config import (
     CURVE_COLUMNS,
     AnimationAssetConfig,
     ConfigError,
+    DiagramAssetConfig,
+    DiagramConfig,
     FourPanelImage,
     FourPanelLook,
     HeroConfig,
@@ -882,3 +884,101 @@ def test_gif_of_the_hero_names_its_run_and_its_size_limit() -> None:
 def test_gif_of_the_hero_refuses_values_it_cannot_write(changes: dict, message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         from_dict(AnimationAssetConfig, hero_asset(**changes))
+
+
+def diagram_data(repo_root: Path) -> dict:
+    """The data of the shipped diagram config."""
+    return yaml.safe_load((repo_root / "configs" / "viz" / "diagram.yaml").read_text("utf-8"))
+
+
+def test_shipped_diagram_config_is_valid(repo_root: Path) -> None:
+    config = load_config(repo_root / "configs" / "viz" / "diagram.yaml", DiagramConfig)
+    assert [style.name for style in config.styles] == ["dark", "light"]
+    assert len(config.boxes) == 9  # noqa: PLR2004 - the approved mock-up
+    # At most three words on a box; its detail says what the step does.
+    assert all(len(box.label.split()) <= 3 for box in config.boxes)  # noqa: PLR2004
+    details = {box.key: box.detail for box in config.boxes if box.detail is not None}
+    assert details == {
+        "repair": "RRT-Connect, colliding stretch",
+        "fallback": "start to goal",
+    }
+    assert [end.text for end in config.ends] == ["no path"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda data: data["boxes"].append(dict(data["boxes"][0])), "every key once"),
+        (lambda data: data["boxes"][0].update(accent="purple"), "accent must be one of"),
+        (lambda data: data["boxes"][0].update(label=" "), "needs a label"),
+        (lambda data: data["boxes"][0].update(width=0), "width must be positive"),
+        (lambda data: data["arrows"][0].update(points=[[1, 2]]), "at least two points"),
+        (lambda data: data["arrows"][0].update(points=[[1, 2], [1, 2]]), "are equal"),
+        (lambda data: data["arrows"][0].update(label="x"), "given together"),
+        (lambda data: data["arrows"][2].update(align="top"), "align must be one of"),
+        (lambda data: data["brackets"][0].update(end=100), "end must be right of start"),
+        (lambda data: data.update(corner_radius=60), "at most half of box_height"),
+        (lambda data: data.update(font_size=0), "font_size must be positive"),
+        (lambda data: data["styles"][1].update(name="dark"), "none twice"),
+        (lambda data: data["styles"][0].update(name="sepia"), "name must be one of"),
+        (lambda data: data["styles"][0]["accents"].update(cvae="orange"), "cvae"),
+        (lambda data: data["notes"][0].update(text=""), "must not be empty"),
+        (lambda data: data["styles"][0].update(background="black"), "background"),
+        (lambda data: data["styles"][1].update(line="#12345"), "line"),
+        (lambda data: data["titles"][0].update(text=" "), "a text must not be empty"),
+        (lambda data: data["boxes"][0].update(key="Model 1"), "key must be a name"),
+        (lambda data: data["boxes"][0].update(detail=" "), "detail of the box"),
+        (lambda data: data["ends"][0].update(text=""), "a text must not be empty"),
+        (
+            lambda data: data["arrows"][2].update(label=" "),
+            "a label of an arrow must not be empty",
+        ),
+        (
+            lambda data: data["arrows"][2].pop("label_y"),
+            "given together",
+        ),
+        (lambda data: data["brackets"][0].update(text=""), "a bracket needs a text"),
+        (lambda data: data.update(styles=[]), "at least one variant"),
+        (lambda data: data.update(boxes=[]), "at least one box"),
+        *(
+            (lambda data, name=name: data.update({name: 0}), f"{name} must be positive")
+            for name in (
+                "width",
+                "height",
+                "font_size",
+                "box_font_size",
+                "title_font_size",
+                "box_height",
+                "corner_radius",
+                "line_width",
+                "accent_height",
+                "arrow_head",
+                "label_gap",
+            )
+        ),
+    ],
+)
+def test_invalid_diagram_config_is_rejected(
+    repo_root: Path, change: Callable[[dict], None], message: str
+) -> None:
+    data = diagram_data(repo_root)
+    change(data)
+    with pytest.raises(ConfigError, match=message):
+        from_dict(DiagramConfig, data)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"config": "/etc/diagram.yaml"}, "below the directory"),
+        ({"config": "../diagram.yaml"}, "below the directory"),
+        ({"config": "diagram.json"}, "below the directory"),
+        ({"styles": ["light", "light"]}, "styles"),
+        ({"styles": ["sepia"]}, "styles"),
+        ({"max_kilobytes": 0}, "max_kilobytes must be positive"),
+    ],
+)
+def test_invalid_diagram_of_the_readme_is_rejected(changes: dict, message: str) -> None:
+    data = {"config": "diagram.yaml", "styles": ["light", "dark"], "max_kilobytes": 60} | changes
+    with pytest.raises(ConfigError, match=message):
+        from_dict(DiagramAssetConfig, data)

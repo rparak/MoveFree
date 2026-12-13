@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,7 @@ from movefree.config import CollisionConfig, ReleaseConfig, RenderConfig, RobotC
 from movefree.learning import TrainedRunError
 from movefree.planning import PlanResult, PlanStatus, build_planning_scene
 from movefree.scenes import Obstacle, SceneGenerationError
+from movefree.setup import Setup
 from movefree.viz import ViewerWindowError
 
 # A scene of the final test that every method solves with the published model.
@@ -99,11 +101,11 @@ def test_the_own_scene_is_planned_with_a_note_on_the_training_scenes(
 
 
 def test_the_own_scene_is_valid_and_its_direct_motion_is_blocked(
-    example: ModuleType, ur5e: RobotConfig
+    example: ModuleType, ur5e: RobotConfig, repo_root: Path
 ) -> None:
-    collision = load_config(example.ROOT / "configs/collision/checker.yaml", CollisionConfig)
+    collision = load_config(repo_root / "configs/collision/checker.yaml", CollisionConfig)
     scene = example.OWN_SCENE
-    checked = build_planning_scene(ur5e, collision, scene.obstacles, example.ROOT)
+    checked = build_planning_scene(ur5e, collision, scene.obstacles, repo_root)
     q_start, q_goal = np.array(scene.q_start), np.array(scene.q_goal)
     assert checked.checker.is_free(q_start)
     assert checked.checker.is_free(q_goal)
@@ -160,6 +162,7 @@ def test_replay_plays_the_timed_motion_of_the_result(
 def test_the_image_shows_the_scene_without_a_display(
     example: ModuleType,
     offscreen_rendering: None,
+    repo_root: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -167,7 +170,7 @@ def test_the_image_shows_the_scene_without_a_display(
 
     run(example, capsys, "--seed", SCENE_SEED, "--method", "rrt-connect", "--image", str(image))
 
-    render = load_config(example.ROOT / "configs/viz/render.yaml", RenderConfig)
+    render = load_config(repo_root / "configs/viz/render.yaml", RenderConfig)
     with Image.open(image) as saved:
         assert saved.format == "PNG"
         assert saved.size == (render.image.width, render.image.height)
@@ -197,7 +200,7 @@ class NoPath:
 def test_a_result_without_a_path_is_not_shown(
     example: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(example, "RRTConnectPlanner", NoPath)
+    monkeypatch.setattr(Setup, "planner", lambda self, method, training_run: NoPath())
 
     with pytest.raises(SystemExit, match="^error: RRT-Connect \\(baseline\\) found no path"):
         example.main(["--method", "rrt-connect", "--image", str(tmp_path / "scene.png")])
@@ -230,10 +233,10 @@ def test_a_missing_model_ends_with_a_one_line_error(example: ModuleType, tmp_pat
 def test_a_missing_released_model_ends_with_how_to_fetch_it(
     example: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def missing(*arguments: object) -> None:
+    def missing(*arguments: object, training_run: Path | None) -> None:
         raise TrainedRunError("runs/released is not a finished run: metrics.json is missing")
 
-    monkeypatch.setattr(example, "load_il_planner", missing)
+    monkeypatch.setattr(Setup, "planner", missing)
 
     with pytest.raises(SystemExit) as released:
         example.main(["--method", "il"])
@@ -288,9 +291,30 @@ def test_a_scene_or_robot_that_cannot_be_made_ends_in_one_line(
     def fail(*arguments: object) -> None:
         raise error
 
-    monkeypatch.setattr(example, "SceneGenerator", fail)
+    # The scene generator, which also reads the robot model.
+    monkeypatch.setattr(Setup, "random_scene", fail)
 
     with pytest.raises(SystemExit) as refused:
         example.main(["--seed", "7", "--method", "rrt-connect"])
 
     assert str(refused.value) == f"error: {error}"
+
+
+def test_a_relative_training_run_is_read_from_the_repository_root_not_the_cwd(
+    example: ModuleType,
+    example_run: SimpleNamespace,
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    relative = Path(os.path.relpath(example_run.training_run, repo_root))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    lines = run(
+        example, capsys, "--seed", SCENE_SEED, "--method", "il", "--training-run", str(relative)
+    )
+
+    assert len(rows(lines)) == 1

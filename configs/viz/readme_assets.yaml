@@ -86,3 +86,10 @@ path_quality:
     - {table: ood_size_yaw, title: OOD size and yaw}
     - {table: ood_place, title: OOD place}
   styles: [dark]
+
+# The diagram of "How it works", drawn from configs/viz/diagram.yaml (no run): the
+# README shows it through <picture>, dark by default; docs/SPEC.md shows the dark one.
+diagram:
+  config: diagram.yaml
+  styles: [light, dark]
+  max_kilobytes: 60

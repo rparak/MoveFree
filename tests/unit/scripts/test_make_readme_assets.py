@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -1766,3 +1768,149 @@ def test_animation_over_its_limit_also_when_reduced_leaves_the_assets_as_they_ar
     assert script.main(with_assets(arguments, methods=methods_asset(max_megabytes=1e-4))) == 1
 
     assert {path.name: path.read_bytes() for path in assets_dir.iterdir()} == before
+
+
+def with_diagram(arguments: list[str], repo_root: Path, **changes: object) -> list[str]:
+    """The arguments with the shipped diagram config beside the assets config."""
+    config = Path(arguments[arguments.index("--config") + 1])
+    shutil.copyfile(repo_root / "configs" / "viz" / "diagram.yaml", config.parent / "diagram.yaml")
+    diagram = {"config": "diagram.yaml", "styles": ["light", "dark"], "max_kilobytes": 60}
+    return with_assets(arguments, diagram=diagram | changes)
+
+
+def test_diagram_is_drawn_in_both_styles_and_says_what_it_came_from(
+    script: ModuleType, arguments: list[str], tmp_path: Path, repo_root: Path
+) -> None:
+    assert script.main(with_diagram(arguments, repo_root)) == 0
+    assets_dir = tmp_path / "assets"
+    light = (assets_dir / "diagram.svg").read_bytes()
+    dark = (assets_dir / "diagram_dark.svg").read_bytes()
+    assert b"#ffffff" in light
+    assert b"#0b0f17" in dark
+    assert b"<text" not in dark
+    record = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    entry = record["diagram"]
+    assert entry["files"] == ["diagram.svg", "diagram_dark.svg"]
+    assert entry["runs"] == []
+    data = entry["data"]
+    config = tmp_path / "diagram.yaml"
+    assert data["config"] == str(config)
+    assert data["config_sha256"] == hashlib.sha256(config.read_bytes()).hexdigest()
+    assert re.fullmatch(r"[0-9a-f]{40}", data["git_commit"])
+    assert isinstance(data["git_modified"], bool)
+    assert data["bytes"] == {"diagram.svg": len(light), "diagram_dark.svg": len(dark)}
+    # Drawn again, the diagram is the same file.
+    assert script.main(arguments) == 0
+    assert (assets_dir / "diagram_dark.svg").read_bytes() == dark
+
+
+def test_diagram_in_one_style_removes_the_other(
+    script: ModuleType, arguments: list[str], tmp_path: Path, repo_root: Path
+) -> None:
+    assert script.main(with_diagram(arguments, repo_root)) == 0
+    assert script.main(with_diagram(arguments, repo_root, styles=["dark"])) == 0
+    assets_dir = tmp_path / "assets"
+    assert not (assets_dir / "diagram.svg").exists()
+    assert (assets_dir / "diagram_dark.svg").is_file()
+
+
+def test_diagram_that_the_config_no_longer_asks_for_is_removed(
+    script: ModuleType, arguments: list[str], tmp_path: Path, repo_root: Path
+) -> None:
+    assert script.main(with_diagram(arguments, repo_root)) == 0
+    assert script.main(with_assets(arguments, diagram=None)) == 0
+    assets_dir = tmp_path / "assets"
+    assert not list(assets_dir.glob("diagram*"))
+    record = json.loads((assets_dir / "assets.json").read_text(encoding="utf-8"))["assets"]
+    assert "diagram" not in record
+
+
+def test_diagram_over_its_size_limit_leaves_the_assets_as_they_are(
+    script: ModuleType, arguments: list[str], tmp_path: Path, repo_root: Path
+) -> None:
+    assert script.main(with_diagram(arguments, repo_root)) == 0
+    assets_dir = tmp_path / "assets"
+    before = {file.name: file.read_bytes() for file in assets_dir.iterdir()}
+    limited = with_diagram(arguments, repo_root, max_kilobytes=10)
+    # A box colour of each style changed, so that a diagram that replaced the one there
+    # would differ from it in either style.
+    config = tmp_path / "diagram.yaml"
+    text = config.read_text(encoding="utf-8")
+    for old, new in (("#121826", "#121827"), ("#f6f7f9", "#f6f7f8")):
+        assert old in text
+        text = text.replace(old, new)
+    config.write_text(text, encoding="utf-8")
+
+    assert script.main(limited) == 1
+    assert {file.name: file.read_bytes() for file in assets_dir.iterdir()} == before
+
+
+def test_code_state_that_cannot_be_read_ends_in_one_line_and_writes_no_diagram(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    repo_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def no_git(root: Path) -> None:
+        raise script.RunError("git is not available")
+
+    monkeypatch.setattr(script, "git_state", no_git)
+
+    assert script.main(with_diagram(arguments, repo_root)) == 1
+    assert "error: git is not available" in caplog.text
+    assert not list((tmp_path / "assets").glob("diagram*"))
+
+
+def test_diagram_config_in_the_repository_is_recorded_relative_to_it(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    repo_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    arguments = with_diagram(arguments, repo_root)
+    monkeypatch.setattr(script, "REPO_ROOT", tmp_path)
+    state = script.git_state(repo_root)
+    monkeypatch.setattr(script, "git_state", lambda root: state)
+
+    assert script.main(arguments) == 0
+
+    record = json.loads((tmp_path / "assets" / "assets.json").read_text(encoding="utf-8"))
+    assert record["assets"]["diagram"]["data"]["config"] == "diagram.yaml"
+
+
+def test_diagram_config_outside_the_repository_is_recorded_as_an_absolute_path(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    repo_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    arguments = with_diagram(arguments, repo_root)
+    config = Path(arguments[arguments.index("--config") + 1])
+    monkeypatch.chdir(tmp_path)
+    arguments[arguments.index("--config") + 1] = config.name
+
+    assert script.main(arguments) == 0
+
+    record = json.loads((tmp_path / "assets" / "assets.json").read_text(encoding="utf-8"))
+    assert record["assets"]["diagram"]["data"]["config"] == str(tmp_path.resolve() / "diagram.yaml")
+
+
+def test_diagram_style_that_its_config_lacks_is_an_error(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    repo_root: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    arguments = with_diagram(arguments, repo_root)
+    config = tmp_path / "diagram.yaml"
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["styles"] = [style for style in data["styles"] if style["name"] == "dark"]
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert script.main(arguments) == 1
+    assert "has no colours for the styles ['light']" in caplog.text
+    assert not list((tmp_path / "assets").glob("diagram*"))
