@@ -1860,7 +1860,8 @@ def test_code_state_that_cannot_be_read_ends_in_one_line_and_writes_no_diagram(
 
     assert script.main(with_diagram(arguments, repo_root)) == 1
     assert "error: git is not available" in caplog.text
-    assert not list((tmp_path / "assets").glob("diagram*"))
+    # Nothing is written: the state is read before the folder of the assets is made.
+    assert not (tmp_path / "assets").exists()
 
 
 def test_diagram_config_in_the_repository_is_recorded_relative_to_it(
@@ -1914,3 +1915,32 @@ def test_diagram_style_that_its_config_lacks_is_an_error(
     assert script.main(arguments) == 1
     assert "has no colours for the styles ['light']" in caplog.text
     assert not list((tmp_path / "assets").glob("diagram*"))
+
+
+def test_code_state_of_the_diagram_is_read_before_any_asset_is_written(
+    script: ModuleType,
+    arguments: list[str],
+    tmp_path: Path,
+    repo_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The animation is drafted before every other asset, the diagram after them all.
+    write_frames_run(tmp_path / "runs")
+    arguments = with_motion(with_diagram(arguments, repo_root))
+    assets_dir = tmp_path / "assets"
+    real = script.git_state
+    seen = []
+
+    def state(root: Path) -> object:
+        # The drafts of the assets would make a clean work tree look modified.
+        seen.append(
+            sorted(file.name for file in assets_dir.glob("*")) if assets_dir.exists() else []
+        )
+        return real(root)
+
+    monkeypatch.setattr(script, "git_state", state)
+
+    assert script.main(arguments) == 0
+
+    assert seen == [[]]
+    assert {"motion.gif", "diagram.svg"} <= {file.name for file in assets_dir.iterdir()}

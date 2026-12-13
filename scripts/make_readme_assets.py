@@ -48,7 +48,8 @@ Assets today:
   from its own config (``movefree.viz.diagram``) as SVG with its text as
   outlines, in every style of the config (``diagram.svg`` and
   ``diagram_dark.svg``). It comes from no run: the record names its config,
-  the SHA-256 of that file and the git commit of the code that drew it.
+  the SHA-256 of that file, the git commit of the code that drew it and
+  whether the work tree differed from that commit when the script started.
 
 Every animation is a GIF within the size limit of its config. A frame stores
 only the pixels that differ from the frame before; the others are
@@ -86,7 +87,14 @@ import yaml
 from PIL import Image
 
 from movefree.bench.homotopy import Passage
-from movefree.bench.runs import CONFIG_FILE, METRICS_FILE, RunError, git_state, stored_git_state
+from movefree.bench.runs import (
+    CONFIG_FILE,
+    METRICS_FILE,
+    GitState,
+    RunError,
+    git_state,
+    stored_git_state,
+)
 from movefree.config import (
     GIF_MAX_FRAMES_PER_SECOND,
     AnimationAssetConfig,
@@ -982,6 +990,7 @@ def write_diagrams(
     assets_config: Path,
     assets_dir: Path,
     diagram: DiagramAssetConfig,
+    code: GitState,
     drafts: list[Path],
     staged: list[tuple[Path, Path]],
 ) -> dict[str, Any]:
@@ -992,6 +1001,8 @@ def write_diagrams(
             diagram is named relative to its directory.
         assets_dir: Directory of the assets.
         diagram: Its config, the styles and the size limit.
+        code: The state of the code that draws it, read before the script
+            wrote any file, so that its own drafts do not count as changes.
         drafts: Files written beside their places; the SVG files are added, so
             that the caller removes them if anything fails.
         staged: Every draft with its place; the SVG files are added.
@@ -1003,7 +1014,6 @@ def write_diagrams(
     Raises:
         AssetError: If its config lacks a style, or a file is over the size limit.
         ConfigError: If its config cannot be read.
-        RunError: If the state of the code cannot be read from git.
     """
     path = assets_config.parent / diagram.config
     config = load_config(path, DiagramConfig)
@@ -1025,7 +1035,6 @@ def write_diagrams(
         staged.append((draft, assets_dir / name))
         files.append(name)
         sizes[name] = size
-    code = git_state(REPO_ROOT)
     try:
         shown_path = path.resolve().relative_to(REPO_ROOT).as_posix()
     except ValueError:
@@ -1425,6 +1434,9 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         assets = load_config(args.config, ReadmeAssetsConfig)
+        # The code that draws the diagram, before any file is written: the drafts of the
+        # assets would count as changes of the work tree.
+        code: GitState | None = None if assets.diagram is None else git_state(REPO_ROOT)
         palette = load_config(args.render, RenderConfig).plots
         shares, classes, sources = [], [], []
         surveys = assets.survey_plots
@@ -1558,8 +1570,10 @@ def main(argv: list[str] | None = None) -> int:
                     args.runs_dir, args.assets_dir, assets.hero, drafts, staged
                 )
             if assets.diagram is not None:
+                if code is None:
+                    raise AssetError("the state of the code was not read before the diagram")
                 record["assets"][DIAGRAM] = write_diagrams(
-                    args.config, args.assets_dir, assets.diagram, drafts, staged
+                    args.config, args.assets_dir, assets.diagram, code, drafts, staged
                 )
             # The record of the assets before any asset is replaced: a number that it
             # cannot hold stops the script here.
