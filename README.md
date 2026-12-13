@@ -83,7 +83,7 @@ result = planner.plan(scene.q_start, scene.q_goal, scene, time_limit, seed=0)
 print(result.status.value, f"{result.planning_time * 1e3:.0f} ms", f"{result.duration:.2f} s")
 ```
 
-It prints the status, the planning time and the duration of the timed trajectory, for example `success 21 ms 1.45 s`. [examples/plan_scene.py](examples/plan_scene.py) goes on from here: each method, a scene of your own, and the motion replayed in the MuJoCo viewer.
+It prints the status, the planning time and the duration of the timed trajectory, for example `success 21 ms 1.45 s`. The first query of a process includes warm-up, which the benchmark leaves out (median 17.4 ms). [examples/plan_scene.py](examples/plan_scene.py) goes on from here: each method, a scene of your own, and the motion replayed in the MuJoCo viewer.
 
 MoveFree needs Python 3.11 or newer on macOS (Apple Silicon) or Linux. Windows is untested. `toppra` 0.6.3 is built from source and needs a C compiler (on macOS: `xcode-select --install`). The viewer runs under `mjpython` on macOS. More in [CONTRIBUTING.md](CONTRIBUTING.md).
 
