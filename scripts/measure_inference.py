@@ -1,8 +1,8 @@
 """Times the inference of a trained model on the CPU and on a GPU.
 
-``docs/PROJECT.md`` asks for the inference of IL to be reported on the CPU and
-on the GPU apart; IL-Hybrid is reported on the CPU, the hardware of
-RRT-Connect. This script asks a model for the N candidates of a learned
+``docs/SPEC.md``, "Evaluation protocol", asks for the inference of MoveFree-IL to be
+reported on the CPU and on the GPU apart; MoveFree-IL-Hybrid is reported on the
+CPU, the hardware of RRT-Connect. This script asks a model for the N candidates of a learned
 setting of an evaluation config, for every scene of that config, once on each
 device of the timing config, and measures the wall-clock time of each call:
 the forward pass of the model with its random numbers. It is the time of the
@@ -12,7 +12,7 @@ setting as in ``scripts/evaluate.py``, so the candidates are those of the
 benchmark; the largest difference between the candidates of a GPU and of the
 CPU is reported too, since float32 on a GPU need not give the same bits.
 
-Timing protocol (``docs/PROJECT.md``): one process, one call at a time, the
+Timing protocol (``docs/SPEC.md``, "Evaluation protocol"): one process, one call at a time, the
 warm-up queries of the evaluation config left out on every device, the threads
 of PyTorch on the CPU as in the timed runs, the thread environment and the load
 average of the machine stored at the start and at the end. With ``--max-load``

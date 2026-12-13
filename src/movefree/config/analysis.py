@@ -50,7 +50,7 @@ class ModelAnalysisConfig:
 
 @dataclass(frozen=True)
 class InferenceTimingConfig:
-    """The timing of the inference of a model on the CPU and on a GPU (``docs/PROJECT.md``).
+    """The timing of the inference of a model on the CPU and on a GPU (``docs/SPEC.md``).
 
     The model is asked for its candidates of every scene of an evaluation
     config once per device; the time of each call is measured. It is the time

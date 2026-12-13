@@ -136,12 +136,12 @@ def intervals_deg(intervals: tuple[Interval, ...]) -> list[tuple[float, float]]:
 def test_shipped_train_config_matches_the_documented_ranges(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "scenes" / "train.yaml", SceneConfig)
 
-    # docs/PROJECT.md, "In-distribution vs. OOD scenes".
+    # docs/SPEC.md, "Expert pipeline and dataset".
     assert config.obstacle.thickness == (Interval(0.02, 0.10),)
     assert config.obstacle.width == (Interval(0.20, 0.50),)
     assert config.obstacle.height == (Interval(0.20, 0.50),)
     assert intervals_deg(config.obstacle.yaw) == [pytest.approx((-30.0, 30.0))]
-    # Along the direct motion since phase 3, step 7 (docs/DECISIONS.md, 2026-12-04).
+    # Along the direct motion (docs/decisions/0003-scene-generation.md).
     assert config.obstacle.path_fraction == (Interval(0.2, 0.8),)
     assert config.obstacle.max_center_offset == 0.5
     assert config.reject_unreachable_goal is True

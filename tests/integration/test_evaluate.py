@@ -14,7 +14,7 @@ import yaml
 from movefree.bench import read_paths
 from movefree.config import RobotConfig
 
-# Six scenes of the development test set; the times of the first two are left out.
+# Six scenes from scene seed 800; the times of the first two are left out.
 EVALUATION = {
     "method": "rrt_connect",
     "robot": "robots/ur5e.yaml",

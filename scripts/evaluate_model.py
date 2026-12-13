@@ -6,7 +6,7 @@ one split of a finished dataset, which need not be the dataset the model was
 trained on. Every scene of the split is
 rebuilt from its encoding and the model is asked for N samples, as in a
 validation pass of its training (N and the seed of its training config; N may be
-set by ``--samples``, as for the coverage of the N = 16 candidates of phase 5); every
+set by ``--samples``, as for the coverage of the N = 16 candidates of the planners); every
 sample is judged by the judge of the benchmark (``movefree.learning.Validator``)
 with the collision config of the training run, whose safety margin must be the
 evaluation margin that the dataset records. The stored paths of the

@@ -37,9 +37,9 @@ BASE = {"criteria": CRITERIA, "roles": ROLES}
 def test_shipped_report_has_the_thresholds_of_the_project(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "report" / "final.yaml", FinalReportConfig)
 
-    # docs/PROJECT.md, "Success Criteria", and the Wilson intervals of the project.
+    # docs/SPEC.md, "Success criteria", and the Wilson intervals of the project.
     assert config.criteria == CriteriaConfig(**CRITERIA)
-    # The roles of the owner (docs/DECISIONS.md, 2026-12-08), and the settings and
+    # The roles (docs/decisions/0009-how-results-are-judged.md), and the settings and
     # models that the final evaluation config defines.
     roles = config.roles
     assert roles.rrt_connect == ("rrt_connect_p0", "rrt_connect_p1", "rrt_connect_p2")

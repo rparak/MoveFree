@@ -1,10 +1,10 @@
-"""IL-Hybrid behind the interface that all compared methods share.
+"""MoveFree-IL-Hybrid behind the interface that all compared methods share.
 
 ``plan(q_start, q_goal, scene, time_budget, seed=...)`` runs the pipeline of
-docs/PROJECT.md, "IL-Hybrid", with the choices of the owner
-(``docs/DECISIONS.md``, 2026-12-07, "The plan of phase 4"):
+docs/SPEC.md, "MoveFree-IL-Hybrid"
+(``docs/decisions/0007-il-hybrid-repair-and-fallback.md``):
 
-1. **Sampling** and 2. **check:** as pure IL (``movefree.hybrid.learned``): N
+1. **Sampling** and 2. **check:** as MoveFree-IL (``movefree.hybrid.learned``): N
    candidates of the model, checked shortest first; the first collision-free
    one is the path.
 3. **Local repair** when no candidate is free: the shortest candidate is
@@ -213,7 +213,7 @@ class ILHybridPlanner(CandidatePlanner):
             robot: Robot config, the one the model was trained with.
             collision: Parameters of the shared collision checker, with which
                 the candidates are checked, repaired and the fallback plans.
-            planner: Parameters of IL-Hybrid.
+            planner: Parameters of MoveFree-IL-Hybrid.
             root: Directory that ``robot.mjcf_path`` is relative to.
             model: The trained model; ``sample(x, n, seed)`` returns at most
                 ``n`` paths of shape ``(K, dof)`` for one raw scene encoding.
@@ -316,7 +316,8 @@ class ILHybridPlanner(CandidatePlanner):
         left = time_budget - (now - started)
         if left <= 0.0:
             return result(None, PlanStatus.TIMEOUT, checked_at, cut=True)
-        # The shortest candidate is repaired (owner, 2026-12-07).
+        # The shortest candidate is repaired
+        # (docs/decisions/0007-il-hybrid-repair-and-fallback.md).
         details[STAGE] = REPAIR_STEP
         repair_budget = min(self._planner.repair_budget, left)
         repair = repair_path(
@@ -382,12 +383,12 @@ def load_il_hybrid_planner(
     root: Path,
     postprocessing: PostProcessingConfig | None = None,
 ) -> ILHybridPlanner:
-    """Builds IL-Hybrid with the model of a training run (``load_model``).
+    """Builds MoveFree-IL-Hybrid with the model of a training run (``load_model``).
 
     Args:
         robot: Robot config; it must be the one the run stored.
         collision: Parameters of the shared collision checker.
-        planner: Parameters of IL-Hybrid, with the training run and its model.
+        planner: Parameters of MoveFree-IL-Hybrid, with the training run and its model.
         root: Root of the repository: ``planner.training_run`` and
             ``robot.mjcf_path`` are relative to it.
         postprocessing: Parameters of the post-processing; ``None`` for

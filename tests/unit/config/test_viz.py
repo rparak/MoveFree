@@ -258,7 +258,7 @@ def luminance(color: str) -> float:
 def test_shipped_results_figures_use_the_validated_colours(repo_root: Path) -> None:
     config = load_config(repo_root / "configs" / "viz" / "results.yaml", ResultsFiguresConfig)
 
-    # The colours that passed the checks of the dataviz skill (configs/viz/results.yaml).
+    # The colours that passed the colour checks (configs/viz/results.yaml).
     assert (config.methods.rrt_connect, config.methods.il, config.methods.il_hybrid) == (
         "#257de0",
         "#f47230",
@@ -372,7 +372,7 @@ def test_animation_of_the_methods_shows_the_example_scenes_of_the_final_runs_of_
         ("right", 121010, -40, 40),
         ("over", 121018, 60, 12),
         ("under", 121143, 100, 12),
-        # The scene of the phase-5 animation that was added, its view of 2026-12-13.
+        # The scene of the animation that was added, its view of 2026-12-13.
         ("phase_5_animation", 121006, -20, 40),
         ("ood_size_yaw", 130006, 40, 60),
     ]

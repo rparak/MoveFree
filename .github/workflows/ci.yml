@@ -1,6 +1,6 @@
 name: CI
 
-# What runs depends on the event (docs/DECISIONS.md, 2026-12-07):
+# What runs depends on the event:
 #   push to a branch other than main     Ruff and unit tests on Linux
 #   pull request that is a draft         nothing
 #   pull request that is ready, and every later push to it,
@@ -21,8 +21,7 @@ permissions:
 # A newer run cancels an older one of the same event on the same ref, except on
 # main, where no run is cancelled in progress. The event name is part of the group
 # because a pull_request event that arrives after its pull request was merged
-# carries the ref of main: run 12 cancelled the push run of the merge commit that way
-# (docs/DECISIONS.md, 2026-12-02).
+# carries the ref of main and would cancel the push run of the merge commit.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -38,8 +37,8 @@ jobs:
       fail-fast: false
       matrix:
         # Linux alone for a push to a branch other than main, Linux and macOS otherwise.
-        # macOS is named by its image: the jobs for macos-latest (macOS 26) of pull
-        # request #2 were not given a runner (docs/DECISIONS.md, 2026-12-02).
+        # macOS is named by its image: jobs for macos-latest (macOS 26) were once not
+        # given a runner.
         os: >-
           ${{ fromJSON(
           (github.event_name == 'push' && github.ref != 'refs/heads/main')
@@ -58,7 +57,7 @@ jobs:
       # release), so a cache written on another version is not restored, by its key or
       # by the restore key. The cache of setup-python names the version on Linux only:
       # on macos-15 it restored a cache written on macOS 26, with a toppra wheel built
-      # there (docs/DECISIONS.md, 2026-12-02).
+      # there.
       - name: Read the OS version and the pip cache directory
         id: pip
         shell: bash
@@ -115,7 +114,7 @@ jobs:
 
   integration:
     name: Integration tests (ubuntu-latest)
-    # For pull requests into main that are ready, the way the phase branches reach it,
+    # For pull requests into main that are ready, the way branches reach it,
     # for pushes to main and for runs by hand: a run on main saves the model cache where
     # later pull requests find it.
     if: >-

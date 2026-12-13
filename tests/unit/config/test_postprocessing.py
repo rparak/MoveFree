@@ -105,8 +105,9 @@ def test_shipped_postprocessing_config_meets_the_requirements(repo_root: Path) -
         repo_root / "configs" / "planners" / "postprocessing.yaml", PostProcessingConfig
     )
 
-    # The requirements of the phase table: the interpolation discretization, a
-    # configurable gridpoint count and a margin on the limits.
+    # The requirements of the post-processing: the interpolation discretization, a
+    # configurable gridpoint count and a margin on the limits
+    # (configs/planners/postprocessing.yaml).
     timing = config.time_parametrization
     assert timing.discretization == "interpolation"
     assert timing.gridpoints >= 100

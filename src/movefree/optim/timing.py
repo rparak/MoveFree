@@ -1,8 +1,8 @@
 """Time parametrization of a spline with TOPP-RA, and the dense limit check.
 
 TOPP-RA computes the fastest motion along a given geometric path that keeps
-the velocity and acceleration limits of the robot (docs/PROJECT.md, expert
-pipeline, step 5). The result is time-optimal along that path, not globally.
+the velocity and acceleration limits of the robot (docs/SPEC.md, "Expert
+pipeline and dataset", step 5). The result is time-optimal along that path, not globally.
 
 TOPP-RA works on gridpoints along the path, here equally spaced ones and the
 knots of the spline. It returns the path velocity at every gridpoint, and

@@ -45,9 +45,9 @@ from movefree.planning import PlanStatus, build_planning_scene
 from movefree.scenes import decode_scene
 
 # Eight training scenes and three validation scenes with two planner seeds each. The
-# expert plans at 0.02 m, as for the development dataset, so that every target passes
-# the check at the margin of the evaluation when it is loaded. The scenes are those of
-# before phase 3, step 7, with the box at the middle of the direct motion: the test of
+# expert plans at 0.02 m, as for the published dataset, so that every target passes
+# the check at the margin of the evaluation when it is loaded. The scenes have the box
+# at the middle of the direct motion: the test of
 # the picture of the MSE problem relies on the classes of their validation scenes.
 DATASET = {
     "robot": "robots/ur5e.yaml",
@@ -397,7 +397,7 @@ def test_cvae_is_trained_stored_and_checked_for_posterior_collapse(
     assert np.array_equal(paths[:, 0], np.repeat(x[None, :6], SAMPLES, axis=0))
     assert not np.allclose(paths[0], paths[1], atol=1e-6)
 
-    # The stored model plans as pure IL in the scenes of the validation split, whose
+    # The stored model plans as MoveFree-IL in the scenes of the validation split, whose
     # encodings the planner makes again from the scenes.
     collision = load_config(repo_root / "configs" / "collision" / "checker.yaml", CollisionConfig)
     planner_config = ILPlannerConfig(

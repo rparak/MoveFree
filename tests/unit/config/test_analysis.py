@@ -51,7 +51,7 @@ def test_shipped_analysis_config_fits_the_checker_of_the_evaluation(repo_root: P
     config = load_config(configs / "analysis" / "model.yaml", ModelAnalysisConfig)
     collision = load_config(configs / "collision" / "checker.yaml", CollisionConfig)
 
-    # Wilson intervals at 95 %, as the owner asked for.
+    # Wilson intervals at 95 % (docs/SPEC.md, "Evaluation protocol").
     assert config.confidence_level == 0.95
     # The bins end below the safety margin, and tell a penetration from a near miss.
     assert config.clearance_edges[-1] < collision.safety_margin
@@ -66,8 +66,8 @@ def test_shipped_inference_timing_measures_the_cpu_with_one_thread_and_the_gpu(
         repo_root / "configs" / "analysis" / "inference.yaml", InferenceTimingConfig
     )
 
-    # IL inference on the CPU and on the GPU of the Mac (owner, docs/DECISIONS.md,
-    # 2026-12-08); one thread on the CPU, as in every timed run of the learned planners.
+    # MoveFree-IL inference on the CPU and on the GPU of the Mac (docs/SPEC.md,
+    # "Evaluation protocol"); one thread on the CPU, as in every timed run of the learned planners.
     assert config.devices == ("cpu", "mps")
     assert config.cpu_threads == 1
 

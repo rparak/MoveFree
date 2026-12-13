@@ -68,8 +68,8 @@ cvae:
   # variance in normalized units; 0.1 stands for a standard deviation of 0.22,
   # near the error that MoveFree-IL (MSE) is left with on its training paths
   # after its last epoch (0.082 per value, a standard deviation of 0.29, for
-  # the published model). Chosen by a grid over 0.02, 0.1, 0.5 and 2.0 on a
-  # development dataset.
+  # the published model). Chosen by a grid over 0.02, 0.1, 0.5 and 2.0 on an
+  # earlier dataset (docs/decisions/0001-imitation-learning-with-a-cvae.md).
   beta: 0.1
   # The weight rises linearly to beta over the first epochs, so that the
   # decoder learns to use z before the KL term pulls the posterior to the prior.

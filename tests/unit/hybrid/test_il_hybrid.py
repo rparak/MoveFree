@@ -1,4 +1,4 @@
-"""Tests of IL-Hybrid and its local repair on the analytic test arm, with stand-in models.
+"""Tests of MoveFree-IL-Hybrid and its local repair on the analytic test arm, with stand-in models.
 
 A trained model is read from a run of the training script in
 tests/integration/test_train.py.

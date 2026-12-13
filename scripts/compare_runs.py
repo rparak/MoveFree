@@ -1,6 +1,6 @@
 """Checks that evaluation runs repeat stored ones: the same verdicts and paths, bit for bit.
 
-The reproduction check of C5 (b) across commits: each pair is a stored run of
+The reproduction check of C5(b) across commits: each pair is a stored run of
 ``scripts/evaluate.py`` and a repeat of it, made later from another commit with
 the same config. For every query of a pair:
 

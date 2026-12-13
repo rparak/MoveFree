@@ -2,8 +2,8 @@
 
 A path after shortcut and prune has a corner at every waypoint. The spline
 replaces it by a curve with a continuous velocity and acceleration, which a
-time parametrization can follow without stopping (docs/PROJECT.md, expert
-pipeline, step 4).
+time parametrization can follow without stopping (docs/SPEC.md, "Expert
+pipeline and dataset", step 4).
 
 The spline does not lie on the path, so it is rechecked by the shared
 collision checker, in steps of at most the joint step of the checker. Where it

@@ -60,7 +60,7 @@ logger = logging.getLogger("generate_dataset")
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, help="dataset config of a new dataset")
-    parser.add_argument("--name", help="name of a new dataset, e.g. development")
+    parser.add_argument("--name", help="name of a new dataset, e.g. my_dataset")
     parser.add_argument(
         "--resume", type=Path, metavar="DATASET_DIR", help="continue this unfinished dataset"
     )

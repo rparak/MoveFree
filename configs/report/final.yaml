@@ -1,18 +1,17 @@
-# The final report of phase 5: the verdicts on C1 to C5 and the tables, from the runs
-# that it names by their role (owner, docs/DECISIONS.md, 2026-12-08). The runs are
-# added here as the chains of phase 5 make them; a criterion whose runs are not all
-# there is reported as incomplete and cannot pass.
+# The final report: the verdicts on C1 to C5 and the tables, from the runs that it
+# names by their role (docs/decisions/0009-how-results-are-judged.md). A criterion
+# whose runs are not all there is reported as incomplete and cannot pass.
 # Schema: movefree.config.FinalReportConfig. Runs are folder names under runs/; the
 # evaluation configs are relative to configs/.
 # Run by: python scripts/report_final.py --config configs/report/final.yaml
 #   --name final_report
 # The figures (configs/viz/results.yaml) look for the final OOD sets under the names
-# ood_size_yaw and ood_place, and for the ablations under n_ablation (pure IL and
-# IL-Hybrid with N = 8, 32 and 64, the CVAE models) and dataset_size (the models
+# ood_size_yaw and ood_place, and for the ablations under n_ablation (MoveFree-IL and
+# MoveFree-IL-Hybrid with N = 8, 32 and 64, the CVAE models) and dataset_size (the models
 # trained on 5,000 and 10,000 scenes). The MSE baseline as a planner (il_n1 with
 # mse_s0..2) goes into a table of its own, mse_planner, which no figure draws.
 
-# docs/PROJECT.md, "Success Criteria": C1 at least 99 % of the success rate of
+# docs/SPEC.md, "Success criteria": C1 at least 99 % of the success rate of
 # RRT-Connect, C2 a median planning time at least 5 times lower, C3 at least 80 %;
 # the rates with Wilson intervals at 95 %, as every rate of the project.
 criteria:
@@ -21,7 +20,7 @@ criteria:
   c3_rate: 0.8
   confidence_level: 0.95
 
-# What the runs of every role must be (owner, docs/DECISIONS.md, 2026-12-08):
+# What the runs of every role must be (docs/decisions/0009-how-results-are-judged.md):
 # RRT-Connect with the planner seeds 0, 1 and 2, the chosen settings of the learned
 # methods with the three final CVAE models, C4 against the three final MSE models with
 # the N of the validation (8) and the coverage with the N of the planners (16) on the
@@ -39,7 +38,7 @@ roles:
   reproduction: evaluation/final_reproduction.yaml
   reproduction_scenes: 50
 
-# The first chain of phase 5 (runs/2026-12-08_1215_final_test_chain, commit ca38941):
+# The first chain (runs/2026-12-08_1215_final_test_chain, commit ca38941):
 # the final test set with every method, and the repeat of the timed runs of C2.
 final_test:
   rrt_connect:
@@ -65,7 +64,7 @@ timing_repeat:
     - 2026-12-08_1404_final_test_repeat_il_hybrid_n16_b0p05_s2
 
 # The second chain (runs/2026-12-10_2239_ood_reproduction_inference_chain, commit
-# 010ea0c): the final OOD sets, the reproduction pairs of C5 (b) and the timing of
+# 010ea0c): the final OOD sets, the reproduction pairs of C5(b) and the timing of
 # the inference.
 ood_sets:
   - name: ood_size_yaw
@@ -112,7 +111,7 @@ inference:
 # The third chain (runs/2026-12-11_0054_ablation_n_mse_chain, commit 010ea0c): the
 # ablation of N, but for il_hybrid_n64_b0p05 with s1 and s2, which the load of the
 # machine stopped; those two, the MSE baseline as a planner and the ablation of the
-# size of the dataset come from the day chain
+# size of the dataset come from the completion chain
 # (runs/2026-12-11_0943_completion_dataset_size_c4_chain, commit 0896b58).
 ablations:
   - name: n_ablation
@@ -155,7 +154,7 @@ ablations:
       - 2026-12-11_1057_final_test_il_hybrid_n16_b0p05_scenes10000_s1
       - 2026-12-11_1102_final_test_il_hybrid_n16_b0p05_scenes10000_s2
 
-# The day chain (runs/2026-12-11_0943_completion_dataset_size_c4_chain, commit
+# The completion chain (runs/2026-12-11_0943_completion_dataset_size_c4_chain, commit
 # 0896b58): C4 and the coverage on the test split of the final dataset.
 c4_cvae:
   - 2026-12-11_1106_c4_final_cvae_s0

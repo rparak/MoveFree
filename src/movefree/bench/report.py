@@ -1,18 +1,17 @@
-"""The verdicts on the success criteria C1 to C5 from stored runs, by the rules of the owner.
+"""The verdicts on the success criteria C1 to C5 from stored runs.
 
-The rules (``docs/DECISIONS.md``, 2026-12-08, "The end of phase 4, and how
-phase 5 judges C1 to C5" and "The verdicts on C3, C4 and C5"):
+The rules (``docs/decisions/0009-how-results-are-judged.md``):
 
 * every criterion is reported for each of the three model seeds and as their
   mean, and passes only if it passes for all three (C5 aside);
-* **C1:** the success rate of IL-Hybrid of each model seed is at least a share
+* **C1:** the success rate of MoveFree-IL-Hybrid of each model seed is at least a share
   (99 %) of the mean success rate of RRT-Connect over its planner seeds, on
   the final test set;
 * **C2:** the mean of the median planning times of RRT-Connect over its
-  planner seeds, divided by the median planning time of IL-Hybrid of each
+  planner seeds, divided by the median planning time of MoveFree-IL-Hybrid of each
   model seed, is at least a factor (5); the timed runs are made twice and C2
   passes only if it passes in both;
-* **C3:** the success rate of pure IL with N = 16 of each model seed is at
+* **C3:** the success rate of MoveFree-IL with N = 16 of each model seed is at
   least a rate (80 %), with its Wilson interval reported;
 * **C4:** the worst CVAE seed beats the best MSE seed, strictly, both in the
   per-sample success rate and in the class coverage;
@@ -99,19 +98,19 @@ def verdict_c1(
     share: float,
     confidence: float,
 ) -> dict[str, Any]:
-    """C1: the success rate of IL-Hybrid of every model against that of RRT-Connect.
+    """C1: the success rate of MoveFree-IL-Hybrid of every model against that of RRT-Connect.
 
     The rates are compared as exact fractions of their counts, so that a rate on
     the threshold passes whatever the rounding of floating point.
 
     Args:
-        hybrid: The run of IL-Hybrid of every model, by its name.
+        hybrid: The run of MoveFree-IL-Hybrid of every model, by its name.
         rrt: The run of RRT-Connect of every planner seed, by its name.
         share: Share of the mean success rate of RRT-Connect to reach.
         confidence: Level of the Wilson intervals.
     """
     if not hybrid or not rrt:
-        raise ReportError("C1 needs runs of IL-Hybrid and of RRT-Connect")
+        raise ReportError("C1 needs runs of MoveFree-IL-Hybrid and of RRT-Connect")
     reference = sum((Fraction(run.count, run.total) for _, run in rrt), Fraction(0)) / len(rrt)
     if reference == 0:
         raise ReportError("C1: RRT-Connect solved no query, so there is no rate to compare with")
@@ -138,23 +137,25 @@ def verdict_c2(
     timings: Sequence[tuple[Sequence[tuple[str, float]], Sequence[tuple[str, float]]]],
     speedup: float,
 ) -> dict[str, Any]:
-    """C2: the median planning time of IL-Hybrid against that of RRT-Connect, in every timing.
+    """C2: the median planning time of MoveFree-IL-Hybrid against RRT-Connect, in every timing.
 
     Args:
         timings: For every timed set of runs, the median planning time of
-            IL-Hybrid of every model and of RRT-Connect of every planner seed,
+            MoveFree-IL-Hybrid of every model and of RRT-Connect of every planner seed,
             each by the name of its run [s].
-        speedup: The factor by which IL-Hybrid must be faster.
+        speedup: The factor by which MoveFree-IL-Hybrid must be faster.
     """
     if not timings:
         raise ReportError("C2 needs at least one timing")
     rounds = []
     for hybrid, rrt in timings:
         if not hybrid or not rrt:
-            raise ReportError("C2 needs runs of IL-Hybrid and of RRT-Connect in every timing")
+            raise ReportError(
+                "C2 needs runs of MoveFree-IL-Hybrid and of RRT-Connect in every timing"
+            )
         reference = _mean([median for _, median in rrt])
         if any(median <= 0.0 for _, median in hybrid):
-            raise ReportError("C2: a median planning time of IL-Hybrid is not positive")
+            raise ReportError("C2: a median planning time of MoveFree-IL-Hybrid is not positive")
         seeds = [
             {
                 "run": name,
@@ -183,9 +184,9 @@ def verdict_c2(
 def verdict_c3(
     il: Sequence[tuple[str, Successes]], rate: float, confidence: float
 ) -> dict[str, Any]:
-    """C3: the success rate of pure IL of every model against a rate, as exact fractions."""
+    """C3: the success rate of MoveFree-IL of every model against a rate, as exact fractions."""
     if not il:
-        raise ReportError("C3 needs runs of pure IL")
+        raise ReportError("C3 needs runs of MoveFree-IL")
     seeds = [
         {
             "run": name,
@@ -295,7 +296,7 @@ def reproduction(
     repeat_paths: Mapping[int, StoredQuery],
     same: Callable[[StoredQuery, StoredQuery], bool] = same_stored,
 ) -> dict[str, Any]:
-    """C5 (b) for one method: a run and its repeat.
+    """C5(b) for one method: a run and its repeat.
 
     Args:
         first: The query records of the first run (``queries.jsonl``).

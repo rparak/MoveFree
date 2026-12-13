@@ -42,9 +42,7 @@ logger = logging.getLogger("evaluate")
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, required=True, help="evaluation config")
-    parser.add_argument(
-        "--name", required=True, help="name of the run, e.g. evaluation_development_rrt_connect"
-    )
+    parser.add_argument("--name", required=True, help="name of the run, e.g. benchmark_rrt_connect")
     parser.add_argument(
         "--runs-dir", type=Path, default=RUNS_DIR, help="directory of all runs (default: runs/)"
     )

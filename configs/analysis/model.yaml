@@ -3,8 +3,8 @@
 #   --split <split> --name <name>
 # Units: m.
 
-# Every rate is reported with a Wilson interval of this level; 100 validation
-# scenes are few (decided by the owner, docs/DECISIONS.md, 2026-12-02).
+# Every rate is reported with a Wilson interval of this level; the scenes of a
+# split are few (docs/SPEC.md, "Evaluation protocol").
 confidence_level: 0.95
 
 # The paths that fail at the box without a link through it are counted by the

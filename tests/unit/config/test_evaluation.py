@@ -141,7 +141,7 @@ def test_settings_and_models_are_named_once_and_found_by_their_name() -> None:
         config.setting("il_n8")
     with pytest.raises(ValueError, match="no model 's1' in the evaluation config \\(it has s0\\)"):
         config.model("s1")
-    # Without settings and models, as the configs of the benchmark of phase 3.
+    # Without settings and models: one method and one planner for the whole run.
     plain = from_dict(EvaluationConfig, valid_evaluation())
     assert (plain.settings, plain.models) == ((), ())
     with pytest.raises(ValueError, match="it has none"):
@@ -155,7 +155,7 @@ def test_settings_and_models_are_named_once_and_found_by_their_name() -> None:
         ({"name": "prm", "method": "prm"}, "expected one of"),
         ({"name": "rrt", "method": "rrt_connect", "candidates": 8}, "only a learned method"),
         ({"name": "il", "method": "il", "candidates": 0}, "candidates must be at least 1"),
-        ({"name": "il", "method": "il", "repair_budget": 0.1}, "only IL-Hybrid has a repair"),
+        ({"name": "il", "method": "il", "repair_budget": 0.1}, "MoveFree-IL-Hybrid has a repair"),
         ({"name": "h", "method": "il_hybrid", "repair_budget": 0.0}, "must be positive"),
         ({"name": "r", "method": "rrt_connect", "planner_seed": -1}, "must not be negative"),
     ],
@@ -195,7 +195,7 @@ def test_final_sets_name_the_settings_and_models_of_phase_5(repo_root: Path) -> 
             f"il_hybrid_n{n}_b0p05", "il_hybrid", planner, candidates=n, repair_budget=0.05
         )
 
-    # The final test (owner, docs/DECISIONS.md, 2026-12-08): RRT-Connect with three
+    # The final test (docs/SPEC.md, "Evaluation protocol"): RRT-Connect with three
     # planner seeds, the chosen setting of both learned methods, N = 1 for the MSE
     # baseline as a planner, and the ablation of N.
     assert list(test.settings) == [
@@ -219,7 +219,7 @@ def test_final_sets_name_the_settings_and_models_of_phase_5(repo_root: Path) -> 
         ("mse_s0", Path("runs/2026-12-06_1830_final_mse_s0_base_s0")),
         ("mse_s1", Path("runs/2026-12-06_1906_final_mse_s1_base_s1")),
         ("mse_s2", Path("runs/2026-12-06_1941_final_mse_s2_base_s2")),
-        # The ablation of the size of the dataset (owner, docs/DECISIONS.md, 2026-12-08).
+        # The ablation of the size of the dataset (docs/SPEC.md, "Results").
         ("scenes5000_s0", Path("runs/2026-12-11_0343_final_cvae_scenes5000_s0_base_s0")),
         ("scenes5000_s1", Path("runs/2026-12-11_0416_final_cvae_scenes5000_s1_base_s1")),
         ("scenes5000_s2", Path("runs/2026-12-11_0449_final_cvae_scenes5000_s2_base_s2")),
@@ -235,7 +235,7 @@ def test_final_sets_name_the_settings_and_models_of_phase_5(repo_root: Path) -> 
 
 
 def test_methods_have_their_names_for_readers() -> None:
-    # The names of the owner (docs/DECISIONS.md, 2026-12-11); the keys stay in code.
+    # The display names (docs/decisions/0002-compared-methods.md); the keys stay in code.
     assert display_name("rrt_connect") == "RRT-Connect (baseline)"
     assert display_name("il", "mse") == "MoveFree-IL (MSE)"
     assert display_name("il", "cvae") == "MoveFree-IL (CVAE)"

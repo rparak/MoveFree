@@ -29,6 +29,8 @@ DOCUMENTS = (
     "docs/TRAINING.md",
     "docs/REPRODUCE.md",
     "docs/MODEL_CARD.md",
+    "CONTRIBUTING.md",
+    "AGENTS.md",
 )
 # A module constant rather than the repo_root fixture: the commands are collected
 # before any fixture exists.

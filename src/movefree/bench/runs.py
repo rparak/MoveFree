@@ -2,7 +2,7 @@
 
 A run is a new folder ``runs/<YYYY-MM-DD_HHMM>_<name>/`` that holds the resolved
 configuration, the git commit, the environment and the results
-(docs/PROJECT_STRUCTURE.md). An existing run is never overwritten. A script
+(AGENTS.md, "Runs and results"). An existing run is never overwritten. A script
 writes ``metrics.json`` last; a run without it did not finish.
 """
 
@@ -275,8 +275,8 @@ def thread_environment() -> dict[str, str | None]:
 def load_average() -> dict[str, float]:
     """Reads the load average of the machine.
 
-    The timing protocol of docs/PROJECT.md asks for the load of the machine to
-    be noted with every reported time.
+    The timing protocol (docs/SPEC.md, "Evaluation protocol") asks for the load
+    of the machine to be noted with every reported time.
 
     Returns:
         The average number of processes that ran or waited to run over the

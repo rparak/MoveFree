@@ -276,7 +276,7 @@ def test_a_repeat_whose_config_has_grown_still_times_c2(script: ModuleType, runs
 
     assert verdicts["C2"]["passed"]
     with_il = repeat | {"il": [runs.evaluate("again_il", "il_n4", "s0")]}
-    with pytest.raises(script.ReportError, match="holds no run of pure IL"):
+    with pytest.raises(script.ReportError, match="holds no run of MoveFree-IL"):
         script.criteria(runs.report(final_test=final, timing_repeat=with_il), runs.runs_dir)
 
 

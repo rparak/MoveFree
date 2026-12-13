@@ -177,7 +177,7 @@ def _il(
     choice: Choice,
     root: Path,
 ) -> tuple[Planner, float, Any]:
-    """Builds pure IL with its model, loaded once; returns it as ``_rrt_connect`` does."""
+    """Builds MoveFree-IL with its model, loaded once; returns it as ``_rrt_connect`` does."""
     config = _learned_config(planner_file, ILPlannerConfig, choice)
     planner = load_il_planner(robot, collision, config, root, postprocessing)
     return planner, config.time_limit, to_data(config)
@@ -191,7 +191,7 @@ def _il_hybrid(
     choice: Choice,
     root: Path,
 ) -> tuple[Planner, float, Any]:
-    """Builds IL-Hybrid with its model, loaded once; returns it as ``_rrt_connect`` does."""
+    """Builds MoveFree-IL-Hybrid with its model, loaded once, like ``_rrt_connect``."""
     config = _learned_config(planner_file, ILHybridPlannerConfig, choice)
     planner = load_il_hybrid_planner(robot, collision, config, root, postprocessing)
     return planner, config.time_limit, to_data(config)

@@ -4,7 +4,7 @@
 # their own config, postprocessing.yaml.
 
 # Planning time limit per query, the same for every compared method
-# (docs/PROJECT.md, "Compared Methods").
+# (docs/decisions/0005-expert-pipeline-and-fair-comparison.md).
 time_limit: 5.0
 
 rrt_connect:
@@ -17,14 +17,15 @@ rrt_connect:
   # surveys run without a time limit, so this limit ends their searches at the
   # same point on every machine. It is set high enough that the time limit ends
   # a benchmark query first: an unsolved UR5e query uses about 2,500 samples per
-  # second on the development machine, 12,700 in 5 s.
+  # second on the machine it was measured on, 12,700 in 5 s.
   max_iterations: 20000
 
 shortcut:
   # A path is pruned, shortened by this many iterations of the random shortcut,
   # and pruned again. An iteration draws two points on the path and joins them
   # if that is collision-free; it tries nothing if both lie on one segment.
-  # Measured on 60 scenes of the earlier scene design (docs/DECISIONS.md): 50 iterations
-  # leave a median path 3 % longer than the straight line, and cost several
-  # times the search itself; twice as many gain less than 1 % in the median.
+  # Measured on 60 scenes of an earlier scene design
+  # (docs/decisions/0005-expert-pipeline-and-fair-comparison.md): 50 iterations
+  # leave a median path 3 % longer than the straight line, and cost several times
+  # the search itself; twice as many gain less than 1 % in the median.
   max_iterations: 50

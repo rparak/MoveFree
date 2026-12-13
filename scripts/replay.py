@@ -22,7 +22,7 @@ given, with the robot, scene, collision and post-processing configs of that
 run and its planner seed. Nothing is planned or post-processed again. A query
 without a path is drawn as a scene without a path. ``metrics.json`` gives for
 every scene what the run recorded of the query: its outcome, its planning
-time and, for IL-Hybrid, the stage at which it ended.
+time and, for MoveFree-IL-Hybrid, the stage at which it ended.
 
 If a path gets no timed trajectory, the scene is drawn with the path after
 shortcut and prune, which has corners at its waypoints, and a warning says so:

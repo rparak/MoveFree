@@ -1,6 +1,7 @@
 """Homotopy labels of a path: how the tool passes every obstacle.
 
-Operational definition (docs/PROJECT.md): seen from above, the path of the tool
+Operational definition (docs/decisions/0006-homotopy-classes-and-scene-encoding.md):
+seen from above, the path of the tool
 center point passes an obstacle on the **left** or on the **right**, relative
 to the direction of the motion, or it goes **over** or **under** the obstacle.
 The homotopy class of a path is the tuple of these labels over all obstacles

@@ -1,4 +1,4 @@
-"""Tests of the verdicts on C1 to C5 by the rules of the owner (docs/DECISIONS.md, 2026-12-08)."""
+"""Tests of the verdicts on C1 to C5 (docs/decisions/0009-how-results-are-judged.md)."""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def test_c4_needs_the_worst_cvae_seed_strictly_above_the_best_mse_seed_in_both_r
     assert verdict["class_coverage"]["best_mse"] == 0.11
     assert verdict["per_sample_success"]["cvae_mean"] == pytest.approx(1.37 / 3)
     assert verdict["class_coverage"]["mse"][1] == {"run": "m1", "rate": 0.11}
-    # A tie fails (owner, 2026-12-08), and so does either rate alone.
+    # A tie fails, and so does either rate alone.
     assert not verdict_c4([("c", 0.17, 0.56)], mse)["passed"]
     coverage_tied = verdict_c4([("c", 0.45, 0.11)], mse)
     assert coverage_tied["per_sample_success"]["passed"]

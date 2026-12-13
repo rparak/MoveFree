@@ -3,8 +3,7 @@
 A run of ``scripts/evaluate.py`` keeps, for every query, the waypoints of the
 path that the planner returned and its timed trajectory, so that the run can
 be judged again, compared with a repetition of it and rendered without
-planning again (``docs/DECISIONS.md``, 2026-12-08, "Evaluation runs store the
-paths and the timed trajectories of their queries"). A trajectory is
+planning again (``docs/decisions/0008-reproducibility.md``). A trajectory is
 stored in a compact form: the knots of its spline with their path parameters,
 the gridpoints of the path parameter, the velocity along the path at each of
 them and the factor by which it was slowed down. From these the trajectory is

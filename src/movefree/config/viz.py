@@ -5,7 +5,7 @@ scene looks: the image, the camera, the lights, the colour palette, the floor,
 the path overlay and the playback. It also holds the colours of plots.
 ``readme_assets.yaml`` (``ReadmeAssetsConfig``) names the stored runs that the
 figures of the README are made from. ``results.yaml`` (``ResultsFiguresConfig``)
-says which figures of the results of phase 5 are drawn from the final report, and
+says which figures of the final results are drawn from the final report, and
 in which colours.
 
 Units: angles in radians, lengths in meters, time in seconds. Colours are hex
@@ -1074,13 +1074,13 @@ def _require_tables(name: str, tables: tuple[str, ...]) -> None:
 class MethodColors:
     """Colour of each method in the figures of the results.
 
-    The order RRT-Connect, pure IL, IL-Hybrid is fixed; the colours were
+    The order RRT-Connect, MoveFree-IL, MoveFree-IL-Hybrid is fixed; the colours were
     validated for every pair of them on white.
 
     Attributes:
         rrt_connect: Colour of RRT-Connect.
-        il: Colour of pure IL.
-        il_hybrid: Colour of IL-Hybrid.
+        il: Colour of MoveFree-IL.
+        il_hybrid: Colour of MoveFree-IL-Hybrid.
     """
 
     rrt_connect: str
@@ -1093,7 +1093,7 @@ class MethodColors:
 
 @dataclass(frozen=True)
 class StageColors:
-    """Colour of each stage at which IL-Hybrid ends a query, a ramp of one hue in their order.
+    """Colour of each stage at which MoveFree-IL-Hybrid ends a query, one hue in their order.
 
     Attributes:
         check: The query ends when a candidate passes the check.
@@ -1143,8 +1143,8 @@ class CurveFigure:
     Attributes:
         name: Name of the files of the figure.
         title: Title of the figure.
-        tables: The evaluation tables of the report whose runs of pure IL and
-            of IL-Hybrid are the points.
+        tables: The evaluation tables of the report whose runs of MoveFree-IL and
+            of MoveFree-IL-Hybrid are the points.
         column: The column of a row that the curve runs along.
         label: Label of the axis along the curve.
         scale: Factor by which the column is shown, such as 100 for a share
@@ -1174,11 +1174,11 @@ class CurveFigure:
 
 @dataclass(frozen=True)
 class ResultsFiguresConfig:
-    """The figures of the results of phase 5, drawn from the final report.
+    """The figures of the final results, drawn from the final report.
 
     Attributes:
         methods: Colour of each method, in every style.
-        stages: Colour of each stage of IL-Hybrid in the light style, a ramp
+        stages: Colour of each stage of MoveFree-IL-Hybrid in the light style, a ramp
             from light to dark.
         dark_stages: The same in the dark style, a ramp from dark to light,
             so that every stage stands out from the dark background.
@@ -1189,7 +1189,7 @@ class ResultsFiguresConfig:
         time_table: The table whose runs the planning times and the time by
             step are taken from.
         steps: The steps of the figure of the time by step, from top to bottom.
-        stage_table: The table whose runs of IL-Hybrid the figure of the
+        stage_table: The table whose runs of MoveFree-IL-Hybrid the figure of the
             stages is taken from.
         curves: The figures along a column of the runs, such as the number of
             candidates and the size of the training set.

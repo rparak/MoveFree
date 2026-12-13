@@ -2,7 +2,9 @@
 
 Links are relative (``docs/SPEC.md``), so that they work on every branch and in
 every clone; an absolute link to the repository on GitHub belongs only in the
-release notes.
+release notes. A permalink to a file at a full commit hash is allowed: it points
+to the same content on every branch, as the decision records do with the log of
+the development.
 """
 
 from __future__ import annotations
@@ -22,13 +24,11 @@ REFERENCE = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)", re.M)
 ATTRIBUTE = re.compile(r"\b(src|srcset|href)\s*=\s*([\"'])(.*?)\2", re.I)
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:", re.I)
 REPOSITORY_URL = re.compile(
-    r"github\.com/rparak/MoveFree/(blob|tree|raw)/|raw\.githubusercontent\.com/rparak/MoveFree/",
+    r"github\.com/rparak/MoveFree/(?:blob|tree|raw)/(?![0-9a-f]{40}/)"
+    r"|raw\.githubusercontent\.com/rparak/MoveFree/(?![0-9a-f]{40}/)",
     re.I,
 )
-PENDING = frozenset(
-    {"CONTRIBUTING.md", "docs/KNOWN_ISSUES.md", "docs/SPEC.md", "docs/decisions/README.md"}
-)
-"""Files that the public layout of the release adds; until then a link to them is allowed."""
+"""A link to a branch or a tag of the repository; one at a full commit hash is a permalink."""
 
 
 def tracked() -> list[str]:
@@ -81,15 +81,11 @@ def resolve(document: str, link: str) -> str:
     return os.path.normpath(base / link.lstrip("/"))
 
 
-def test_the_pending_files_are_not_tracked_yet() -> None:
-    assert not PENDING & set(FILES), "the public layout is in: empty PENDING"
-
-
 @pytest.mark.parametrize("document", MARKDOWN)
 def test_every_relative_link_resolves(document: str) -> None:
     for link in links((REPO / document).read_text(encoding="utf-8")):
         target = resolve(document, link)
-        assert target in TARGETS or target in PENDING, f"{document}: {link} does not resolve"
+        assert target in TARGETS, f"{document}: {link} does not resolve"
 
 
 @pytest.mark.parametrize(
@@ -113,6 +109,24 @@ def test_links_reads_every_form(text: str, expected: list[str]) -> None:
 def test_a_link_in_a_form_that_is_not_read_fails() -> None:
     with pytest.raises(AssertionError, match="not read"):
         links("[a](docs/a b.md)")
+
+
+@pytest.mark.parametrize(
+    ("url", "is_branch_or_tag"),
+    [
+        ("https://github.com/rparak/MoveFree/blob/main/docs/SPEC.md", True),
+        ("https://github.com/rparak/MoveFree/tree/v1.0.0/docs", True),
+        ("https://github.com/rparak/MoveFree/blob/17a6776/docs/SPEC.md", True),
+        ("https://raw.githubusercontent.com/rparak/MoveFree/main/README.md", True),
+        (f"https://github.com/rparak/MoveFree/blob/{'a1' * 20}/docs/SPEC.md", False),
+        (f"https://raw.githubusercontent.com/rparak/MoveFree/{'a1' * 20}/README.md", False),
+        ("https://github.com/rparak/MoveFree/compare/a...HEAD", False),
+    ],
+)
+def test_a_link_to_a_branch_or_tag_is_told_from_a_permalink(
+    url: str, is_branch_or_tag: bool
+) -> None:
+    assert bool(REPOSITORY_URL.search(url)) is is_branch_or_tag
 
 
 @pytest.mark.parametrize("document", MARKDOWN)
