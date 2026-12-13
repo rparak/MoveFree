@@ -27,6 +27,6 @@ MUJOCO_LOG.TXT
 .idea/
 .vscode/
 
-# Local settings of coding agents
-.claude/settings.local.json
-.claude/worktrees/
+# Local settings and private rules of coding agents
+.claude/
+CLAUDE.local.md

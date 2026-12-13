@@ -29,6 +29,7 @@ dependencies = [
     "pyyaml>=6.0,<7",
     "toppra==0.6.3",
     "torch==2.15.0",
+    # Not used by MoveFree: toppra requires it and imports it when it is loaded.
     "matplotlib>=3.8,<4",
     "pillow>=10,<14",
 ]
@@ -41,9 +42,6 @@ Repository = "https://github.com/rparak/MoveFree"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-movefree = ["viz/*.mplstyle"]
 
 [tool.ruff]
 line-length = 100

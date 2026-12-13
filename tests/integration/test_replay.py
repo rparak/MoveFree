@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
-from matplotlib import image as mpl_image
+from PIL import Image
 
 from movefree.config import RobotConfig
 
@@ -22,6 +22,13 @@ RunScript = Callable[..., subprocess.CompletedProcess]
 # visible change is far above that.
 ROUNDING = 2 / 255
 VISIBLE = 8 / 255
+
+
+def read_image(path: Path) -> np.ndarray:
+    """Reads a PNG, which replay writes as RGB, as values within [0, 1]."""
+    with Image.open(path) as image:
+        assert image.mode == "RGB"
+        return np.asarray(image, dtype=float) / 255
 
 
 def difference(first: np.ndarray, second: np.ndarray) -> np.ndarray:
@@ -95,13 +102,13 @@ def test_images_of_scenes_are_written_to_a_run(
         assert scene["shortened_path"]["waypoints"] <= scene["raw_path"]["waypoints"]
         assert scene["shortened_path"]["passages"][0] in ("left", "right", "over", "under")
         assert scene["image"] == f"figures/scene_{scene['scene_seed']:04d}.png"
-        image = mpl_image.imread(run_dir / scene["image"])
+        image = read_image(run_dir / scene["image"])
         assert image.shape[:2] == (120, 160)
         # Not an empty picture: a dark scene with a lit floor, the robot and the box in it.
         brightest = image[..., :3].max(axis=2)
         assert (brightest < 0.25).mean() > 0.05
         assert 0.05 < (brightest > 0.4).mean() < 0.9
-    first, second = (mpl_image.imread(run_dir / scene["image"]) for scene in metrics["scenes"])
+    first, second = (read_image(run_dir / scene["image"]) for scene in metrics["scenes"])
     assert (difference(first, second) > VISIBLE).any()
 
 
@@ -135,7 +142,7 @@ def test_frames_show_the_timed_trajectory_in_real_time(
     # At rest at the start, then moving, and at rest at the goal: the robot stands
     # where its ghost is, and no longer where it started.
     first, second, middle, before_last, last = (
-        mpl_image.imread(frames[index]) for index in (0, 1, len(frames) // 2, -2, -1)
+        read_image(frames[index]) for index in (0, 1, len(frames) // 2, -2, -1)
     )
     assert difference(first, second).max() <= ROUNDING
     assert (difference(first, middle) > VISIBLE).any()

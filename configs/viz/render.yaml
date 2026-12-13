@@ -2,7 +2,7 @@
 # Schema: movefree.config.RenderConfig. Units: rad, m, s; colours as "#rrggbb".
 # Everything that decides the look of a rendered scene is in this file: a dark
 # scene with a muted blue-grey floor, in which the box and the path are the
-# only saturated colours. Plots stay light; their colours are at the end.
+# only saturated colours.
 
 image:
   # 16:9, the format of the README pictures.
@@ -115,16 +115,3 @@ playback:
   joint_speed: 1.5
   frames_per_second: 30
   hold_time: 0.5
-
-# Plots are drawn on white (src/movefree/viz/movefree.mplstyle).
-plots:
-  # Homotopy labels, in this fixed order. The four colours pass the checks for
-  # neighbours in this order on white; orange, aqua and yellow have less than
-  # 3:1 contrast on white, so a plot labels its marks.
-  passages:
-    left: "#257de0"
-    right: "#f47230"
-    over: "#00b894"
-    under: "#f2a600"
-  neutral: "#5f6368"
-  neutral_light: "#9aa0a6"

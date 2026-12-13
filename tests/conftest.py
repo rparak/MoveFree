@@ -153,16 +153,6 @@ def render_data() -> dict:
             "obstacle_edge_radius": 0.0035,
         },
         "playback": {"joint_speed": 2.0, "frames_per_second": 10, "hold_time": 0.2},
-        "plots": {
-            "passages": {
-                "left": "#257de0",
-                "right": "#f47230",
-                "over": "#00b894",
-                "under": "#f2a600",
-            },
-            "neutral": "#5f6368",
-            "neutral_light": "#9aa0a6",
-        },
     }
 
 

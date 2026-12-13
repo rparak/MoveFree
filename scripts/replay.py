@@ -75,7 +75,7 @@ from typing import Any
 
 import numpy as np
 import yaml
-from matplotlib import image as mpl_image
+from PIL import Image
 
 from movefree.bench.runs import (
     CONFIG_FILE,
@@ -573,7 +573,7 @@ def _warn_if_labels_differ(scene_seed: int, planned: PlannedScene) -> None:
 def _save(path: Path, image: np.ndarray) -> None:
     """Writes an image to a file that must not exist yet."""
     with path.open("xb") as file:
-        mpl_image.imsave(file, image, format="png")
+        Image.fromarray(image).save(file, format="PNG")
 
 
 def _play_in_window(

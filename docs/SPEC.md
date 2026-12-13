@@ -442,7 +442,7 @@ git switch --detach v1.0.0-media
 | `methods.gif`, `methods_still.jpg` | `runs/2026-12-13_1027_methods_animation` | a57953f |
 | `how_it_works_sides.png`, `how_it_works_over.jpg` | `runs/2026-12-13_0816_how_it_works` | c7412a2 |
 | `diagram.svg`, `diagram_dark.svg` | the diagram config of the media code, no run | ad5efde |
-| `results_*.png` and `results_*_dark.png` | `runs/2026-12-13_1211_results_figures`, from the final report | 190faf7 |
+| `results_*_dark.png` and `results_planning_time.png` | `runs/2026-12-13_1211_results_figures`, from the final report, which also holds the light variants | 190faf7 |
 | `training_history.png`, `training_history_dark.png` | read directly from the training runs `2026-12-06_1632_final_cvae_s0_base_s0` and `2026-12-06_1830_final_mse_s0_base_s0` | e6da958, the commit of the training runs |
 | `path_quality_dark.png` and the path-quality tables | `runs/2026-12-13_0812_path_quality` | c7412a2 |
 

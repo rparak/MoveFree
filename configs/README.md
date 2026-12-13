@@ -34,12 +34,6 @@ Configs of development runs are not kept here. Every stored run holds its resolv
 | `examples/cvae.yaml`, `examples/mse.yaml` | a small CVAE and a small MSE model: the steps of the published models in seconds | `examples/train_model.py` |
 | `examples/benchmark.yaml` | the three methods on the first 20 scenes of the final test, with the released model | `examples/benchmark.py` |
 | `viz/render.yaml` | the look of rendered scenes and motions | `replay.py` |
-| `viz/results.yaml` | the result figures | `plot_results.py` |
-| `viz/readme_assets.yaml` | the runs that the README figures and animation are made from | `make_readme_assets.py` |
-| `viz/hero.yaml` | the hero animation: the nine scenes and their rule, the views a camera is chosen from, look and timing | `render_hero.py` |
-| `viz/methods_animation.yaml` | the animation of the three methods: the runs, the rule of the example scenes, the fixed view of every clip, look, timing and the still image | `render_methods.py` |
-| `viz/how_it_works.yaml` | the four-panel images of "How it works": scene rules, cameras and look | `render_how_it_works.py` |
-| `viz/diagram.yaml` | the diagram of "How it works": layout, labels and the colours of both styles | `make_readme_assets.py` |
 
 ## Scene seeds
 
