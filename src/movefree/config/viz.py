@@ -892,6 +892,8 @@ class ResultsFiguresConfig:
             so that every stage stands out from the dark background.
         styles: The variants every figure is drawn in, among ``PLOT_STYLES``.
         sets: The scene sets of the figure of the success rates, in order.
+        success_note: The note under the panels of the figure of the success
+            rates, which says what the labels of the runs and the bars mean.
         time_table: The table whose runs the planning times and the time by
             step are taken from.
         steps: The steps of the figure of the time by step, from top to bottom.
@@ -906,6 +908,7 @@ class ResultsFiguresConfig:
     dark_stages: StageColors
     styles: tuple[str, ...]
     sets: tuple[ResultSet, ...]
+    success_note: str
     time_table: str
     steps: tuple[StepName, ...]
     stage_table: str
@@ -916,6 +919,8 @@ class ResultsFiguresConfig:
         if not self.sets:
             raise ValueError("the figure of the success rates needs at least one set")
         _require_tables("sets", tuple(result.table for result in self.sets))
+        if not self.success_note.strip():
+            raise ValueError("success_note must say what the labels and the bars mean")
         _require_tables("time_table", (self.time_table,))
         _require_tables("stage_table", (self.stage_table,))
         keys = [step.key for step in self.steps]

@@ -5,10 +5,12 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import matplotlib
 import numpy as np
 import pytest
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
+from matplotlib.text import Text
 
 from movefree.config import MethodColors, StageColors
 from movefree.learning import rate_with_interval
@@ -88,6 +90,17 @@ def test_success_rates_show_every_run_of_every_set_by_its_method() -> None:
     ((_, bottom), (_, top)) = whiskers.get_segments()[0]
     assert (bottom, top) == pytest.approx((100.0 * skewed.low, 100.0 * skewed.high))
     assert top - 100.0 * skewed.rate > 2.0 * (100.0 * skewed.rate - bottom)
+    # No note unless one is given; a given note stands under the panels, in the grey
+    # of the axes.
+    assert figure.get_supxlabel() == ""
+    with plot_style():
+        noted = plot_success_rates([("skewed", [skewed])], COLORS, "p: planner seed")
+        grey = to_hex(matplotlib.rcParams["axes.edgecolor"])
+        size = matplotlib.rcParams["xtick.labelsize"]
+    assert noted.get_supxlabel() == "p: planner seed"
+    (text,) = [t for t in noted.findobj(Text) if t.get_text() == "p: planner seed"]
+    assert to_hex(text.get_color()) == grey
+    assert text.get_fontsize() == pytest.approx(size)
     with pytest.raises(ValueError, match="no scene set"):
         plot_success_rates([], COLORS)
     with pytest.raises(ValueError, match="no run"):

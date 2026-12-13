@@ -40,6 +40,9 @@ sets:
   - {table: final_test, title: Final test}
   - {table: ood_size_yaw, title: OOD size and yaw}
   - {table: ood_place, title: OOD place}
+# The note under its panels. The level of the intervals is confidence_level of
+# configs/report/final.yaml (a unit test keeps the two in step).
+success_note: 'p: planner seed $\cdot$ s: model seed $\cdot$ bars: Wilson 95$\,\%$ interval'
 
 # The planning times and the time by step: the runs on the final test set.
 time_table: final_test

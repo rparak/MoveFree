@@ -270,6 +270,12 @@ def test_shipped_results_figures_use_the_validated_colours(repo_root: Path) -> N
     assert [result.table for result in config.sets][0] == "final_test"
     assert [step.key for step in config.steps][-1] == "postprocessing"
     assert {curve.column for curve in config.curves} == set(CURVE_COLUMNS)
+    # The note names the level of the intervals of the final report.
+    report = yaml.safe_load(
+        (repo_root / "configs" / "report" / "final.yaml").read_text(encoding="utf-8")
+    )
+    level = 100.0 * report["criteria"]["confidence_level"]
+    assert f"Wilson {level:g}" in config.success_note
 
 
 RESULTS = {
@@ -278,6 +284,7 @@ RESULTS = {
     "dark_stages": {"check": "#00866b", "repair": "#2fb896", "fallback": "#a3ead4"},
     "styles": ["light", "dark"],
     "sets": [{"table": "final_test", "title": "final test"}],
+    "success_note": "p: planner seed",
     "time_table": "final_test",
     "steps": [{"key": "search", "label": "search"}],
     "stage_table": "final_test",
@@ -296,6 +303,7 @@ CURVE = {
     [
         ({"methods": RESULTS["methods"] | {"il": "orange"}}, "il"),
         ({"sets": []}, "at least one set"),
+        ({"success_note": " "}, "success_note"),
         ({"stages": RESULTS["stages"] | {"repair": "#00785"}}, "repair"),
         ({"time_table": ""}, "time_table must name"),
         ({"sets": RESULTS["sets"] * 2}, "sets must name"),

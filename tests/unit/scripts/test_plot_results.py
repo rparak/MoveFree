@@ -180,6 +180,20 @@ def test_stages_take_the_ramp_of_their_style(
     assert dark_ramp <= colours(True) and not light_ramp & colours(True)
 
 
+def test_the_success_figure_carries_the_note_of_the_config(
+    script: ModuleType, report: Path, repo_root: Path
+) -> None:
+    config = script.load_config(
+        repo_root / "configs" / "viz" / "results.yaml", script.ResultsFiguresConfig
+    )
+    tables, mse_models = script.read_report(report)
+    drawn, _ = script.figures(tables, mse_models, config, report.parent)
+    draw, _ = drawn["success"]
+    with plot_style():
+        figure = draw(False)
+    assert figure.get_supxlabel() == config.success_note
+
+
 def test_a_run_that_is_not_a_report_is_refused_and_nothing_is_written(
     script: ModuleType, report: Path, repo_root: Path
 ) -> None:

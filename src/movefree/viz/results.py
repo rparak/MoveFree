@@ -233,7 +233,9 @@ def _rate_limits(runs: Sequence[RunRate]) -> tuple[float, float]:
 
 
 def plot_success_rates(
-    sets: Sequence[tuple[str, Sequence[RunRate]]], colors: MethodColors
+    sets: Sequence[tuple[str, Sequence[RunRate]]],
+    colors: MethodColors,
+    note: str | None = None,
 ) -> Figure:
     """Plots the success rate of every run of every scene set with its Wilson interval.
 
@@ -241,6 +243,8 @@ def plot_success_rates(
         sets: For every scene set its title and its runs, in the order in
             which they are shown; the runs of one method stand together.
         colors: Colour of each method.
+        note: A note under the panels, in the grey of the axes, such as what
+            the labels of the runs and the bars mean; none if ``None``.
 
     Returns:
         The figure: one panel per set, with a point per run at its rate and
@@ -275,6 +279,12 @@ def plot_success_rates(
         panel.set_title(title)
     panels[0].set_ylim(*_rate_limits(every))
     panels[0].set_ylabel(r"success rate $[\%]$")
+    if note is not None:
+        figure.supxlabel(
+            note,
+            fontsize=matplotlib.rcParams["xtick.labelsize"],
+            color=matplotlib.rcParams["axes.edgecolor"],
+        )
     _legend(figure, colors, [run.method for run in every])
     return figure
 

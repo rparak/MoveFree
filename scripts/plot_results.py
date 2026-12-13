@@ -6,7 +6,8 @@ the runs that its tables name. Draws, by ``configs/viz/results.yaml``
 (``ResultsFiguresConfig``) and ``movefree.viz.results``:
 
 * ``success``: the success rate of every run of every scene set of the config
-  that the report holds, with its Wilson interval;
+  that the report holds, with its Wilson interval and a note under its panels
+  (``success_note``);
 * ``planning_time``: the distribution of the planning times of the timed
   queries, solved or not, of every run of the time table;
 * ``step_time``: the mean time of every step of every method over those runs;
@@ -246,7 +247,7 @@ def figures(
     if sets:
         rates = [(title, [run_rate(row) for row in rows]) for title, rows in sets]
         drawn["success"] = (
-            lambda dark: plot_success_rates(rates, config.methods),
+            lambda dark: plot_success_rates(rates, config.methods, config.success_note),
             [row["run"] for _, rows in sets for row in rows],
         )
     else:
