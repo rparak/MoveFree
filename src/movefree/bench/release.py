@@ -16,6 +16,7 @@ import io
 import socket
 import stat
 import zipfile
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -48,6 +49,8 @@ _RUNS_FOLDER = "runs"
 _ZIP_ARCHIVES = (".pt", ".npz")
 _MIN_MARKER_LENGTH = 3
 _READ_CHUNK = 2**20
+# What reading a damaged member of an archive can raise, besides an OSError.
+_READ_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
 
 
 class ReleaseError(RuntimeError):
@@ -310,7 +313,8 @@ def unpack_archive(path: Path, runs_dir: Path) -> list[Path]:
     that would be one file on a disk that ignores case, or a member inside
     another, are refused, and so is a member whose place lies outside the
     folder of all runs, through a link. Nothing is written unless every
-    member passes.
+    member passes, and a failure while writing, an interruption included,
+    deletes the files written so far.
 
     Args:
         path: The archive.
@@ -325,7 +329,7 @@ def unpack_archive(path: Path, runs_dir: Path) -> list[Path]:
     """
     try:
         archive = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError) as err:
+    except (OSError, *_READ_ERRORS) as err:
         raise ReleaseError(f"cannot read {path} as an archive: {err}") from err
     with archive:
         infos = archive.infolist()
@@ -347,23 +351,67 @@ def unpack_archive(path: Path, runs_dir: Path) -> list[Path]:
             blocked = [parent for parent in target.parents if parent.is_file()]
             if target.exists() or target.is_symlink() or blocked:
                 raise ReleaseError(
-                    f"{target} or a folder of it exists already in {runs_dir}; "
-                    f"a run is never overwritten"
+                    f"{target} or a folder of it exists already in {runs_dir}, and a run is "
+                    f"never overwritten; if an earlier unpacking was cut off, delete the run "
+                    f"folder {target.relative_to(runs_dir).parts[0]} and fetch again"
                 )
             targets.append((info, target))
-        written = []
+        written: list[Path] = []
         try:
             for info, target in targets:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(info) as source, target.open("xb") as sink:
-                    while chunk := source.read(_READ_CHUNK):
-                        sink.write(chunk)
-                written.append(target)
-        except OSError as err:
-            raise ReleaseError(
-                f"unpacking {path.name} failed after {len(written)} files: {err}"
-            ) from err
+                # Opened only if it does not exist: from here on the file is this call's own.
+                with target.open("xb") as sink:
+                    written.append(target)
+                    with archive.open(info) as source:
+                        while chunk := source.read(_READ_CHUNK):
+                            sink.write(chunk)
+        except BaseException as err:
+            # The files of this call go again, so that the runs are as they were.
+            for target in written:
+                target.unlink(missing_ok=True)
+            if isinstance(err, (OSError, *_READ_ERRORS)):
+                raise ReleaseError(
+                    f"unpacking {path.name} failed, nothing was kept: {err}"
+                ) from err
+            raise
     return written
+
+
+def archive_present(path: Path, runs_dir: Path) -> bool:
+    """Whether every file of an archive of a release is in the runs already, with its bytes.
+
+    The members are checked as ``unpack_archive`` checks them, before any is
+    compared.
+
+    Args:
+        path: The archive.
+        runs_dir: Folder of all runs.
+
+    Returns:
+        True if every member is a file in the runs with the same bytes.
+
+    Raises:
+        ReleaseError: If the archive cannot be read, holds no file, or a
+            member is refused.
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            infos = archive.infolist()
+            members = [_member_path(info) for info in infos]
+            if not members:
+                raise ReleaseError(f"{path.name} holds no file")
+            for info, member in zip(infos, members, strict=True):
+                target = runs_dir / member
+                if target.is_symlink() or not target.is_file():
+                    return False
+                if target.stat().st_size != info.file_size:
+                    return False
+                if archive.read(info) != target.read_bytes():
+                    return False
+    except (OSError, *_READ_ERRORS) as err:
+        raise ReleaseError(f"cannot read {path} as an archive: {err}") from err
+    return True
 
 
 def manifest(members: Mapping[str, Sequence[Member]]) -> dict[str, list[dict[str, Any]]]:

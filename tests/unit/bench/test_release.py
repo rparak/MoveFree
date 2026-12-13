@@ -17,6 +17,7 @@ from movefree.bench.release import (
     ZIP_DATE,
     Member,
     ReleaseError,
+    archive_present,
     asset_members,
     find_markers,
     manifest,
@@ -390,3 +391,83 @@ def test_a_run_folder_that_links_out_of_the_runs_is_not_written_through(tmp_path
     with pytest.raises(ReleaseError, match="outside"):
         unpack_archive(path, runs)
     assert list(outside.iterdir()) == []
+
+
+def damaged(path: Path) -> Path:
+    """The archive with a byte of the deflated data of its last member flipped."""
+    with zipfile.ZipFile(path) as archive:
+        info = archive.infolist()[-1]
+    data = bytearray(path.read_bytes())
+    start = info.header_offset + 30 + len(info.filename.encode())
+    data[start + info.compress_size // 2] ^= 0xFF
+    path.write_bytes(bytes(data))
+    return path
+
+
+def written_archive(tmp_path: Path) -> Path:
+    source = tmp_path / "source" / MODEL
+    source.mkdir(parents=True)
+    members = []
+    for name in ("a.txt", "b.txt"):
+        (source / name).write_bytes(np.random.default_rng(len(name)).bytes(4096) + name.encode())
+        members.append(Member(f"{MODEL}/{name}", source / name))
+    path = tmp_path / "models.zip"
+    write_archive(path, members)
+    return path
+
+
+def test_a_damaged_member_keeps_nothing_of_the_archive(tmp_path: Path) -> None:
+    path = damaged(written_archive(tmp_path))
+    runs = tmp_path / "runs"
+
+    with pytest.raises(ReleaseError, match="nothing was kept"):
+        unpack_archive(path, runs)
+    assert list((runs / MODEL).iterdir()) == []
+    with pytest.raises(ReleaseError, match="as an archive"):
+        archive_present(path, tmp_path / "source")
+
+
+def test_an_interrupted_unpacking_keeps_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = written_archive(tmp_path)
+    runs = tmp_path / "runs"
+    opened = zipfile.ZipFile.open
+
+    def open_member(self: zipfile.ZipFile, name: object, *args: object, **kwargs: object) -> object:
+        if getattr(name, "filename", name).endswith("b.txt"):
+            raise KeyboardInterrupt
+        return opened(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", open_member)
+
+    with pytest.raises(KeyboardInterrupt):
+        unpack_archive(path, runs)
+    assert list((runs / MODEL).iterdir()) == []
+
+
+def test_an_archive_is_present_only_if_every_file_is_there_with_its_bytes(tmp_path: Path) -> None:
+    path = written_archive(tmp_path)
+    runs = tmp_path / "runs"
+
+    assert not archive_present(path, runs)
+    unpack_archive(path, runs)
+    assert archive_present(path, runs)
+    data = (runs / MODEL / "a.txt").read_bytes()
+    (runs / MODEL / "a.txt").write_bytes(bytes([data[0] ^ 1]) + data[1:])
+    assert not archive_present(path, runs)
+    (runs / MODEL / "a.txt").unlink()
+    assert not archive_present(path, runs)
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [({"/etc/passwd": b"x"}, "not a plain file of a run"), ({}, "holds no file")],
+)
+def test_an_archive_is_checked_before_it_is_compared(
+    tmp_path: Path, files: dict[str, bytes], message: str
+) -> None:
+    path = archive_of(tmp_path / "a.zip", files)
+
+    with pytest.raises(ReleaseError, match=message):
+        archive_present(path, tmp_path / "runs")
