@@ -333,12 +333,20 @@ def history(label: str = "CVAE", color: str = "#f47230", **changes: object) -> T
 
 
 def test_training_figure_shows_the_losses_the_rate_and_the_selected_epoch() -> None:
+    mse = history(
+        "MSE baseline",
+        "#8a63d2",
+        validation_loss=np.array([2.0, 1.5, 1.2, 1.1, 1.0, 1.05]),
+        any_of_n=np.array([0.1, 0.3, 0.2]),
+        selected_epoch=4,
+    )
     with plot_style():
-        figure = plot_training_history([history(), history("MSE baseline", "#8a63d2")])
+        figure = plot_training_history([history(selected_epoch=6), mse])
 
     losses, rates = figure.axes
     assert losses.get_yscale() == "log"
-    assert rates.get_ylabel() == "any-of-8 success $[\\%]$"
+    assert rates.get_ylabel() == "validation success,\nany of 8 candidates $[\\%]$"
+    assert [text.get_text() for text in losses.texts] == ["losses not comparable\nbetween models"]
     assert legend_labels(figure) == [
         "CVAE",
         "MSE baseline",
@@ -346,20 +354,45 @@ def test_training_figure_shows_the_losses_the_rate_and_the_selected_epoch() -> N
         "validation loss",
         "selected epoch",
     ]
-    # Per model: the training and the validation loss, and the line of the selected epoch.
+    # Per model: the training and the validation loss.
     cvae = [line for line in losses.get_lines() if to_hex(line.get_color()) == "#f47230"]
-    assert [line.get_linestyle() for line in cvae] == ["-", "--", ":"]
+    assert [line.get_linestyle() for line in cvae[:2]] == ["-", "--"]
     assert list(cvae[0].get_ydata()) == [1.0, 0.5, 0.3, 0.2, 0.15, 0.1]
-    assert list(cvae[2].get_xdata()) == [4, 4]
-    # The rate of every pass in percent, the selected one ringed.
+    # The rate of every pass in percent.
     marked = [line for line in rates.get_lines() if to_hex(line.get_color()) == "#f47230"]
     assert list(marked[0].get_ydata()) == pytest.approx([50.0, 80.0, 70.0])
-    (ring,) = [
-        line
-        for line in rates.get_lines()
-        if line.get_markerfacecolor() == "none" and to_hex(line.get_markeredgecolor()) == "#f47230"
-    ]
-    assert list(ring.get_xdata()) == [4] and list(ring.get_ydata()) == [80.0]
+
+    def rings(panel: object, color: str) -> list[tuple[float, float]]:
+        return [
+            (float(line.get_xdata()[0]), float(line.get_ydata()[0]))
+            for line in panel.get_lines()
+            if line.get_markerfacecolor() == "none" and to_hex(line.get_markeredgecolor()) == color
+        ]
+
+    def drops(panel: object, color: str) -> list[list[list[float]]]:
+        return [
+            segment.tolist()
+            for collection in panel.collections
+            if to_hex(collection.get_colors()[0]) == color
+            for segment in collection.get_segments()
+        ]
+
+    low, high = losses.get_ylim()[0], rates.get_ylim()[1]
+    # The selected epoch of each model is ringed on its own curves, its validation loss
+    # and its rate, and its dotted line runs from the ring to the better end of the axis:
+    # down to the bottom for the loss, up to the top for the rate.
+    for color, epoch, loss, rate in (("#f47230", 6, 0.35, 70.0), ("#8a63d2", 4, 1.1, 30.0)):
+        assert rings(losses, color) == [(epoch, pytest.approx(loss))]
+        assert rings(rates, color) == [(epoch, pytest.approx(rate))]
+        assert drops(losses, color) == [[[epoch, low], [epoch, pytest.approx(loss)]]]
+        assert drops(rates, color) == [[[epoch, pytest.approx(rate)], [epoch, high]]]
+    # The limits still hold every curve; the exact ends of the lines above show that the
+    # marks did not move them.
+    assert low < 0.1 and high > 80.0
+    # The key of the selected epoch carries the ring of the panels.
+    (legend,) = figure.legends
+    key = legend.legend_handles[-1]
+    assert key.get_marker() == "o" and key.get_markerfacecolor() == "none"
 
 
 @pytest.mark.parametrize(
@@ -370,6 +403,7 @@ def test_training_figure_shows_the_losses_the_rate_and_the_selected_epoch() -> N
         ({"validation_loss": np.array([1.0, 0.0, 1.0, 1.0, 1.0, 1.0])}, "positive"),
         ({"any_of_n": np.array([0.5, 1.2, 0.7])}, "within"),
         ({"selected_epoch": 3}, "selected epoch"),
+        ({"validation_epochs": np.array([2, 4, 7])}, "needs an epoch"),
     ],
 )
 def test_a_training_history_must_fit_its_figure(changes: dict, message: str) -> None:

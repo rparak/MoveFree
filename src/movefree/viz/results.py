@@ -100,6 +100,11 @@ _RUN_ALPHA = 0.55
 _VALIDATION_STYLE = "--"
 # The line that marks the selected epoch.
 _SELECTED_STYLE = ":"
+# The note in the panel of the losses of the training history.
+_LOSS_NOTE = "losses not comparable\nbetween models"
+# Where the note stands in the panel of the losses, in axes coordinates: right, a little
+# below the middle of the height, clear of the selected-epoch line of the MSE model.
+_LOSS_NOTE_PLACE = (0.97, 0.45)
 
 
 @dataclass(frozen=True)
@@ -621,6 +626,8 @@ class TrainingHistory:
             raise ValueError(f"{self.label}: a loss must be positive and finite on a log axis")
         if not ((self.any_of_n >= 0.0) & (self.any_of_n <= 1.0)).all():
             raise ValueError(f"{self.label}: a rate must lie within [0, 1]")
+        if not set(self.validation_epochs.tolist()) <= set(self.epochs.tolist()):
+            raise ValueError(f"{self.label}: every validation pass needs an epoch")
         if self.selected_epoch not in set(self.validation_epochs.tolist()):
             raise ValueError(f"{self.label}: the selected epoch has no validation pass")
 
@@ -633,9 +640,13 @@ def plot_training_history(histories: Sequence[TrainingHistory]) -> Figure:
 
     Returns:
         The figure: on the left the training loss (solid) and the validation
-        loss (dashed) on a logarithmic axis, on the right the any-of-N
-        success rate of every validation pass; a dotted line marks the
-        selected epoch of each model, whose rate is ringed.
+        loss (dashed) on a logarithmic axis, with a note that the losses of
+        different models are not comparable; on the right the any-of-N
+        success rate of every validation pass. The selected epoch of each
+        model is ringed on its own curves, its validation loss and its rate,
+        and a dotted line in its colour runs from each ring toward the better
+        end of the axis (down for the loss, up for the rate), so that it stays
+        clear of the curves on the other side of the ring.
 
     Raises:
         ValueError: If there is no run, or the runs differ in N.
@@ -664,36 +675,61 @@ def plot_training_history(histories: Sequence[TrainingHistory]) -> Figure:
             marker=METHOD_MARKERS["il"],
             markersize=_POINT_SIZE / 2,
         )
+    losses.set_yscale("log")
+    # The limits of the curves alone, fixed before the marks of the selected epochs,
+    # each of which runs to an edge of its panel.
+    for panel in (losses, rates):
+        panel.set_ylim(*panel.get_ylim())
+    for history in histories:
         chosen = list(history.validation_epochs).index(history.selected_epoch)
-        rates.plot(
-            history.selected_epoch,
-            _PERCENT * history.any_of_n[chosen],
-            linestyle="none",
-            marker="o",
-            markersize=_POINT_SIZE * 2,
-            markerfacecolor="none",
-            markeredgecolor=history.color,
-            markeredgewidth=_CURVE_WIDTH,
-        )
-        for panel in (losses, rates):
-            panel.axvline(
+        epoch = list(history.epochs).index(history.selected_epoch)
+        loss = history.validation_loss[epoch]
+        rate = _PERCENT * history.any_of_n[chosen]
+        # Better is a lower loss and a higher rate.
+        for panel, value, edge in (
+            (losses, loss, losses.get_ylim()[0]),
+            (rates, rate, rates.get_ylim()[1]),
+        ):
+            panel.vlines(
                 history.selected_epoch,
+                min(value, edge),
+                max(value, edge),
                 color=history.color,
                 linewidth=_ECDF_WIDTH,
                 linestyle=_SELECTED_STYLE,
             )
-    losses.set_yscale("log")
+            panel.plot(
+                history.selected_epoch,
+                value,
+                linestyle="none",
+                marker="o",
+                markersize=_POINT_SIZE * 2,
+                markerfacecolor="none",
+                markeredgecolor=history.color,
+                markeredgewidth=_CURVE_WIDTH,
+            )
     losses.set_xlabel("epoch")
     losses.set_ylabel("loss (normalized)")
+    # The note and the keys of the line styles belong to no model: in the grey of the
+    # axes of the style.
+    muted = matplotlib.rcParams["axes.edgecolor"]
+    losses.text(
+        *_LOSS_NOTE_PLACE,
+        _LOSS_NOTE,
+        transform=losses.transAxes,
+        ha="right",
+        va="center",
+        color=muted,
+        fontsize=matplotlib.rcParams["xtick.labelsize"],
+    )
     rates.set_xlabel("epoch")
-    rates.set_ylabel(f"any-of-{samples.pop()} success $[\\%]$")
+    rates.set_ylabel(f"validation success,\nany of {samples.pop()} candidates $[\\%]$")
     rates.yaxis.set_major_formatter(PercentFormatter(decimals=0, symbol=""))
     handles = [
         Line2D([], [], color=history.color, linewidth=_CURVE_WIDTH, label=history.label)
         for history in histories
     ]
-    # The keys of the line styles belong to no model: in the grey of the axes of the style.
-    key = matplotlib.rcParams["axes.edgecolor"]
+    key = muted
     handles += [
         Line2D([], [], color=key, linewidth=_CURVE_WIDTH, label="training loss"),
         Line2D(
@@ -710,6 +746,11 @@ def plot_training_history(histories: Sequence[TrainingHistory]) -> Figure:
             color=key,
             linewidth=_ECDF_WIDTH,
             linestyle=_SELECTED_STYLE,
+            # A smaller ring than in the panels, to fit the height of a legend row.
+            marker="o",
+            markersize=_POINT_SIZE,
+            markerfacecolor="none",
+            markeredgecolor=key,
             label="selected epoch",
         ),
     ]

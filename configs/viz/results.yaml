@@ -37,7 +37,7 @@ dark_stages:
 
 # The success rate of every run with its Wilson interval, one panel per scene set.
 sets:
-  - {table: final_test, title: final test}
+  - {table: final_test, title: Final test}
   - {table: ood_size_yaw, title: OOD size and yaw}
   - {table: ood_place, title: OOD place}
 
