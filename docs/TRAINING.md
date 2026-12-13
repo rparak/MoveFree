@@ -64,4 +64,6 @@ The benchmark judges a whole method, with its check, repair and fallback. `scrip
 python scripts/evaluate_model.py --run runs/<run> --dataset <dataset> --split test --samples 8 --name model_<run>
 ```
 
+`<dataset>` is the name of the dataset's folder under `data/`. The published dataset has the splits `train`, `validation` and `test`. A dataset of `examples/make_dataset.py` has `train` and `validation` only, so use `--split validation` for it.
+
 The published comparison of the CVAE with the MSE baseline (criterion C4) is made this way; see [docs/SPEC.md](SPEC.md).
