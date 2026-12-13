@@ -18,6 +18,7 @@ from movefree.bench.runs import (
     environment,
     git_state,
     load_average,
+    new_run_dir,
     stored_git_state,
     write_json,
 )
@@ -261,3 +262,41 @@ def test_load_average_names_the_three_spans_of_the_machine(
     monkeypatch.setattr(os, "getloadavg", lambda: (1.0, 2.0, 3.0))
 
     assert load_average() == {"1_min": 1.0, "5_min": 2.0, "15_min": 3.0}
+
+
+def test_new_run_dir_finds_the_folder_that_create_run_made(
+    tmp_path: Path, repository: Path
+) -> None:
+    runs_dir = tmp_path / "runs"
+    old = create_run(runs_dir, "benchmark_il", NOW - datetime.timedelta(minutes=1), {}, repository)
+    before = set(runs_dir.iterdir())
+    made = create_run(runs_dir, "benchmark_il", NOW, {}, repository)
+
+    assert new_run_dir(runs_dir, before, "benchmark_il") == made
+    assert old in before
+
+
+def test_new_run_dir_takes_the_whole_name_and_folders_only(tmp_path: Path) -> None:
+    # A run whose name ends with the name, a file and a folder without a stamp do not count.
+    for entry in (
+        "2026-12-13_1424_my_benchmark_il",
+        "2026-12-13_1424_benchmark_ils",
+        "benchmark_il",
+    ):
+        (tmp_path / entry).mkdir()
+    (tmp_path / "2026-12-13_1425_benchmark_il.txt").write_text("", encoding="utf-8")
+    (tmp_path / "2026-12-13_1426_benchmark_il").write_text("", encoding="utf-8")
+    (tmp_path / "2026-12-13_1424_benchmark_il").mkdir()
+
+    found = new_run_dir(tmp_path, set(), "benchmark_il")
+
+    assert found == tmp_path / "2026-12-13_1424_benchmark_il"
+
+
+@pytest.mark.parametrize("folders", [[], ["2026-12-13_1424_test", "2026-12-13_1425_test"]])
+def test_new_run_dir_needs_exactly_one_new_folder(tmp_path: Path, folders: list[str]) -> None:
+    for folder in folders:
+        (tmp_path / folder).mkdir()
+
+    with pytest.raises(RunError, match=r"expected one new folder <YYYY-MM-DD_HHMM>_test"):
+        new_run_dir(tmp_path, set(), "test")

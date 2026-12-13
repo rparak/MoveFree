@@ -19,6 +19,7 @@ from movefree.viz.scene import (
     planned_path_overlay,
     raw_path_overlay,
 )
+from movefree.viz.window import ViewerWindowError, play_in_window
 
 __all__ = [
     "CameraPose",
@@ -28,6 +29,7 @@ __all__ = [
     "PlannedScene",
     "PlotStyleError",
     "SceneRenderer",
+    "ViewerWindowError",
     "build_visual_model",
     "camera_axes",
     "constant_speed_frames",
@@ -39,6 +41,7 @@ __all__ = [
     "plot_passage_shares",
     "plot_style",
     "planned_path_overlay",
+    "play_in_window",
     "playback_frames",
     "raw_path_overlay",
     "save_figure",

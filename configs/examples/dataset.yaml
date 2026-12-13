@@ -1,0 +1,18 @@
+# A small dataset for examples/dataset_and_training.py: the expert of the published
+# dataset (configs/datasets/final.yaml) on a few scenes, so the example runs in about a
+# minute. Its model shows the steps, not the published results.
+# Schema: movefree.config.DatasetConfig. Paths are relative to configs/.
+# Run by: python examples/dataset_and_training.py
+
+robot: robots/ur5e.yaml
+scenes: scenes/train.yaml
+collision: collision/checker.yaml
+planner: planners/rrt_connect.yaml
+planner_seeds: 2
+checked_waypoints: 16
+expert_safety_margin: 0.02
+
+# Scene seeds far from those of the published sets.
+splits:
+  - {name: train, first_scene_seed: 900000, scene_count: 24}
+  - {name: validation, first_scene_seed: 900100, scene_count: 6}

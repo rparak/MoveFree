@@ -69,7 +69,6 @@ import datetime
 import json
 import logging
 import sys
-import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -104,8 +103,10 @@ from movefree.viz import (
     PathOverlay,
     PlannedScene,
     SceneRenderer,
+    ViewerWindowError,
     plan_for_display,
     planned_path_overlay,
+    play_in_window,
     playback_frames,
     raw_path_overlay,
     stored_for_display,
@@ -583,41 +584,17 @@ def _play_in_window(
     loops: int | None,
 ) -> None:
     """Plays the motion of a planned scene in a viewer window until it is closed."""
-    import mujoco.viewer  # Needs a display; imported only where a window is opened.
-
-    q_goal = np.array(planned.scene.q_goal)
-    frames = frames_of(planned, render)
-    frame_time = 1.0 / render.playback.frames_per_second
     try:
-        viewer = mujoco.viewer.launch_passive(
-            renderer.model, renderer.data, show_left_ui=False, show_right_ui=False
+        play_in_window(
+            renderer,
+            frames_of(planned, render),
+            np.array(planned.scene.q_goal),
+            overlays,
+            render.playback.frames_per_second,
+            loops,
         )
-    except RuntimeError as err:
-        raise ReplayError(f"cannot open a viewer window: {err}") from err
-    with viewer:
-        camera = renderer.camera()
-        with viewer.lock():
-            viewer.cam.type = camera.type
-            viewer.cam.lookat[:] = camera.lookat
-            viewer.cam.distance = camera.distance
-            viewer.cam.azimuth = camera.azimuth
-            viewer.cam.elevation = camera.elevation
-            viewer.opt.sitegroup[:] = renderer.option.sitegroup
-        played = 0
-        while viewer.is_running() and (loops is None or played < loops):
-            for q in frames:
-                if not viewer.is_running():
-                    break
-                shown = time.perf_counter()
-                with viewer.lock():
-                    renderer.set_configuration(q)
-                    # Again for every frame: which edges of the box are seen depends on
-                    # the camera, which can be moved in the window.
-                    viewer.user_scn.ngeom = 0
-                    renderer.decorate(viewer.user_scn, q_goal, overlays, camera=viewer.cam)
-                viewer.sync()
-                time.sleep(max(0.0, frame_time - (time.perf_counter() - shown)))
-            played += 1
+    except ViewerWindowError as err:
+        raise ReplayError(str(err)) from err
 
 
 def main(argv: list[str] | None = None) -> int:

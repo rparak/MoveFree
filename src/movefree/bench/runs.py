@@ -15,7 +15,7 @@ import os
 import platform
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -46,6 +46,8 @@ stores their values."""
 _RUN_NAME = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
 # A run folder is named by the minute it was started in and the name of the run.
 _STAMP_FORMAT = "%Y-%m-%d_%H%M"
+# What _STAMP_FORMAT writes.
+_STAMP_PATTERN = r"\d{4}-\d{2}-\d{2}_\d{4}"
 _LINUX_CPU_INFO = Path("/proc/cpuinfo")
 _BYTES_PER_GIB = 2**30
 _WORK_TREE_CLEAN = "work tree clean"
@@ -55,6 +57,38 @@ _DIGEST_PREFIX = "digest of the differences: "
 
 class RunError(RuntimeError):
     """Raised when a run folder cannot be created or its provenance cannot be read."""
+
+
+def new_run_dir(runs_dir: Path, before: Set[Path], name: str) -> Path:
+    """Finds the folder that a script has just made for a run of a name.
+
+    For a caller that starts a script in another process: the script names its
+    folder by the minute it starts, which the caller does not know.
+
+    Args:
+        runs_dir: Directory that holds all runs.
+        before: The entries of ``runs_dir`` before the script started.
+        name: Name of the run.
+
+    Returns:
+        The one new folder ``<runs_dir>/<YYYY-MM-DD_HHMM>_<name>``.
+
+    Raises:
+        RunError: If there is not exactly one such new folder, for example
+            because another process made one of the same name meanwhile.
+    """
+    pattern = re.compile(f"{_STAMP_PATTERN}_{re.escape(name)}")
+    found = sorted(
+        path
+        for path in set(Path(runs_dir).iterdir()) - set(before)
+        if path.is_dir() and pattern.fullmatch(path.name)
+    )
+    if len(found) != 1:
+        raise RunError(
+            f"expected one new folder <YYYY-MM-DD_HHMM>_{name} in {runs_dir}, "
+            f"found {[path.name for path in found]}"
+        )
+    return found[0]
 
 
 def create_run(
