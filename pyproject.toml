@@ -4,16 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "movefree"
-version = "0.1.0"
-description = "Imitation learning for collision-free motion planning of a UR5e in MuJoCo."
+version = "1.0.0"
+description = "Learned collision-free motion planning for a UR5e robot arm in MuJoCo."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-authors = [{ name = "Roman Parak" }]
+authors = [{ name = "Roman Parak", email = "roman.parak@outlook.com" }]
 keywords = ["robotics", "motion-planning", "imitation-learning", "mujoco", "ur5e"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
