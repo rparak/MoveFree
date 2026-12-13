@@ -113,7 +113,9 @@ def train(args: argparse.Namespace) -> TrainingRun:
 def main(argv: list[str] | None = None) -> int:
     """Trains the model and prints how it was selected and what comes next."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--model", choices=("cvae", "mse"), default="cvae")
+    parser.add_argument(
+        "--model", choices=("cvae", "mse"), default="cvae", help="the CVAE or the MSE baseline"
+    )
     parser.add_argument("--epochs", type=int, help="epochs (default: those of the config)")
     parser.add_argument(
         "--dataset",

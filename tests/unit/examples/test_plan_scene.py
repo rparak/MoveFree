@@ -244,7 +244,7 @@ def test_a_missing_released_model_ends_with_how_to_fetch_it(
     assert str(released.value).startswith("error: runs/released is not a finished run")
     assert str(released.value).endswith(
         "fetch the released models with: "
-        "python scripts/fetch_models.py --release configs/release/v1.0.0.yaml"
+        "python scripts/fetch_models.py --release configs/release/v1.0.0.yaml --assets models"
     )
 
 

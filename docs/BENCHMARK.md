@@ -1,6 +1,6 @@
 # Run the benchmark
 
-The benchmark plans one query per scene of a scene set with one method, judges every result, and stores everything in a run folder. Every number of the published results comes from such runs.
+The benchmark plans one query per scene of a scene set with one method, judges every result, and stores everything in a run folder. Every number of the published results comes from such runs. Times are rough: they come from stored runs on the machine of the published results, an Apple M2 Pro.
 
 ## What is measured
 
@@ -42,7 +42,11 @@ python scripts/evaluate.py --config configs/evaluation/final_test.yaml \
   --setting rrt_connect_p0 --name final_test_rrt_connect_p0
 ```
 
-A learned method takes about 5 minutes for 1,000 scenes, RRT-Connect about 10. To benchmark your own model, add it to the `models` of a copy of the config and name it with `--model`.
+A learned method takes about 5 minutes for 1,000 scenes, RRT-Connect about 10.
+
+### Benchmark your own model
+
+Add its training run to the `models` of a copy of the evaluation config, and name it with `--model`.
 
 ## Keep the timings clean
 
@@ -62,7 +66,7 @@ Above that 1-minute load average the run writes nothing and exits with code 3, s
 | `config.yaml` | every config the run used, resolved, with the setting and the model |
 | `git_commit.txt` | the commit of the code, and whether the work tree differed from it |
 | `environment.json` | the operating system, the CPU and its memory, Python and the library versions |
-| `queries.jsonl` | one line per query: its seeds, its outcome, its times and the stage of MoveFree-IL-Hybrid |
+| `queries.jsonl` | one line per query: its seeds, its outcome, its times and the stage of MoveFree-IL-Hybrid (CVAE) |
 | `paths.npz` | the geometric path and the timed trajectory of every solved query |
 | `metrics.json` | the counts of the outcomes, the planning times with the times by step and of the post-processing, the path and trajectory measures, the load of the machine |
 
@@ -80,10 +84,10 @@ A query whose planning hit the time limit in either run is exempt from the path 
 
 ## Look at a result
 
-`scripts/replay.py` draws the stored paths and trajectories of a run without planning again, as images or as the frames of a motion:
+`scripts/replay.py` shows the stored paths and trajectories of a run without planning again: as images, as the frames of a motion, or in the MuJoCo viewer (`--mode window`, under `mjpython` on macOS):
 
 ```bash
 python scripts/replay.py --mode image --evaluation-run runs/<run> --scene-seeds 121006 --name look_121006
 ```
 
-To watch a motion in the MuJoCo viewer, plan it with [examples/plan_scene.py](../examples/plan_scene.py) `--replay` (under `mjpython` on macOS).
+To plan a scene and watch it at once, use [examples/plan_scene.py](../examples/plan_scene.py) `--replay`.

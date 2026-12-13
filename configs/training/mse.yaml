@@ -2,9 +2,9 @@
 # model of your own. Schema: movefree.config.TrainingConfig. Paths are relative
 # to configs/. The values are those of the published model of training seed 0
 # (configs/training/final/mse_s0.yaml); a unit test keeps the two equal.
-# Run by: python scripts/train.py --config configs/training/mse.yaml --name train_mse
+# Run by: python scripts/train.py --config configs/training/mse.yaml --name mse_s0
 #   [--dataset <folder>]
-# On the final dataset a run takes about 35 min on an Apple M2 Pro, after a
+# On the final dataset a run takes roughly 35 min on an Apple M2 Pro, after a
 # check of every training target of about 2 h. Later runs reuse a passed check
 # while the paths used (waypoints, selection, planner_seeds,
 # train_scene_fraction), the robot and checker configs, the library versions
@@ -65,8 +65,8 @@ data:
 seed: 0
 
 # cpu: the same numbers on every run of a machine, the default. Options: mps,
-# the GPU of an Apple Silicon Mac, and cuda, an NVIDIA GPU, which is untested:
-# no machine of the project has one. A run fails on a machine that does not
+# the GPU of an Apple Silicon Mac, and cuda, an NVIDIA GPU, which is untested.
+# A run fails on a machine that does not
 # have its device.
 device: cpu
 

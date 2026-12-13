@@ -28,7 +28,7 @@ goal_tolerance: 1.0e-9
 trajectory_check_time_step: 0.00037
 
 # The released CVAE model of training seed 0 (scripts/fetch_models.py --release
-# configs/release/v1.0.0.yaml); replace it by a training run of your own.
+# configs/release/v1.0.0.yaml --assets models); replace it by a training run of your own.
 models:
   - {name: cvae, training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0}
 

@@ -1,6 +1,6 @@
 # Reproduce the published results
 
-Every published number comes from a stored run, and the final report names them all. There are two routes: rebuild the report from the released runs in a few minutes, or make every run again from scratch.
+Every published number comes from a stored run, and the final report names them all. There are two routes: rebuild the report from the released runs in a few minutes, or make every run again from scratch. Times are rough: they come from stored runs on the machine of the published results, an Apple M2 Pro.
 
 ## Route A: rebuild the report from the released runs
 
@@ -8,8 +8,9 @@ Every published number comes from a stored run, and the final report names them 
 python scripts/fetch_models.py
 python scripts/fetch_models.py --release configs/release/v1.0.0.yaml --assets models runs paths report
 python scripts/report_final.py --config configs/report/final.yaml --name final_report_check
-cmp runs/*_final_report_check/report.md runs/2026-12-11_1224_final_report/report.md
-cmp runs/*_final_report_check/metrics.json runs/2026-12-11_1224_final_report/metrics.json
+new=$(ls -d runs/*_final_report_check | tail -1)
+cmp $new/report.md runs/2026-12-11_1224_final_report/report.md
+cmp $new/metrics.json runs/2026-12-11_1224_final_report/metrics.json
 ```
 
 The four archives of the release, about 410 MB together, are checked against the SHA-256 in `configs/release/v1.0.0.yaml` and unpacked into `runs/`: the six final models, every evaluation and analysis run that the report reads, their stored paths, and the report itself with its figures. `report_final.py` checks every run against the role it plays and gives the verdicts on C1 to C5; both `cmp` commands print nothing when the rebuilt report is identical. This needs no planning and takes a few minutes after the download.
@@ -37,14 +38,14 @@ The same scripts made every published run, one at a time, from a clean work tree
 | Step | Command | Time, rough |
 | --- | --- | --- |
 | 1. The dataset | `python scripts/generate_dataset.py --config configs/datasets/final.yaml --name final --workers 12` | 5.5 h |
-| 2. Twelve models: the CVAE and the MSE baseline with seeds 0, 1 and 2, and the CVAE on 5,000 and 10,000 training scenes | `python scripts/train.py --config configs/training/final/<model>.yaml --name final_<model> --dataset <dataset>`, once per file in `configs/training/final/` | 2 h for the first target check, then 20–35 min a model; about 9 h |
+| 2. Twelve models: the CVAE and the MSE baseline with seeds 0, 1 and 2, and the CVAE on 5,000 and 10,000 training scenes | `python scripts/train.py --config configs/training/final/<model>.yaml --name final_<model> --dataset <dataset>`, once per file in `configs/training/final/` | 2 h for the target check of the full training set, less for the smaller sets, then 20–35 min a model; about 9 h |
 | 3. The final test, its timing repeat and the OOD sets | `python scripts/evaluate.py --config configs/evaluation/<set>.yaml --setting <setting> [--model <model>] --max-load 1.5 --name <name>`, for every run that `configs/report/final.yaml` names | 4 h |
 | 4. The ablations: N, the MSE planner, the dataset size | the same, with the settings `il_n8` to `il_hybrid_n64_b0p05`, `il_n1` with `mse_s*`, and `il_n16` and `il_hybrid_n16_b0p05` with `scenes5000_s*` and `scenes10000_s*` | 2.5 h |
 | 5. The model alone (C4) and the class coverage | `python scripts/evaluate_model.py --run runs/<model run> --dataset <dataset> --split test --samples 8 --name c4_<model>`, and `--samples 16` for the coverage | 35 min |
-| 6. The inference time | `python scripts/measure_inference.py --config configs/evaluation/final_test.yaml --setting il_n16 --model <model> --name inference_<model>` | 10 min |
+| 6. The inference time | `python scripts/measure_inference.py --config configs/evaluation/final_test.yaml --setting il_n16 --model <model> --max-load 1.5 --name inference_<model>` | 10 min |
 | 7. The report | `python scripts/report_final.py --config <your report config> --name final_report` | 1 min |
 
-`configs/report/final.yaml` lists the run of every role. Your runs get other folder names: name them in a copy of that config, and the models of steps 3 to 6 in the `models` of copies of the evaluation configs.
+`configs/report/final.yaml` lists the run of every role. Your runs get other folder names: name them in a copy of that config. For the models of steps 3 to 6, see [Benchmark your own model](BENCHMARK.md#benchmark-your-own-model).
 
 The training configs in `configs/training/final/` are those that made the published models, resolved from their runs. Trained again from the stored dataset, the CVAE of seed 0 gave the same model, byte for byte apart from the commit it records.
 

@@ -3,13 +3,13 @@
 Read it top to bottom: the tutorial is the first function, ``plan_and_show``; the
 command line follows below it. MoveFree-IL and MoveFree-IL-Hybrid need a trained
 model, by default the released one:
-python scripts/fetch_models.py --release configs/release/v1.0.0.yaml
+python scripts/fetch_models.py --release configs/release/v1.0.0.yaml --assets models
 A scene of your own may lie outside the scenes the model was trained on; there
 MoveFree-IL can fail, and MoveFree-IL-Hybrid recovers by repair or by fallback.
 Each method plans one query here, so its planning time includes its start-up;
 examples/benchmark.py measures planning times over many queries.
 
-    python examples/plan_scene.py --seed 121006         # a random scene
+    python examples/plan_scene.py --seed 121006         # a scene of the generator, by its seed
     python examples/plan_scene.py --own-scene           # the scene defined below
     mjpython examples/plan_scene.py --method il-hybrid --replay   # mjpython on macOS
     python examples/plan_scene.py --image /tmp/scene.png          # without a display
@@ -110,7 +110,7 @@ def plan_and_show(args: argparse.Namespace) -> int:
 
 METHODS = ("rrt-connect", "il", "il-hybrid")
 STAGES = {"check": "candidate passed", "repair": "repaired", "fallback": "fell back"}
-FETCH = "python scripts/fetch_models.py --release configs/release/v1.0.0.yaml"
+FETCH = "python scripts/fetch_models.py --release configs/release/v1.0.0.yaml --assets models"
 RELEASE_CONFIG = REPOSITORY_CONFIGS / "release/v1.0.0.yaml"
 
 
@@ -124,14 +124,18 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     scene_choice = parser.add_mutually_exclusive_group()
-    scene_choice.add_argument("--seed", type=int, default=DEFAULT_SCENE_SEED, help="random scene")
+    scene_choice.add_argument(
+        "--seed", type=int, default=DEFAULT_SCENE_SEED, help="seed of a scene of the generator"
+    )
     scene_choice.add_argument("--own-scene", action="store_true", help="plan in OWN_SCENE")
-    parser.add_argument("--method", choices=(*METHODS, "all"), default="all")
+    parser.add_argument(
+        "--method", choices=(*METHODS, "all"), default="all", help="the method, or all three"
+    )
     parser.add_argument(
         "--training-run",
         type=Path,
-        help="model of MoveFree-IL and -Hybrid: a run folder, absolute or relative to the "
-        "repository root",
+        help="model of MoveFree-IL (CVAE) and MoveFree-IL-Hybrid (CVAE): a run folder, "
+        "absolute or relative to the repository root",
     )
     parser.add_argument("--replay", action="store_true", help="play the motion in the viewer")
     parser.add_argument("--image", type=Path, help="save an image (.png or .jpg) to this file")

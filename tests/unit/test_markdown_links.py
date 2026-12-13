@@ -118,3 +118,10 @@ def test_a_link_in_a_form_that_is_not_read_fails() -> None:
 @pytest.mark.parametrize("document", MARKDOWN)
 def test_no_markdown_file_links_to_a_branch_or_tag_of_the_repository(document: str) -> None:
     assert not REPOSITORY_URL.search((REPO / document).read_text(encoding="utf-8"))
+
+
+def test_the_readme_has_no_semicolon_outside_code() -> None:
+    text = FENCE.sub("", (REPO / "README.md").read_text(encoding="utf-8"))
+    prose = re.sub(r"(`+)[^\n]*?\1|&[A-Za-z0-9#]+;", "", text)  # code spans and entities
+    lines = [line for line in prose.splitlines() if ";" in line]
+    assert not lines, f"semicolons in the README: {lines}"

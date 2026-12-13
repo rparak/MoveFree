@@ -3,9 +3,9 @@
 # Paths are relative to configs/. The values are those of the published model of
 # training seed 0 (configs/training/final/cvae_s0.yaml); a unit test keeps the
 # two equal. The keys shared with configs/training/mse.yaml are commented there.
-# Run by: python scripts/train.py --config configs/training/cvae.yaml --name train_cvae
+# Run by: python scripts/train.py --config configs/training/cvae.yaml --name cvae_s0
 #   [--dataset <folder>]
-# On the final dataset a run takes about 23 min on an Apple M2 Pro, after a
+# On the final dataset a run takes roughly 23 min on an Apple M2 Pro, after a
 # check of every training target of about 2 h. Later runs reuse a passed check
 # while the paths used (waypoints, selection, planner_seeds,
 # train_scene_fraction), the robot and checker configs, the library versions

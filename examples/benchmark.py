@@ -1,7 +1,7 @@
 """Runs the benchmark of the three methods on a few scenes and prints a table.
 
-Each setting of the evaluation config, RRT-Connect (baseline), MoveFree-IL and
-MoveFree-IL-Hybrid, is run on the scenes of the config with the library function
+Each setting of the evaluation config, RRT-Connect (baseline), MoveFree-IL (CVAE)
+and MoveFree-IL-Hybrid (CVAE), is run on the scenes of the config with the library function
 that ``scripts/evaluate.py`` calls for the published results. Every run is stored
 under ``runs/`` with its config, its git commit, every query (``queries.jsonl``)
 and its summary (``metrics.json``); the table is read from the summaries. A query
@@ -11,7 +11,7 @@ trajectory is checked and reported apart.
 
 ``--training-run`` names the trained model of the learned methods: by default the
 released CVAE of training seed 0, which ``python scripts/fetch_models.py --release
-configs/release/v1.0.0.yaml`` puts under ``runs/``, or a run of ``python
+configs/release/v1.0.0.yaml --assets models`` puts under ``runs/``, or a run of ``python
 examples/train_model.py``. Given more than once, the learned methods run with each
 model and the table shows them side by side, so a new model can be compared with
 the released one. RRT-Connect needs no model and runs once.
@@ -54,7 +54,7 @@ RELEASE_CONFIG = REPO_ROOT / "configs" / "release" / "v1.0.0.yaml"
 RUNS_DIR = REPO_ROOT / "runs"
 # How MoveFree-IL-Hybrid came to its paths.
 STAGES = {"check": "passed", "repair": "repaired", "fallback": "fell back"}
-FETCH = "python scripts/fetch_models.py --release configs/release/v1.0.0.yaml"
+FETCH = "python scripts/fetch_models.py --release configs/release/v1.0.0.yaml --assets models"
 
 
 def table(rows: list[tuple[str, str, str, dict]]) -> str:

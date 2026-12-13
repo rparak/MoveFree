@@ -1,6 +1,6 @@
 # Generate a dataset and train a model
 
-A model learns from the paths of the expert, RRT-Connect, on random scenes. The loop has three steps: make a dataset, train a model, benchmark it. The examples run the loop small, in under a minute; the scripts run it at full size.
+A model learns from the paths of the expert, RRT-Connect, on random scenes. The loop has three steps: make a dataset, train a model, benchmark it. The examples run the loop small, in under a minute. The scripts run it at full size. Times are rough: they come from stored runs on the machine of the published results, an Apple M2 Pro.
 
 ## The loop, small
 
@@ -16,7 +16,7 @@ python examples/benchmark.py --training-run runs/<your run> --training-run runs/
 python examples/plan_scene.py --training-run runs/<your run>
 ```
 
-`--model mse` trains the MSE baseline instead of the CVAE. The example scenes start at seed 900000, apart from every published scene set, and a small model on 24 scenes solves few of them by itself: MoveFree-IL-Hybrid then reaches its goal by repair or fallback.
+`--model mse` trains the MSE baseline instead of the CVAE. The example scenes start at seed 900000, apart from every published scene set, and a small model on 24 scenes solves few of them by itself: MoveFree-IL-Hybrid (CVAE) then reaches its goal by repair or fallback.
 
 ## A dataset at full size
 
@@ -54,7 +54,7 @@ Every planner of a learned method takes a training run:
 - `examples/plan_scene.py --training-run runs/<run>` plans one scene with it.
 - `examples/benchmark.py --training-run runs/<run>` benchmarks it on 20 scenes, next to the released model if you give that too.
 - In your own code: `load_setup().planner("il_hybrid", training_run="runs/<run>")`.
-- For a full scene set, add the run to the `models` of a copy of an evaluation config ([docs/BENCHMARK.md](BENCHMARK.md)).
+- For a full scene set, see [Benchmark your own model](BENCHMARK.md#benchmark-your-own-model).
 
 ## Judge the model alone
 
