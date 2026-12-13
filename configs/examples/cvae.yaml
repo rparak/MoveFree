@@ -1,9 +1,9 @@
-# A small CVAE for examples/dataset_and_training.py, trained on the dataset of
-# configs/examples/dataset.yaml in about ten seconds. The keys are those of
+# A small CVAE for examples/train_model.py, trained on a dataset of
+# examples/make_dataset.py in about ten seconds. The keys are those of
 # configs/training/cvae.yaml, which explains each of them; only the sizes and the
 # schedule are smaller.
 # Schema: movefree.config.TrainingConfig. Paths are relative to configs/.
-# Run by: python examples/dataset_and_training.py, which names the dataset.
+# Run by: python examples/train_model.py, which names the dataset.
 
 model: cvae
 

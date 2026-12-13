@@ -36,7 +36,8 @@ Configs of development runs are not kept here. Every stored run holds its resolv
 | `analysis/path_quality.yaml` | final | the path quality of the methods from the stored paths of the final runs | `analyze_path_quality.py` |
 | `report/final.yaml` | final | the runs of the final report, by role | `report_final.py` |
 | `release/v1.0.0.yaml` | final | the archives of the release v1.0.0: the models, the runs of the report, the stored paths, the report and its figures, each with its SHA-256 | `package_release.py`, `fetch_models.py` |
-| `examples/dataset.yaml`, `examples/cvae.yaml` | final | a small dataset and a small CVAE: the steps of the published model in about a minute | `examples/dataset_and_training.py` |
+| `examples/dataset.yaml` | final | the expert of the published dataset on a few scenes, from scene seed 900000 | `examples/make_dataset.py` |
+| `examples/cvae.yaml`, `examples/mse.yaml` | final | a small CVAE and a small MSE model: the steps of the published models in seconds | `examples/train_model.py` |
 | `examples/benchmark.yaml` | final | the three methods on the first 20 scenes of the final test, with the released model | `examples/benchmark.py` |
 | `viz/render.yaml` | final | the look of rendered scenes and motions | `replay.py` |
 | `viz/results.yaml` | final | the result figures | `plot_results.py` |
@@ -44,6 +45,22 @@ Configs of development runs are not kept here. Every stored run holds its resolv
 | `viz/hero.yaml` | final | the hero animation: the nine scenes and their rule, the views a camera is chosen from, look and timing | `render_hero.py` |
 | `viz/methods_animation.yaml` | final | the animation of the three methods: the runs, the rule of the example scenes, the fixed view of every clip, look, timing and the still image | `render_methods.py` |
 | `viz/how_it_works.yaml` | final | the four-panel images of "How it works": scene rules, cameras and look | `render_how_it_works.py` |
+
+## Scene seeds
+
+Every scene is a pure function of its seed, so the seed ranges keep the sets apart:
+
+| Seeds | Set |
+|---|---|
+| 100000–119999 | training scenes of the published dataset |
+| 120000–120999 | validation scenes of the published dataset |
+| 121000–121999 | the final test (the first 20: `examples/benchmark.yaml`; the first 50: the reproduction check) |
+| 130000–130999 | OOD size and yaw |
+| 140000–140999 | OOD place |
+| 900000 and up | the scenes of `examples/make_dataset.py` (`--seed`, default 900000): training scenes, then the validation scenes |
+
+Choose a seed of 900000 or more for scenes of your own, so they never overlap a published set.
+A unit test checks that the example's seeds lie above every published range.
 
 The tests check the final configs against the published runs: `tests/unit/config/` loads every
 config, and `tests/integration/test_final_training_configs.py` compares `training/final/*.yaml`

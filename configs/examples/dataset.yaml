@@ -1,8 +1,9 @@
-# A small dataset for examples/dataset_and_training.py: the expert of the published
-# dataset (configs/datasets/final.yaml) on a few scenes, so the example runs in about a
-# minute. Its model shows the steps, not the published results.
+# A small dataset for examples/make_dataset.py: the expert of the published dataset
+# (configs/datasets/final.yaml) on a few scenes, so the example runs in seconds. The
+# example replaces the splits with those of its --scenes and --seed. A model trained on
+# it shows the steps, not the published results.
 # Schema: movefree.config.DatasetConfig. Paths are relative to configs/.
-# Run by: python examples/dataset_and_training.py
+# Run by: python examples/make_dataset.py
 
 robot: robots/ur5e.yaml
 scenes: scenes/train.yaml
