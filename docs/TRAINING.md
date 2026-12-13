@@ -34,7 +34,16 @@ python scripts/train.py --config configs/training/cvae.yaml --name cvae_s0 --dat
 
 `configs/training/cvae.yaml` holds the settings of the published CVAE; `--dataset` names a folder under `data/` in place of the published dataset. The first run on a dataset checks every training target once, which takes about 2 hours for the published dataset; the training itself takes about 23 minutes on the CPU. `configs/training/mse.yaml` trains the MSE baseline in the same way.
 
-**How the model is chosen.** Every 3 epochs the model samples 8 paths for each of 300 validation scenes, and each path is judged by the collision checker. The stored model is the one with the highest share of scenes in which at least one of the 8 paths is free, counted from the end of the KL warm-up. The training loss alone is not used: it keeps falling while the success varies from one pass to the next.
+### How the model is chosen
+
+Every 3 epochs the model samples 8 paths for each of 300 validation scenes, and each path is judged by the collision checker. The stored model is the one with the highest share of scenes in which at least one of the 8 paths is free, counted from the end of the KL warm-up.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/training_history.png">
+  <img src="assets/training_history_dark.png" alt="Training of the CVAE and the MSE baseline: the training and validation loss per epoch on the left, the validation success on the right, and the selected epoch of each model marked by a circle">
+</picture>
+
+The training loss flattens while the validation success varies from one pass to the next, so the model is selected by validation success (the circles), not by loss. The loss of the CVAE (reconstruction and KL) and that of the MSE baseline are different quantities and cannot be compared.
 
 The run folder holds the selected model (`checkpoint.pt`), the model after the last epoch (`checkpoint_last.pt`), the history of every epoch and the resolved config.
 

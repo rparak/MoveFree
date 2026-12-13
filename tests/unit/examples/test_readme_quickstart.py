@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -64,9 +65,13 @@ def test_the_python_quickstart_plans_a_query_as_written(
 
 
 def test_the_shell_quickstart_fetches_the_robot_and_the_released_models(repo_root: Path) -> None:
-    (commands,) = quickstart(repo_root, "bash")
-    assert "pip install -e ." in commands
-    assert re.search(r"^python scripts/fetch_models\.py\s*(#.*)?$", commands, re.M)
-    release = re.search(r"python scripts/fetch_models.py --release (\S+)", commands)
+    install, download = quickstart(repo_root, "bash")
+    assert "pip install -e ." in install
+    assert re.search(r"^python scripts/fetch_models\.py\s*(#.*)?$", install, re.M)
+    release = re.fullmatch(
+        r"python scripts/fetch_models\.py --release (\S+) --assets models\n", download
+    )
     assert release is not None
+    version = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert release.group(1) == f"configs/release/v{version['project']['version']}.yaml"
     assert (repo_root / release.group(1)).is_file()

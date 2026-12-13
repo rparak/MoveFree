@@ -57,8 +57,10 @@ def test_the_author_is_the_same_in_every_place(
 
 
 def test_the_title_the_licence_and_the_repository_agree(
-    project: dict[str, Any], citation: dict[str, Any], bibtex: dict[str, str]
+    repo_root: Path, project: dict[str, Any], citation: dict[str, Any], bibtex: dict[str, str]
 ) -> None:
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    assert readme.splitlines()[0] == f"# {citation['title']}"
     assert bibtex["title"] == citation["title"]
     assert project["license"] == citation["license"] == "Apache-2.0"
     assert project["urls"]["Repository"] == citation["repository-code"] == bibtex["url"]

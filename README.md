@@ -1,6 +1,6 @@
-# MoveFree
+# MoveFree: imitation learning for collision-free motion planning in MuJoCo
 
-Learned collision-free motion planning for a UR5e robot arm in MuJoCo. A CVAE trained on the paths of a classical planner proposes paths in one pass; when none is free, RRT-Connect repairs one.
+MoveFree plans collision-free motions for a UR5e robot arm in MuJoCo. A CVAE trained on the paths of a classical planner proposes paths in one pass; when none is free, RRT-Connect repairs one.
 
 ![MoveFree-IL-Hybrid (CVAE) on nine scenes at once: the robot moves from its start to the see-through ghost at its goal, along a green line around a grey box](docs/assets/hero.gif)
 
@@ -44,19 +44,33 @@ Success rates on 1,000 scenes per set. Learned methods: the mean over 3 model se
 
 Timings come from one machine: MacBook Pro (16-inch, 2023), Apple M2 Pro, 12-core CPU (8 performance, 4 efficiency), 16 GB, macOS 26.6.2. Each run is one process, with PyTorch on one thread. The candidates are checked on one core, one after another and shortest first, until one is free; most of the planning time, about 15 ms at the median, goes into proving that candidate free.
 
-All five success criteria (C1–C5) pass with every seed. On queries both methods solved, MoveFree-IL-Hybrid executes within about 5 % of RRT-Connect at the median and reaches the goal sooner end to end on every set; paths it repaired take longer to execute, because they are not pruned ([Future work](docs/SPEC.md#future-work)). The figures, the per-seed values and the intervals are in [docs/SPEC.md](docs/SPEC.md).
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/results_planning_time.png">
+  <img src="docs/assets/results_planning_time_dark.png" alt="The share of the final-test queries planned within a given time, on a logarithmic axis, one curve per run: MoveFree-IL near 15 ms, MoveFree-IL-Hybrid near 17 ms with a tail to about 1 s, RRT-Connect near 280 ms">
+</picture>
+
+The share of the final-test queries whose planning ended within a given time, solved or not, one curve per model seed or planner seed.
+
+All five success criteria (C1–C5) pass with every seed. On queries both methods solved, MoveFree-IL-Hybrid executes within about 5 % of RRT-Connect at the median and reaches the goal sooner end to end on every set; paths it repaired take longer to execute, because they are not pruned ([Future work](docs/SPEC.md#future-work)). More figures in [docs/SPEC.md](docs/SPEC.md#results): success per set and seed with intervals, the steps and stages of planning, the ablations, path quality and training.
 
 ## Quickstart
+
+**Install** MoveFree and fetch the UR5e robot model from MuJoCo Menagerie:
 
 ```bash
 git clone https://github.com/rparak/MoveFree.git && cd MoveFree
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e .
-python scripts/fetch_models.py                                                       # the UR5e model from MuJoCo Menagerie
-python scripts/fetch_models.py --release configs/release/v1.0.0.yaml --assets models  # the six released models, 17 MB
+python scripts/fetch_models.py
 ```
 
-Plan one query with MoveFree-IL-Hybrid (CVAE):
+**Download the trained models** (17 MB: the six final training runs, checked against their pinned SHA-256 and unpacked into `runs/`; see the [model card](docs/MODEL_CARD.md)). The robot model comes separately, from the step before.
+
+```bash
+python scripts/fetch_models.py --release configs/release/v1.0.0.yaml --assets models
+```
+
+**Plan one query** with MoveFree-IL-Hybrid (CVAE):
 
 ```python
 from movefree.setup import load_setup
@@ -105,7 +119,7 @@ If you use MoveFree in your work, please cite it:
 ```bibtex
 @software{parak_movefree_2026,
   author  = {Parak, Roman},
-  title   = {MoveFree: Learned Collision-Free Motion Planning for a UR5e in MuJoCo},
+  title   = {MoveFree: imitation learning for collision-free motion planning in MuJoCo},
   year    = {2026},
   version = {1.0.0},
   url     = {https://github.com/rparak/MoveFree}

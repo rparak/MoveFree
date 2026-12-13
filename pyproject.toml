@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "movefree"
 version = "1.0.0"
-description = "Learned collision-free motion planning for a UR5e robot arm in MuJoCo."
+description = "Imitation learning for collision-free motion planning in MuJoCo: a CVAE learns from RRT-Connect paths, with local repair and fallback, for a UR5e arm."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
