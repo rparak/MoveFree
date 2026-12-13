@@ -42,7 +42,7 @@ MoveFree-IL and MoveFree-IL-Hybrid with the CVAE model; when a candidate passes 
 
 Success rates on 1,000 scenes per set. Learned methods: the mean over 3 model seeds. RRT-Connect: 3 planner seeds on the final test, planner seed 0 on the OOD sets. A planning time is the median of each run, averaged over the seeds before rounding; the speed-up is the ratio of these averages. On "OOD size and yaw" no method solved 9 scenes, so 99.1 % is the ceiling for every method.
 
-Timings come from one machine: MacBook Pro (16-inch, 2023), Apple M2 Pro, 12-core CPU (8 performance, 4 efficiency), 16 GB, macOS 26.6.2. Each run is one process, with PyTorch on one thread.
+Timings come from one machine: MacBook Pro (16-inch, 2023), Apple M2 Pro, 12-core CPU (8 performance, 4 efficiency), 16 GB, macOS 26.6.2. Each run is one process, with PyTorch on one thread. The candidates are checked on one core, one after another and shortest first, until one is free; most of the planning time, about 15 ms at the median, goes into proving that candidate free.
 
 All five success criteria (C1–C5) pass with every seed. On queries both methods solved, MoveFree-IL-Hybrid executes within about 5 % of RRT-Connect at the median and reaches the goal sooner end to end on every set; paths it repaired take longer to execute, because they are not pruned ([Future work](docs/SPEC.md#future-work)). The figures, the per-seed values and the intervals are in [docs/SPEC.md](docs/SPEC.md).
 
