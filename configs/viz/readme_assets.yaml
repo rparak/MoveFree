@@ -14,7 +14,7 @@ motion: null
 # The figures of the results of phase 5: copied from a run of scripts/plot_results.py,
 # drawn from the final report runs/2026-12-11_1224_final_report; null if there is none.
 results:
-  run: 2026-12-13_0858_results_figures
+  run: 2026-12-13_1211_results_figures
   # success and planning_time in the README; all six in docs/SPEC.md.
   figures: [success, planning_time, candidates, training_scenes, stages, step_time]
 
