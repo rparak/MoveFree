@@ -253,6 +253,16 @@ def test_run_holds_the_model_the_dataset_version_and_the_losses(
     assert paths.shape == (1, 16, 6)
     assert np.array_equal(paths[0, 0], x[:6])
     assert np.array_equal(paths[0, -1], x[6:12])
+    # A run as the release ships it, without the model after the last epoch, still gives
+    # its selected model; only the last one is missing.
+    released = tmp_path / "released" / run_dir.name
+    shutil.copytree(run_dir, released)
+    (released / "checkpoint_last.pt").unlink()
+    loaded = load_trained_run(released)
+    assert loaded.checkpoint.epoch == checkpoint.epoch
+    assert loaded.recorded["any_of_n_success"] == selected["validation"]["any_of_n_success"]
+    with pytest.raises(CheckpointError, match="does not exist"):
+        load_trained_run(released, "last")
 
 
 def test_two_runs_of_one_config_give_the_same_model(

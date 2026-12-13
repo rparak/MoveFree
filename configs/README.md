@@ -35,6 +35,7 @@ Configs of development runs are not kept here. Every stored run holds its resolv
 | `analysis/inference.yaml` | final | the timing of model inference on the CPU and the GPU | `measure_inference.py` |
 | `analysis/path_quality.yaml` | final | the path quality of the methods from the stored paths of the final runs | `analyze_path_quality.py` |
 | `report/final.yaml` | final | the runs of the final report, by role | `report_final.py` |
+| `release/v1.0.0.yaml` | final | the archives of the release v1.0.0: the models, the runs of the report, the stored paths, the report and its figures, each with its SHA-256 | `package_release.py`, `fetch_models.py` |
 | `viz/render.yaml` | final | the look of rendered scenes and motions | `replay.py` |
 | `viz/results.yaml` | final | the result figures | `plot_results.py` |
 | `viz/readme_assets.yaml` | final | the runs that the README figures and animation are made from | `make_readme_assets.py` |

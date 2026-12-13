@@ -46,6 +46,7 @@ from movefree.bench.runs import (
 )
 from movefree.bench.stored import StoredQuery
 from movefree.config.evaluation import LEARNED_METHODS
+from movefree.config.report import FinalReportConfig
 from movefree.learning import rate_with_interval
 
 VERDICT_FIELDS = (
@@ -461,3 +462,29 @@ def _trace_training(run_dir: Path, repo_root: Path) -> dict[str, Any]:
         else:
             problems.append(f"the training run {run_dir.name} names no dataset: empty file")
     return {"seed": seed, "dataset_hash": dataset_hash, "problems": problems}
+
+
+def named_runs(report: FinalReportConfig) -> list[str]:
+    """Every run that the report config names, once, in its order.
+
+    Args:
+        report: The config of the final report.
+
+    Returns:
+        The run folders of every role, in the order of the roles, each once.
+    """
+    names: list[str] = []
+    groups: list[Sequence[str]] = [
+        report.final_test.all(),
+        report.timing_repeat.all(),
+        *(ood.runs.all() for ood in report.ood_sets),
+        report.c4_cvae,
+        report.c4_mse,
+        report.coverage,
+        *((pair.first, pair.repeat) for pair in report.reproduction),
+        *(ablation.runs for ablation in report.ablations),
+        report.inference,
+    ]
+    for group in groups:
+        names.extend(name for name in group if name not in names)
+    return names

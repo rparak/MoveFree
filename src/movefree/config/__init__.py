@@ -31,6 +31,13 @@ from movefree.config.postprocessing import (
     SplineConfig,
     TimeParametrizationConfig,
 )
+from movefree.config.release import (
+    ASSET_NAMES,
+    RUN_FOLDER,
+    ReleaseAsset,
+    ReleaseAssets,
+    ReleaseConfig,
+)
 from movefree.config.report import (
     CriteriaConfig,
     FinalReportConfig,
@@ -113,6 +120,8 @@ from movefree.config.viz import (
 )
 
 __all__ = [
+    "ASSET_NAMES",
+    "RUN_FOLDER",
     "AddedScene",
     "AnimationAssetConfig",
     "ExampleRuns",
@@ -186,6 +195,9 @@ __all__ = [
     "ResultFiguresAssetConfig",
     "TrainingCurvesConfig",
     "RenderConfig",
+    "ReleaseAsset",
+    "ReleaseAssets",
+    "ReleaseConfig",
     "ReproductionPair",
     "ResultSet",
     "ResultsFiguresConfig",

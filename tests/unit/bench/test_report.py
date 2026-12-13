@@ -13,6 +13,7 @@ from movefree.bench import StoredQuery
 from movefree.bench.report import (
     ReportError,
     Successes,
+    named_runs,
     reproduction,
     same_bits,
     same_stored,
@@ -24,6 +25,7 @@ from movefree.bench.report import (
     verdict_c3,
     verdict_c4,
 )
+from movefree.config import FinalReportConfig, load_config
 from movefree.optim import PathSpline, Trajectory
 
 LEVEL = 0.95
@@ -359,3 +361,18 @@ def test_run_traces_to_its_commit_config_seed_and_dataset(repo_root: Path, tmp_p
     # A run of evaluate_model.py whose model was trained on another dataset.
     mismatch = traced("mismatch", judged | {"model": {"trained_on": {"content_hash": "zzz"}}})
     assert any("another dataset" in problem for problem in mismatch["problems"])
+
+
+def test_named_runs_lists_every_run_of_the_shipped_report_once_in_its_order(
+    repo_root: Path,
+) -> None:
+    report = load_config(repo_root / "configs" / "report" / "final.yaml", FinalReportConfig)
+
+    names = named_runs(report)
+
+    assert len(names) == len(set(names)) == 80
+    assert names[: len(report.final_test.all())] == list(report.final_test.all())
+    assert {name for pair in report.reproduction for name in (pair.first, pair.repeat)} <= set(
+        names
+    )
+    assert names[-len(report.inference) :] == list(report.inference)

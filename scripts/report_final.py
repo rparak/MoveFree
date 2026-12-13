@@ -64,6 +64,7 @@ import yaml
 
 from movefree.bench.report import (
     ReportError,
+    named_runs,
     reproduction,
     successes_of,
     trace_run,
@@ -689,25 +690,6 @@ def reproductions(report: FinalReportConfig, runs_dir: Path) -> list[dict[str, A
         check["passed"] = check["passed"] and check["same_commit"]
         checks.append({"method": pair.method, "first": pair.first, "repeat": pair.repeat, **check})
     return checks
-
-
-def named_runs(report: FinalReportConfig) -> list[str]:
-    """Every run that the report config names, once, in its order."""
-    names: list[str] = []
-    groups: list[Sequence[str]] = [
-        report.final_test.all(),
-        report.timing_repeat.all(),
-        *(ood.runs.all() for ood in report.ood_sets),
-        report.c4_cvae,
-        report.c4_mse,
-        report.coverage,
-        *((pair.first, pair.repeat) for pair in report.reproduction),
-        *(ablation.runs for ablation in report.ablations),
-        report.inference,
-    ]
-    for group in groups:
-        names.extend(name for name in group if name not in names)
-    return names
 
 
 def verdict_c5(traces: list[dict[str, Any]], checks: list[dict[str, Any]]) -> dict[str, Any]:
