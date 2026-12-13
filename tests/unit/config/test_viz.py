@@ -362,8 +362,17 @@ def test_animation_of_the_methods_shows_the_example_scenes_of_the_final_runs_of_
         ("right", 121010, -40, 40),
         ("over", 121018, 60, 12),
         ("under", 121143, 100, 12),
+        # The scene of the phase-5 animation that was added, its view of 2026-12-13.
+        ("phase_5_animation", 121006, -20, 40),
         ("ood_size_yaw", 130006, 40, 60),
     ]
+    (added,) = config.added_scenes
+    assert (added.name, added.table, added.scene_seed) == (
+        "phase_5_animation",
+        "final_test",
+        121006,
+    )
+    assert "8b21b55" in added.origin and "2026-12-11_1224_readme_frames_test" in added.origin
     look, timing, static = config.look, config.timing, config.static
     # Three 4:3 panels of 500 x 375 px; text of 23 px, about 12.7 px at 830 px wide.
     assert (look.panel_width, look.panel_height, look.gap) == (500, 375, 4)
@@ -435,6 +444,13 @@ def test_animation_of_the_methods_draws_the_colours_of_the_result_figures(
         (("clips", 0, "azimuth_offset"), 3.5, "azimuth_offset"),
         (("clips", 0, "elevation"), 0.1, "elevation"),
         (("clips", 0, "caption"), " ", "caption"),
+        (("clips", 4, "scene_seed"), 121005, "the added scene is 121006"),
+        (("clips", 4, "example"), "left", "in order"),
+        (("added_scenes", 0, "name"), "Phase 5", "name"),
+        (("added_scenes", 0, "name"), "left", "name of its own"),
+        (("added_scenes", 0, "table"), "ood_place", "which sets lack"),
+        (("added_scenes", 0, "scene_seed"), -1, "scene_seed"),
+        (("added_scenes", 0, "origin"), " ", "origin"),
         (("look", "panel_width"), 0, "panel_width"),
         (("look", "gap"), -1, "gap"),
         (("look", "font_size"), 38, "smaller than row_height"),
@@ -447,8 +463,6 @@ def test_animation_of_the_methods_draws_the_colours_of_the_result_figures(
         (("look", "no_path"), "no path ({status}) {x}", "no other field"),
         (("look", "no_path"), "no path ({status}) {0}", "no other field"),
         (("scoring", "end_distance"), 0.0, "end_distance"),
-        (("static", "top_elevation"), 0.0, "top_elevation"),
-        (("static", "top_label"), "", "top_label"),
         (("static", "max_kilobytes"), 0.0, "max_kilobytes"),
         (("static", "jpeg_quality"), 96, "jpeg_quality"),
         (("timing", "ghost_fade"), -0.1, "must not be negative"),
@@ -464,6 +478,31 @@ def test_animation_of_the_methods_refuses_values_out_of_its_schema(
     target[path[-1]] = value
     with pytest.raises(ConfigError, match=message):
         from_dict(MethodsRenderConfig, data)
+
+
+def test_animation_of_the_methods_shows_every_added_scene_once(repo_root: Path) -> None:
+    data = methods_data(repo_root)
+    clips = data["clips"]
+    unshown = data | {"clips": [clip for clip in clips if clip["example"] != "phase_5_animation"]}
+    twice = data | {"clips": [*clips[:5], clips[4], clips[5]]}
+    named_twice = data | {"added_scenes": data["added_scenes"] * 2}
+
+    for changed, message in (
+        (unshown, "every added scene once"),
+        (twice, "every added scene once"),
+        (named_twice, "name of its own"),
+    ):
+        with pytest.raises(ConfigError, match=message):
+            from_dict(MethodsRenderConfig, changed)
+    # Without added scenes the clips are those of the rule alone.
+    plain = data | {"added_scenes": [], "clips": [*clips[:4], clips[5]]}
+    assert [clip.example for clip in from_dict(MethodsRenderConfig, plain).clips] == [
+        "left",
+        "right",
+        "over",
+        "under",
+        "ood_size_yaw",
+    ]
 
 
 def test_figure_of_the_path_quality_names_its_run_sets_and_styles() -> None:

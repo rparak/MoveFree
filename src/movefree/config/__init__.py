@@ -65,6 +65,7 @@ from movefree.config.viz import (
     CURVE_COLUMNS,
     GIF_MAX_FRAMES_PER_SECOND,
     PLOT_STYLES,
+    AddedScene,
     AnimationAssetConfig,
     CameraConfig,
     CurveFigure,
@@ -112,6 +113,7 @@ from movefree.config.viz import (
 )
 
 __all__ = [
+    "AddedScene",
     "AnimationAssetConfig",
     "ExampleRuns",
     "CURVE_COLUMNS",

@@ -172,6 +172,7 @@ STILL_SUFFIXES = (".png", ".jpg")
 # What the record of the animation of the methods keeps of every clip.
 METHODS_CLIP_KEYS = (
     "example",
+    "origin",
     "table",
     "scene_seed",
     "level",

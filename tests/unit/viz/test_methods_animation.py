@@ -183,8 +183,6 @@ def test_frame_of_parts_of_another_size_is_refused(
 
 def static(**changes: object) -> MethodsStatic:
     values = {
-        "top_elevation": -1.5,
-        "top_label": "Seen from above",
         "width": 64,
         "max_kilobytes": 1500.0,
         "jpeg_quality": 90,

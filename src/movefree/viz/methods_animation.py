@@ -10,8 +10,9 @@ are a row with the caption of the scene and a row with the label of every panel:
 its method and planning time, and for MoveFree-IL-Hybrid the stage where it did
 not use a candidate that passed directly.
 
-The still image shows every clip at its end, with a fourth panel that sees the
-scene from above with the paths of all three methods.
+The still image shows every clip at its end, as its last frame shows it. It has
+no view from above: there a path that passes beside the box at another height is
+drawn across the box and reads as a collision.
 
 Text is set in the dark plot style of the project (``movefree.viz.plots``), in
 which ``$\cdot$`` sets a middle dot. This module draws; the scenes and their

@@ -1557,6 +1557,7 @@ def test_hero_run_that_does_not_fit_leaves_the_assets_as_they_are(
 METHODS_RUN = "2026-01-01_0012_methods_animation"
 METHODS_CLIP = {
     "example": "ood_size_yaw",
+    "origin": None,
     "table": "ood_size_yaw",
     "scene_seed": 130006,
     "level": None,

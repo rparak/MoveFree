@@ -1,7 +1,8 @@
 # The animation of the three methods in the README: on each example scene, RRT-Connect,
 # MoveFree-IL and MoveFree-IL-Hybrid side by side, each panel the stored timed trajectory
 # of its run of the final evaluation, played in real time; nothing is planned. Also a
-# still image of every scene at its end, with a view from above.
+# still image of every scene at its end. It has no view from above: there a path that
+# passes beside the box at another height is drawn across the box (owner, 2026-12-13).
 # Schema: movefree.config.MethodsRenderConfig.
 # Run by: python scripts/render_methods.py --config configs/viz/methods_animation.yaml
 #   --name methods_animation
@@ -33,10 +34,26 @@ examples:
   ood_table: ood_size_yaw
   ood_stage: repair
 
-# One clip per example scene, in the order of the rule. Each is seen from the view
-# chosen from contact sheets (2026-12-12): an azimuth relative to the direction across
-# the motion toward the robot base, and an elevation. The run records how much of the
-# paths and the robot each view hides.
+# Scenes that the rule does not choose, each named with where it comes from
+# (owner, 2026-12-13). The scenes of the phase-5 animation: of its three scenes only
+# 121006 is shown, the only one whose passage differs between the methods; 121005 and
+# 130005 are panels of the hero animation, and a longer loop would not fit 5 MB at
+# 20 frames per second.
+added_scenes:
+  - name: phase_5_animation
+    table: final_test
+    scene_seed: 121006
+    origin: >-
+      the animation of the README of phase 5, from the frames runs
+      2026-12-11_1224_readme_frames_test_rrt_connect, 2026-12-11_1228_readme_frames_test_il
+      and 2026-12-11_1231_readme_frames_test_il_hybrid at 8b21b55, which replayed the same
+      final runs of model s0 and planner seed 0
+
+# One clip per example scene, in the order of the rule, with the added scene before the
+# OOD scene. Each is seen from a fixed view chosen from contact sheets (the examples of
+# the rule 2026-12-12, the added scene 2026-12-13): an azimuth relative to the direction
+# across the motion toward the robot base, and an elevation. The run records how much of
+# the paths and the robot each view hides.
 clips:
   - example: left
     scene_seed: 121007
@@ -60,6 +77,11 @@ clips:
     azimuth_offset: 1.7453292519943295 # 100 deg
     elevation: -0.20943951023931956 # 12 deg above
     caption: 'Final test $\cdot$ passes under the box'
+  - example: phase_5_animation
+    scene_seed: 121006
+    azimuth_offset: -0.3490658503988659 # -20 deg
+    elevation: -0.6981317007977318 # 40 deg above
+    caption: 'Final test $\cdot$ RRT-Connect passes the box on the right, MoveFree-IL and MoveFree-IL-Hybrid on the left'
   - example: ood_size_yaw
     scene_seed: 130006
     azimuth_offset: 0.6981317007977318 # 40 deg
@@ -116,8 +138,6 @@ timing:
   ghost_fade: 0.3
 
 static:
-  top_elevation: -1.5358897417550099 # 88 deg above
-  top_label: Seen from above
   width: 1500
   max_kilobytes: 1500.0
   jpeg_quality: 90

@@ -146,7 +146,5 @@ def test_clip_plays_two_methods_and_shows_the_one_without_a_path_at_its_start(
     # A view along the arc from above hides little of the paths.
     assert entry["hidden"] < 0.2
     assert entry["methods"]["il"]["label"].endswith("no path (no free candidate)")
-    # The row of the still image: four panels, the last seen from above.
-    assert still_row.shape == (top + HEIGHT, 4 * WIDTH + 3 * look.gap, 3)
-    above = still_row[top:, -WIDTH:]
-    assert near(above, look.colors.rrt_connect).sum() + near(above, look.colors.il_hybrid).sum()
+    # The row of the still image is the last frame: no view from above.
+    np.testing.assert_array_equal(still_row, last)

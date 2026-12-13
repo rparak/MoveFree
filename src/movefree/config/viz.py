@@ -1393,13 +1393,42 @@ class MethodsSet:
 
 
 @dataclass(frozen=True)
+class AddedScene:
+    """A scene of the animation of the methods that the rule does not choose.
+
+    Attributes:
+        name: Its name, lowercase words joined by ``_``; a clip shows it by it.
+        table: The set it belongs to, one of the sets of the animation.
+        scene_seed: Its scene seed.
+        origin: Where it comes from, so that the choice stays traceable.
+    """
+
+    name: str
+    table: str
+    scene_seed: int
+    origin: str
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.name):
+            raise ValueError(f"name must be lowercase words joined by '_', got {self.name!r}")
+        if not _NAME.fullmatch(self.table):
+            raise ValueError(f"table must be lowercase words joined by '_', got {self.table!r}")
+        if self.scene_seed < 0:
+            raise ValueError(f"scene_seed must not be negative, got {self.scene_seed}")
+        if not self.origin.strip():
+            raise ValueError(f"{self.name}: an added scene needs its origin")
+
+
+@dataclass(frozen=True)
 class MethodsClip:
     r"""One scene of the animation of the methods, seen from a fixed view.
 
     Attributes:
         example: The example scene that the clip shows: a homotopy class of
-            the rule, or the out-of-distribution set of the rule.
-        scene_seed: The seed that the rule finds; the script refuses another.
+            the rule, the out-of-distribution set of the rule, or the name of
+            an added scene.
+        scene_seed: The seed that the rule finds, or that of the added scene;
+            the script refuses another.
         azimuth_offset: Azimuth of the view, relative to the direction across
             the motion of RRT-Connect toward the robot base [rad].
         elevation: Elevation of the view, below 0: from above [rad].
@@ -1547,28 +1576,20 @@ class MethodsScoring:
 
 @dataclass(frozen=True)
 class MethodsStatic:
-    """The still image of the animation: every clip at its end, with a view from above.
+    """The still image of the animation: every clip at its end, as its last frame shows it.
 
     Attributes:
-        top_elevation: Elevation of the view from above [rad].
-        top_label: Label of the panel of the view from above.
         width: Width of the image [px]; it is scaled to it.
         max_kilobytes: Largest size of the image [kB, 10^3 bytes]: a larger PNG
             is written as a JPEG.
         jpeg_quality: Quality of the JPEG, 1 to 95.
     """
 
-    top_elevation: float
-    top_label: str
     width: int
     max_kilobytes: float
     jpeg_quality: int
 
     def __post_init__(self) -> None:
-        if not -math.pi / 2.0 < self.top_elevation < 0.0:
-            raise ValueError(f"top_elevation must lie within (-pi/2, 0), got {self.top_elevation}")
-        if not self.top_label.strip():
-            raise ValueError("top_label must not be empty")
         _require_positive(self, ("width", "max_kilobytes"))
         if not 1 <= self.jpeg_quality <= _MAX_JPEG_QUALITY:
             raise ValueError(
@@ -1582,13 +1603,16 @@ class MethodsRenderConfig:
 
     Every panel plays the stored timed trajectory of one method in real time;
     nothing is planned. The scenes are those of the rule of the example scenes,
-    which the script applies again and checks against the seeds of the clips.
+    which the script applies again and checks against the seeds of the clips,
+    and the added scenes, each named with its origin.
 
     Attributes:
         sets: The scene sets of the rule and their runs.
         examples: The rule of the example scenes, as the path-quality analysis has it.
+        added_scenes: The scenes that the rule does not choose.
         clips: The clips in the order in which they play: one per class of the
-            rule, in its order, then the out-of-distribution scene.
+            rule and the out-of-distribution scene, in the order of the rule,
+            and one per added scene anywhere among them.
         look: How the animation looks.
         scoring: How the views are scored.
         timing: The timing of every clip.
@@ -1597,6 +1621,7 @@ class MethodsRenderConfig:
 
     sets: tuple[MethodsSet, ...]
     examples: ExampleScenesConfig
+    added_scenes: tuple[AddedScene, ...]
     clips: tuple[MethodsClip, ...]
     look: MethodsLook
     scoring: MethodsScoring
@@ -1611,6 +1636,25 @@ class MethodsRenderConfig:
             if needed not in tables:
                 raise ValueError(f"the rule names the set {needed}, which sets lack")
         expected = [*self.examples.passages, self.examples.ood_table]
+        added = {scene.name: scene for scene in self.added_scenes}
+        if len(added) != len(self.added_scenes) or set(added) & set(expected):
+            raise ValueError(
+                f"every added scene needs a name of its own, none of {expected}, "
+                f"got {[scene.name for scene in self.added_scenes]}"
+            )
+        for scene in self.added_scenes:
+            if scene.table not in tables:
+                raise ValueError(
+                    f"{scene.name}: the added scene names the set {scene.table}, which sets lack"
+                )
         shown = [clip.example for clip in self.clips]
-        if shown != expected:
+        if [example for example in shown if example not in added] != expected:
             raise ValueError(f"the clips must show the examples {expected} in order, got {shown}")
+        if sorted(example for example in shown if example in added) != sorted(added):
+            raise ValueError(f"the clips must show every added scene once, got {shown}")
+        for clip in self.clips:
+            if clip.example in added and clip.scene_seed != added[clip.example].scene_seed:
+                raise ValueError(
+                    f"{clip.example}: the clip names scene {clip.scene_seed}, the added scene "
+                    f"is {added[clip.example].scene_seed}"
+                )

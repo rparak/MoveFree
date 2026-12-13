@@ -5,7 +5,7 @@ MoveFree-IL-Hybrid side by side, every panel playing the stored timed trajectory
 of its method in real time into a see-through ghost of the robot at the goal,
 which fades out as the robot arrives; nothing is planned. A method that found no
 path stays at its start with the ghost at the goal. The clips play one after the
-other, in the order of the rule.
+other, in the order of the config.
 
 The scenes are those of the rule of the example scenes of the path-quality
 analysis (``movefree.config.ExampleScenesConfig``), which this script applies
@@ -13,14 +13,17 @@ again to the stored runs: for every homotopy class the lowest scene seed of the
 final test that the methods of the first fitting level pass in that class, and
 the lowest seed of the out-of-distribution set that RRT-Connect solved,
 MoveFree-IL did not and MoveFree-IL-Hybrid solved at the stage of the rule. The
-script refuses a config whose scene seeds the rule does not find.
+script refuses a config whose scene seeds the rule does not find. Added scenes
+(``movefree.config.AddedScene``) are not chosen by the rule: the config names each
+with its origin, and the script checks that every method has a stored query of it
+and that RRT-Connect solved it.
 
 Every clip is seen from the fixed view of its config, chosen from contact
 sheets; the run records how much of the paths and of the robot each view hides
 (``movefree.viz.hero.score_view``).
 
 The run holds the frames in ``frames/``, the still image (every clip at its end,
-with a view from above) as ``still.png`` or ``still.jpg``, and, in
+as its last frame shows it) as ``still.png`` or ``still.jpg``, and, in
 ``metrics.json``, the scene, the outcome of every method and the score of the
 view of every clip. The frames are media: ``scripts/make_readme_assets.py``
 encodes them.
@@ -357,19 +360,45 @@ def gather_clips(
     check_runs(runs, config.examples.planner_seed, config.examples.model)
     sets = {table: SetScenes(by_method, root) for table, by_method in runs.items()}
     tables = [*([config.examples.table] * len(config.examples.passages)), config.examples.ood_table]
+    chosen = iter(zip(tables, choose_scenes(config, sets), strict=True))
+    # The config holds one clip per scene of the rule, so every scene is taken once.
+    added = {scene.name: scene for scene in config.added_scenes}
     clips = []
-    for clip, table, (seed, level) in zip(
-        config.clips, tables, choose_scenes(config, sets), strict=True
-    ):
-        if seed != clip.scene_seed:
-            raise MethodsError(
-                f"{clip.example}: the rule finds scene {seed}, the config names {clip.scene_seed}"
-            )
+    for clip in config.clips:
+        if clip.example in added:
+            table, seed, level = added[clip.example].table, clip.scene_seed, None
+            check_added_scene(runs[table], clip.example, seed)
+        else:
+            table, (seed, level) = next(chosen)
+            if seed != clip.scene_seed:
+                raise MethodsError(
+                    f"{clip.example}: the rule finds scene {seed}, "
+                    f"the config names {clip.scene_seed}"
+                )
         scene = sets[table].scene(seed)
         panels = clip_panels(sets[table], seed, scene, config.look)
         clips.append(Clip(clip, table, level, scene, panels))
+    if next(chosen, None) is not None:
+        raise MethodsError("the rule finds more scenes than the config has clips for")
+    shown = [(clip.table, clip.config.scene_seed) for clip in clips]
+    if len(set(shown)) != len(shown):
+        raise MethodsError(f"a scene would play twice: {shown}")
     robot = from_dict(RobotConfig, next(iter(runs.values()))[RRT].config["robot"])
     return clips, robot
+
+
+def check_added_scene(runs: dict[str, MethodRun], name: str, seed: int) -> None:
+    """Checks that every method has a stored query of an added scene and RRT-Connect solved it.
+
+    Raises:
+        MethodsError: If a run has no query of the scene, or RRT-Connect, which
+            places the view, did not solve it.
+    """
+    for method in METHODS:
+        if seed not in runs[method].records:
+            raise MethodsError(f"{name}: {runs[method].name} has no query of scene {seed}")
+    if not runs[RRT].solved(seed):
+        raise MethodsError(f"{name}: RRT-Connect did not solve scene {seed}")
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -438,7 +467,10 @@ def render_clip(  # noqa: PLR0913 - the parts of one clip
     Returns:
         Its entry of ``metrics.json`` and its row of the still image.
     """
-    look, timing, static = config.look, config.timing, config.static
+    look, timing = config.look, config.timing
+    added_origin = {scene.name: scene.origin for scene in config.added_scenes}.get(
+        clip.config.example
+    )
     scene = clip.scene
     q_start, q_goal = np.asarray(scene.q_start), np.asarray(scene.q_goal)
     reference = next(panel for panel in clip.panels if panel.method == RRT).tool_positions
@@ -486,25 +518,13 @@ def render_clip(  # noqa: PLR0913 - the parts of one clip
             pictures.append(cached[2])
         frame = compose_frame(caption_row, label_row, pictures, look)
         Image.fromarray(frame).save(frames_dir / f"frame_{first + index:04d}.png", optimize=True)
-    # The still image: the last frame of every method and the scene from above.
-    renderer.look_from(azimuth, static.top_elevation)
-    renderer.frame([q_start, q_goal], every)
-    renderer.ghost_opacity = 0.0
-    top = renderer.render(q_goal, ghost=None, overlays=every)
-    still_width = panels_width(len(METHODS) + 1, look)
-    still_labels = text_row(
-        still_width,
-        list(zip(panel_lefts(len(METHODS) + 1, look), [*labels, static.top_label], strict=True)),
-        look,
-    )
-    still_row = compose_frame(
-        text_row(still_width, [(0, clip.config.caption)], look),
-        still_labels,
-        [*(cached[2] for cached in last if cached is not None), top],
-        look,
-    )
+    # The still image: the last frame of the clip, every method at its end. There are
+    # always frames (frame_count gives at least the start and the end hold), so frame
+    # is bound.
+    still_row = frame
     entry = {
         "example": clip.config.example,
+        "origin": added_origin,
         "table": clip.table,
         "scene_seed": clip.config.scene_seed,
         "level": clip.level,

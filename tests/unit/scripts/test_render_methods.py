@@ -313,6 +313,9 @@ def fake_read(
         records, stored = {}, {}
         for seed, query in queries[table].items():
             entry = query["methods"][method]
+            if entry["record"] is None:
+                # This method's run has no query of the scene.
+                continue
             records[seed] = entry["record"]
             if entry["trajectory"] is not None:
                 stored[seed] = StoredQuery(None, entry["trajectory"])
@@ -419,7 +422,7 @@ def test_clips_play_every_method_into_its_ghost_one_after_the_other_in_a_run(
     # Two rows of text over three panels of 40 x 30 px with gaps of 4 px.
     assert np.asarray(Image.open(frames[0])).shape == (12 + 12 + 30, 128, 3)
 
-    assert len(ClipRenderer.instances) == 5
+    assert len(ClipRenderer.instances) == 6
     for renderer, clip, count in zip(ClipRenderer.instances, clips, counts, strict=True):
         goal, start = tuple(clip["scene"].q_goal), tuple(clip["scene"].q_start)
         expected = []
@@ -445,18 +448,11 @@ def test_clips_play_every_method_into_its_ghost_one_after_the_other_in_a_run(
                 if expected[slot][index] != last[slot]:
                     drawn.append(expected[slot][index])
                     last[slot] = expected[slot][index]
-        calls = renderer.calls[:-1]
-        assert [(q, opacity) for q, _, opacity, _ in calls] == drawn
-        for _, ghost, opacity, _ in calls:
+        # Nothing is drawn but the frames: the still image takes the last one.
+        assert [(q, opacity) for q, _, opacity, _ in renderer.calls] == drawn
+        for _, ghost, opacity, _ in renderer.calls:
             assert ghost == (None if opacity == 0.0 else goal)
-        # The view from above for the still image: the robot at the goal, every path.
-        top_q, top_ghost, _, top_overlays = renderer.calls[-1]
-        assert (top_q, top_ghost) == (goal, None)
-        paths = sum(q["trajectory"] is not None for q in clip["methods"].values())
-        assert top_overlays == 3 * paths
-        (view, top) = renderer.views
-        assert top[1] == pytest.approx(shipped.static.top_elevation)
-        assert top[0] == pytest.approx(view[0])
+        assert len(renderer.views) == 1
 
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert (metrics["frames"], metrics["frames_per_second"]) == (sum(counts), 20)
@@ -465,21 +461,31 @@ def test_clips_play_every_method_into_its_ghost_one_after_the_other_in_a_run(
     assert [entry["scene_seed"] for entry in entries] == [c.scene_seed for c in shipped.clips]
     assert [entry["first_frame"] for entry in entries] == list(np.cumsum([0, *counts[:-1]]))
     assert [entry["frames"] for entry in entries] == counts
-    assert [entry["level"] for entry in entries] == [0, 0, 0, 0, None]
+    assert [entry["level"] for entry in entries] == [0, 0, 0, 0, None, None]
+    # The added scene, by its name and origin, before the OOD scene of the rule.
+    added = entries[4]
+    assert (added["example"], added["table"], added["scene_seed"]) == (
+        "phase_5_animation",
+        "final_test",
+        121006,
+    )
+    assert added["origin"] == shipped.added_scenes[0].origin
+    assert [entry["origin"] for entry in entries[:4] + entries[5:]] == [None] * 5
     ood = entries[-1]
     assert ood["hidden"] == pytest.approx(0.1)
     assert ood["elevation"] == pytest.approx(shipped.clips[-1].elevation)
     assert ood["methods"][IL]["label"] == r"MoveFree-IL $\cdot$ no path (no free candidate)"
     assert ood["methods"][IL]["duration"] is None
     assert ood["methods"][HYBRID]["label"] == r"MoveFree-IL-Hybrid $\cdot$ 300 ms $\cdot$ repaired"
-    # The still image: five rows of four panels, scaled to the width of its config.
+    # The still image: the last frame of each of the six clips, scaled to the width of
+    # its config.
     still = metrics["still"]
     assert still["file"] == "still.png"
     with Image.open(run_dir / "still.png") as image:
         assert (
             image.size
             == (still["width"], still["height"])
-            == (86, round(86 * (5 * 54 + 4 * 4) / 172))
+            == (86, round(86 * (6 * 54 + 5 * 4) / 128))
         )
     assert (run_dir / "still.png").stat().st_size == still["bytes"]
 
@@ -503,6 +509,71 @@ def test_config_whose_seed_the_rule_does_not_find_makes_no_run(
 
     assert code == 1
     assert "left: the rule finds scene 121000, the config names 121007" in caplog.text
+    assert list(runs_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("fault", ["no query", "no query of one method", "unsolved"])
+def test_added_scene_that_the_runs_cannot_play_makes_no_run(  # noqa: PLR0913 - fixtures
+    script: ModuleType,
+    tmp_path: Path,
+    repo_root: Path,
+    shipped: MethodsRenderConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    arm3_data: Callable[[], dict],
+    caplog: pytest.LogCaptureFixture,
+    fault: str,
+) -> None:
+    queries = clip_queries(shipped)
+    added = queries["final_test"][121006]["methods"]
+    if fault == "no query":
+        del queries["final_test"][121006]
+    elif fault == "no query of one method":
+        added[IL] = {"record": None, "trajectory": None, "passage": None}
+    else:
+        added[RRT] = {"record": failed("timeout"), "trajectory": None, "passage": None}
+
+    code, runs_dir = render_main(
+        script, tmp_path, small_config(tmp_path, repo_root), monkeypatch, arm3_data(), queries
+    )
+
+    assert code == 1
+    expected = {
+        "no query": (
+            "phase_5_animation: 2026-12-08_1220_final_test_rrt_connect_p0 has no query of scene "
+            "121006"
+        ),
+        "no query of one method": (
+            "phase_5_animation: 2026-12-08_1250_final_test_il_n16_s0 has no query of scene 121006"
+        ),
+        "unsolved": "phase_5_animation: RRT-Connect did not solve scene 121006",
+    }[fault]
+    assert expected in caplog.text
+    assert list(runs_dir.iterdir()) == []
+
+
+def test_added_scene_that_the_rule_also_chooses_makes_no_run(  # noqa: PLR0913 - fixtures
+    script: ModuleType,
+    tmp_path: Path,
+    repo_root: Path,
+    shipped: MethodsRenderConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    arm3_data: Callable[[], dict],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    queries = clip_queries(shipped)
+    # Scene 121006, the added one, is the lowest that all three pass on the left, so the
+    # rule chooses it for the first clip as well.
+    for query in queries["final_test"][121006]["methods"].values():
+        query["passage"] = "left"
+    config = small_config(tmp_path, repo_root)
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["clips"][0]["scene_seed"] = 121006
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    code, runs_dir = render_main(script, tmp_path, config, monkeypatch, arm3_data(), queries)
+
+    assert code == 1
+    assert "a scene would play twice" in caplog.text
     assert list(runs_dir.iterdir()) == []
 
 
