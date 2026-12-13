@@ -40,7 +40,7 @@ training:
 # 20 frames per second; if larger, at 960 px and 20 frames per second; only if still
 # larger, at 960 px and 12 frames per second:
 methods:
-  run: 2026-12-13_0821_methods_animation
+  run: 2026-12-13_1027_methods_animation
   max_megabytes: 5.0
   dither_strength: 3.0
   palette_frames: 10

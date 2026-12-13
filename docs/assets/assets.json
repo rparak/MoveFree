@@ -923,12 +923,12 @@
     "methods": {
       "files": [
         "methods.gif",
-        "methods_still.png"
+        "methods_still.jpg"
       ],
       "runs": [
         {
-          "run": "2026-12-13_0821_methods_animation",
-          "git_commit": "c7412a28b5a5c0838d3c4b5fee2b2ef892830b6f",
+          "run": "2026-12-13_1027_methods_animation",
+          "git_commit": "a57953f2a6f1ab5e256053c30ed8bc032ad351fe",
           "work_tree_modified": false
         }
       ],
@@ -936,6 +936,7 @@
         "clips": [
           {
             "example": "left",
+            "origin": null,
             "table": "final_test",
             "scene_seed": 121007,
             "level": 0,
@@ -974,6 +975,7 @@
           },
           {
             "example": "right",
+            "origin": null,
             "table": "final_test",
             "scene_seed": 121010,
             "level": 0,
@@ -1012,6 +1014,7 @@
           },
           {
             "example": "over",
+            "origin": null,
             "table": "final_test",
             "scene_seed": 121018,
             "level": 0,
@@ -1050,6 +1053,7 @@
           },
           {
             "example": "under",
+            "origin": null,
             "table": "final_test",
             "scene_seed": 121143,
             "level": 0,
@@ -1087,7 +1091,47 @@
             }
           },
           {
+            "example": "phase_5_animation",
+            "origin": "the animation of the README of phase 5, from the frames runs 2026-12-11_1224_readme_frames_test_rrt_connect, 2026-12-11_1228_readme_frames_test_il and 2026-12-11_1231_readme_frames_test_il_hybrid at 8b21b55, which replayed the same final runs of model s0 and planner seed 0",
+            "table": "final_test",
+            "scene_seed": 121006,
+            "level": null,
+            "caption": "Final test $\\cdot$ RRT-Connect passes the box on the right, MoveFree-IL and MoveFree-IL-Hybrid on the left",
+            "azimuth": -1.7526723674775329,
+            "elevation": -0.6981317007977318,
+            "hidden": 0.0,
+            "over_box": 0.0,
+            "robot_hidden": 0.0,
+            "methods": {
+              "rrt_connect": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.3342084160540253,
+                "duration": 2.384765358132776,
+                "label": "RRT-Connect $\\cdot$ 334 ms"
+              },
+              "il": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.01185237499885261,
+                "duration": 1.4482215851542128,
+                "label": "MoveFree-IL $\\cdot$ 12 ms"
+              },
+              "il_hybrid": {
+                "success": true,
+                "status": "success",
+                "stage": "check",
+                "planning_time": 0.011859667021781206,
+                "duration": 1.4482215851542128,
+                "label": "MoveFree-IL-Hybrid $\\cdot$ 12 ms"
+              }
+            }
+          },
+          {
             "example": "ood_size_yaw",
+            "origin": null,
             "table": "ood_size_yaw",
             "scene_seed": 130006,
             "level": null,
@@ -1128,34 +1172,34 @@
         "gif": {
           "width": 960,
           "height": 287,
-          "frames": 380,
-          "stored_frames": 230,
-          "duration_s": 19.0,
+          "frames": 459,
+          "stored_frames": 279,
+          "duration_s": 22.95,
           "palette_colors": 255,
-          "mean_color_error": 1.4180929075738127,
-          "p99_color_error": 7.0,
+          "mean_color_error": 1.5729966817350247,
+          "p99_color_error": 6.0,
           "max_color_error": 32,
-          "max_patch_color_error": 6.703703703703703,
-          "bytes": 3343945,
+          "max_patch_color_error": 6.91358024691358,
+          "bytes": 4045036,
           "frames_per_second": 20,
           "reduced": true,
           "attempts": [
             {
               "width": 1508,
               "frames_per_second": 20,
-              "bytes": 5078540
+              "bytes": 6182112
             },
             {
               "width": 960,
               "frames_per_second": 20,
-              "bytes": 3343945
+              "bytes": 4045036
             }
           ],
-          "full_size_bytes": 5078540
+          "full_size_bytes": 6182112
         },
         "still": {
-          "file": "methods_still.png",
-          "bytes": 1291508
+          "file": "methods_still.jpg",
+          "bytes": 588499
         }
       }
     },
