@@ -14,8 +14,9 @@ motion: null
 # The figures of the results of phase 5: copied from a run of scripts/plot_results.py,
 # drawn from the final report runs/2026-12-11_1224_final_report; null if there is none.
 results:
-  run: 2026-12-11_1224_results_figures
-  figures: [success, planning_time, candidates, training_scenes]
+  run: 2026-12-13_0812_results_figures
+  # success and planning_time in the README; all six in docs/SPEC.md.
+  figures: [success, planning_time, candidates, training_scenes, stages, step_time]
 
 # The training figure of the final models of seed 0: the training and validation loss
 # and the validation any-of-8 rate over the epochs, with the selected epoch. The
@@ -38,20 +39,50 @@ training:
 # Both animations are GIFs of at most 5 MB (owner, 2026-12-12): made at full size and
 # 20 frames per second; if larger, at 960 px and 20 frames per second; only if still
 # larger, at 960 px and 12 frames per second:
-#   max_megabytes: 5.0
-#   reductions:
-#     - {width: 960, frames_per_second: 20}
-#     - {width: 960, frames_per_second: 12}
-methods: null
+methods:
+  run: 2026-12-13_0821_methods_animation
+  max_megabytes: 5.0
+  dither_strength: 3.0
+  palette_frames: 10
+  palette_count_exponent: 0.5
+  palette_outlier_colors: 64
+  palette_refinements: 10
+  reductions:
+    - {width: 960, frames_per_second: 20}
+    - {width: 960, frames_per_second: 12}
 
 # The four-panel images of "How it works": copied as they are from a run of
 # scripts/render_how_it_works.py --config configs/viz/how_it_works.yaml, which
 # draws them from the stored runs of the final test; null until that run exists.
 # how_it_works_sides goes into the README and SPEC.md, how_it_works_over into SPEC.md.
-how_it_works: null
+how_it_works:
+  run: 2026-12-13_0816_how_it_works
+  images: [how_it_works_sides, how_it_works_over]
 
 # The hero animation of the README: MoveFree-IL-Hybrid (CVAE) on nine scenes at once,
 # made from the frames of a run of scripts/render_hero.py --config configs/viz/hero.yaml,
 # which draws the stored paths and trajectories of the final runs; null until that
-# run exists.
-hero: null
+# run exists. The same GIF settings as the animation of the methods.
+hero:
+  run: 2026-12-13_0816_hero
+  max_megabytes: 5.0
+  dither_strength: 3.0
+  palette_frames: 10
+  palette_count_exponent: 0.5
+  palette_outlier_colors: 64
+  palette_refinements: 10
+  reductions:
+    - {width: 960, frames_per_second: 20}
+    - {width: 960, frames_per_second: 12}
+
+# The figure of the path quality, for docs/SPEC.md only and so in the dark style only:
+# drawn from a run of scripts/analyze_path_quality.py --config
+# configs/analysis/path_quality.yaml, which reads the stored paths of the final runs.
+path_quality:
+  run: 2026-12-13_0812_path_quality
+  methods: {rrt_connect: "#257de0", il: "#f47230", il_hybrid: "#00b894"}
+  sets:
+    - {table: final_test, title: Final test}
+    - {table: ood_size_yaw, title: OOD size and yaw}
+    - {table: ood_place, title: OOD place}
+  styles: [dark]

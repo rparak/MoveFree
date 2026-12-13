@@ -146,10 +146,6 @@ print(encode_scene(scene, generator.base_position).shape)  # (39,)
 
 The path gets the post-processing of every method: a smooth spline through its waypoints and a timed trajectory along it. The line is the tool path of that spline. A path that gets no timed trajectory is drawn as it is after shortcut and prune, with a corner at every waypoint, and a warning says so.
 
-![A planned motion of the UR5e around a box: the robot follows the timed trajectory from the start to the see-through robot at the goal](docs/assets/motion.gif)
-
-One planned motion in a training scene, made by `--mode frames`: RRT-Connect finds a path around the box, shortcut and prune shorten it, a spline smooths it, and TOPP-RA times it within the velocity and acceleration limits of the robot. The green line is the tool path, with a ring at its start, markers at the waypoints and at the goal, an arrow that points toward the goal, and the see-through robot at the goal.
-
 Still images, written to a new run folder under `runs/`:
 
 ```bash
@@ -274,14 +270,6 @@ python scripts/plot_results.py --report runs/<final report run> --config configs
 ## Scenes and homotopy classes
 
 Every scene has one box on the direct motion from start to goal, so every query needs a way around it. At the start and at the goal the robot keeps 0.02 m from the box, from the floor and between its own links. A survey plans 1,000 scenes with 5 planner seeds each and labels how the tool passes the box. The numbers and the runs are in [docs/PROGRESS.md](docs/PROGRESS.md).
-
-![Shares of the homotopy classes among the raw RRT-Connect paths of the training and the OOD scenes](docs/assets/survey_passage_shares.png)
-
-Shares of the homotopy classes among the raw RRT-Connect paths, before shortcut and prune: 1,000 scenes per set with 5 planner seeds each, from the stored survey runs.
-
-![Number of scenes by the number of different homotopy classes among their five raw RRT-Connect paths](docs/assets/survey_distinct_classes.png)
-
-Number of scenes by the number of different homotopy classes among their five raw RRT-Connect paths, one per planner seed, from the same survey runs. A scene with 0 classes was solved by no seed.
 
 The figures and the animations of this README are regenerated from stored runs by `python scripts/make_readme_assets.py`; [docs/assets/assets.json](docs/assets/assets.json) records the runs and commits they came from.
 

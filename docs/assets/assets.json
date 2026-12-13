@@ -1,120 +1,33 @@
 {
   "assets": {
-    "survey_passage_shares": {
-      "files": [
-        "survey_passage_shares.pdf",
-        "survey_passage_shares.png"
-      ],
-      "runs": [
-        {
-          "run": "2026-12-01_1510_survey_train",
-          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-01_1510_survey_ood",
-          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
-          "work_tree_modified": false
-        }
-      ],
-      "data": {
-        "Training scenes": {
-          "left": 0.336,
-          "right": 0.3614,
-          "over": 0.239,
-          "under": 0.0636
-        },
-        "OOD scenes": {
-          "left": 0.23225806451612904,
-          "right": 0.2725806451612903,
-          "over": 0.39798387096774196,
-          "under": 0.09717741935483871
-        }
-      }
-    },
-    "survey_distinct_classes": {
-      "files": [
-        "survey_distinct_classes.pdf",
-        "survey_distinct_classes.png"
-      ],
-      "runs": [
-        {
-          "run": "2026-12-01_1510_survey_train",
-          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-01_1510_survey_ood",
-          "git_commit": "666debccc9f679b4cabc864dc15d406b79c9344f",
-          "work_tree_modified": false
-        }
-      ],
-      "data": {
-        "Training scenes": {
-          "1": 303,
-          "2": 559,
-          "3": 134,
-          "4": 4
-        },
-        "OOD scenes": {
-          "0": 8,
-          "1": 398,
-          "2": 554,
-          "3": 40
-        }
-      }
-    },
-    "motion": {
-      "files": [
-        "motion.gif"
-      ],
-      "runs": [
-        {
-          "run": "2026-12-01_1727_readme_motion_frames",
-          "git_commit": "6f1ecf15ae468c2b006416442b7480c2a2764c49",
-          "work_tree_modified": false
-        }
-      ],
-      "data": {
-        "scene_seed": 8,
-        "planner_seed": 0,
-        "frames_per_second": 20.0,
-        "motion": "timed trajectory along the spline, played in real time",
-        "trajectory_duration_s": 1.8335232426282797,
-        "final_hold_s": 1.0,
-        "width": 800,
-        "height": 450,
-        "frames": 58,
-        "stored_frames": 38,
-        "duration_s": 3.9,
-        "palette_colors": 256,
-        "mean_color_error": 1.4949332375478928,
-        "p99_color_error": 6.0,
-        "max_color_error": 27,
-        "max_patch_color_error": 6.432098765432099,
-        "bytes": 789836
-      }
-    },
     "results": {
       "files": [
-        "results_success.pdf",
         "results_success.png",
-        "results_planning_time.pdf",
+        "results_success_dark.png",
         "results_planning_time.png",
-        "results_candidates.pdf",
+        "results_planning_time_dark.png",
         "results_candidates.png",
-        "results_training_scenes.pdf",
-        "results_training_scenes.png"
+        "results_candidates_dark.png",
+        "results_training_scenes.png",
+        "results_training_scenes_dark.png",
+        "results_stages.png",
+        "results_stages_dark.png",
+        "results_step_time.png",
+        "results_step_time_dark.png"
       ],
       "runs": [
         {
-          "run": "2026-12-11_1224_results_figures",
-          "git_commit": "8b21b55fb7edaaafba388ccb01b722e5b15c20f5",
+          "run": "2026-12-13_0812_results_figures",
+          "git_commit": "c7412a28b5a5c0838d3c4b5fee2b2ef892830b6f",
           "work_tree_modified": false
         }
       ],
       "data": {
         "report_run": "2026-12-11_1224_final_report",
+        "styles": [
+          "light",
+          "dark"
+        ],
         "figures": {
           "success": {
             "runs": [
@@ -141,6 +54,12 @@
               "2026-12-11_0019_final_ood_place_il_hybrid_n16_b0p05_s0",
               "2026-12-11_0026_final_ood_place_il_hybrid_n16_b0p05_s1",
               "2026-12-11_0033_final_ood_place_il_hybrid_n16_b0p05_s2"
+            ],
+            "files": [
+              "success.pdf",
+              "success.png",
+              "success_dark.pdf",
+              "success_dark.png"
             ]
           },
           "planning_time": {
@@ -154,6 +73,12 @@
               "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
               "2026-12-08_1312_final_test_il_hybrid_n16_b0p05_s1",
               "2026-12-08_1317_final_test_il_hybrid_n16_b0p05_s2"
+            ],
+            "files": [
+              "planning_time.pdf",
+              "planning_time.png",
+              "planning_time_dark.pdf",
+              "planning_time_dark.png"
             ]
           },
           "candidates": {
@@ -182,6 +107,12 @@
               "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
               "2026-12-08_1312_final_test_il_hybrid_n16_b0p05_s1",
               "2026-12-08_1317_final_test_il_hybrid_n16_b0p05_s2"
+            ],
+            "files": [
+              "candidates.pdf",
+              "candidates.png",
+              "candidates_dark.pdf",
+              "candidates_dark.png"
             ]
           },
           "training_scenes": {
@@ -204,15 +135,142 @@
               "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
               "2026-12-08_1312_final_test_il_hybrid_n16_b0p05_s1",
               "2026-12-08_1317_final_test_il_hybrid_n16_b0p05_s2"
+            ],
+            "files": [
+              "training_scenes.pdf",
+              "training_scenes.png",
+              "training_scenes_dark.pdf",
+              "training_scenes_dark.png"
+            ]
+          },
+          "stages": {
+            "runs": [
+              "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
+              "2026-12-08_1312_final_test_il_hybrid_n16_b0p05_s1",
+              "2026-12-08_1317_final_test_il_hybrid_n16_b0p05_s2"
+            ],
+            "files": [
+              "stages.pdf",
+              "stages.png",
+              "stages_dark.pdf",
+              "stages_dark.png"
+            ]
+          },
+          "step_time": {
+            "runs": [
+              "2026-12-08_1220_final_test_rrt_connect_p0",
+              "2026-12-08_1230_final_test_rrt_connect_p1",
+              "2026-12-08_1240_final_test_rrt_connect_p2",
+              "2026-12-08_1250_final_test_il_n16_s0",
+              "2026-12-08_1255_final_test_il_n16_s1",
+              "2026-12-08_1302_final_test_il_n16_s2",
+              "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
+              "2026-12-08_1312_final_test_il_hybrid_n16_b0p05_s1",
+              "2026-12-08_1317_final_test_il_hybrid_n16_b0p05_s2"
+            ],
+            "files": [
+              "step_time.pdf",
+              "step_time.png",
+              "step_time_dark.pdf",
+              "step_time_dark.png"
             ]
           }
         }
       }
     },
+    "how_it_works": {
+      "files": [
+        "how_it_works_sides.png",
+        "how_it_works_over.jpg"
+      ],
+      "runs": [
+        {
+          "run": "2026-12-13_0816_how_it_works",
+          "git_commit": "c7412a28b5a5c0838d3c4b5fee2b2ef892830b6f",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "how_it_works_sides": {
+          "file": "how_it_works_sides.png",
+          "kilobytes": 524.5,
+          "scene_seed": 121006,
+          "level": 0,
+          "levels": [
+            {
+              "start_and_box": 995,
+              "stored_outcome": 719,
+              "mse_through_box": 325,
+              "two_classes": 319,
+              "chosen_passage": 319
+            }
+          ],
+          "start_height": 0.19917929452347227,
+          "start_tool_angle": 1.2654916102228668,
+          "opposite_sides": false,
+          "box_bottom": 0.48408398220612997,
+          "classes": [
+            "left",
+            "right"
+          ],
+          "chosen_passage": "left",
+          "free_candidates": 11,
+          "azimuth": -2.101738217876399
+        },
+        "how_it_works_over": {
+          "file": "how_it_works_over.jpg",
+          "kilobytes": 300.6,
+          "scene_seed": 121580,
+          "level": 3,
+          "levels": [
+            {
+              "start_and_box": 3,
+              "stored_outcome": 0,
+              "mse_through_box": 0,
+              "two_classes": 0,
+              "chosen_passage": 0
+            },
+            {
+              "start_and_box": 8,
+              "stored_outcome": 4,
+              "mse_through_box": 1,
+              "two_classes": 1,
+              "chosen_passage": 0
+            },
+            {
+              "start_and_box": 9,
+              "stored_outcome": 4,
+              "mse_through_box": 1,
+              "two_classes": 1,
+              "chosen_passage": 0
+            },
+            {
+              "start_and_box": 21,
+              "stored_outcome": 10,
+              "mse_through_box": 5,
+              "two_classes": 5,
+              "chosen_passage": 1
+            }
+          ],
+          "start_height": 0.29431193772614467,
+          "start_tool_angle": 0.9559820657423105,
+          "opposite_sides": true,
+          "box_bottom": 0.3100347067897724,
+          "classes": [
+            "left",
+            "over",
+            "under"
+          ],
+          "chosen_passage": "over",
+          "free_candidates": 1,
+          "azimuth": 0.6459424893855124
+        }
+      }
+    },
     "training_history": {
       "files": [
-        "training_history.pdf",
-        "training_history.png"
+        "training_history.png",
+        "training_history_dark.png"
       ],
       "runs": [
         {
@@ -245,259 +303,987 @@
         }
       }
     },
-    "methods": {
+    "path_quality": {
       "files": [
-        "methods.gif",
-        "methods.mp4"
+        "path_quality_dark.png"
       ],
       "runs": [
         {
-          "run": "2026-12-11_1224_readme_frames_test_rrt_connect",
-          "git_commit": "8b21b55fb7edaaafba388ccb01b722e5b15c20f5",
+          "run": "2026-12-13_0812_path_quality",
+          "git_commit": "c7412a28b5a5c0838d3c4b5fee2b2ef892830b6f",
           "work_tree_modified": false
-        },
+        }
+      ],
+      "data": {
+        "percentile": 95.0,
+        "sets": {
+          "final_test": {
+            "check": {
+              "pairings": 3,
+              "paired": 861.0,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 1.745654603607763,
+                    "p95": 2.4356182393968058
+                  },
+                  "tcp_length": {
+                    "median": 1.69623826490923,
+                    "p95": 3.3244716747582417
+                  },
+                  "joint_length": {
+                    "median": 4.151321763405562,
+                    "p95": 6.205684016640563
+                  },
+                  "waypoints": {
+                    "median": 4.0,
+                    "p95": 5.666666666666667
+                  },
+                  "planning_time": {
+                    "median": 0.2929855485757192,
+                    "p95": 0.6095870125301491
+                  },
+                  "postprocessing_time": {
+                    "median": 0.03219512547366321,
+                    "p95": 0.05553068494191393
+                  },
+                  "end_to_end": {
+                    "median": 2.0782521321890304,
+                    "p95": 3.0749645441094278
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 1.71273690681409,
+                    "p95": 2.338132083898714
+                  },
+                  "tcp_length": {
+                    "median": 1.6142697174322438,
+                    "p95": 3.2165963608869497
+                  },
+                  "joint_length": {
+                    "median": 3.922822514491767,
+                    "p95": 5.857211616440875
+                  },
+                  "waypoints": {
+                    "median": 16.0,
+                    "p95": 16.0
+                  },
+                  "planning_time": {
+                    "median": 0.016221770628665883,
+                    "p95": 0.03326683643196398
+                  },
+                  "postprocessing_time": {
+                    "median": 0.024712798457282286,
+                    "p95": 0.03731392550592621
+                  },
+                  "end_to_end": {
+                    "median": 1.7544031691757802,
+                    "p95": 2.4027071478945463
+                  }
+                }
+              }
+            },
+            "repair": {
+              "pairings": 3,
+              "paired": 83.0,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 1.6459620912949466,
+                    "p95": 2.28683576417232
+                  },
+                  "tcp_length": {
+                    "median": 1.18851953775985,
+                    "p95": 2.1200234707496244
+                  },
+                  "joint_length": {
+                    "median": 3.4194589369135904,
+                    "p95": 5.304730597458194
+                  },
+                  "waypoints": {
+                    "median": 5.0,
+                    "p95": 6.666666666666667
+                  },
+                  "planning_time": {
+                    "median": 0.20195783325470984,
+                    "p95": 0.40583126777783035
+                  },
+                  "postprocessing_time": {
+                    "median": 0.026536264456808567,
+                    "p95": 0.04718506011801462
+                  },
+                  "end_to_end": {
+                    "median": 1.8837098655306421,
+                    "p95": 2.70138094222785
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 2.5701293143559547,
+                    "p95": 5.282955068627797
+                  },
+                  "tcp_length": {
+                    "median": 1.2746843724269548,
+                    "p95": 2.2985706076771475
+                  },
+                  "joint_length": {
+                    "median": 3.81358862624003,
+                    "p95": 5.752357229305036
+                  },
+                  "waypoints": {
+                    "median": 15.0,
+                    "p95": 27.900000000000002
+                  },
+                  "planning_time": {
+                    "median": 0.0448451250170668,
+                    "p95": 0.0644625029914702
+                  },
+                  "postprocessing_time": {
+                    "median": 0.03543920908123255,
+                    "p95": 0.09098256380918125
+                  },
+                  "end_to_end": {
+                    "median": 2.6596205696107984,
+                    "p95": 5.405993844039543
+                  }
+                }
+              }
+            },
+            "fallback": {
+              "pairings": 3,
+              "paired": 51.0,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 1.9033014636585144,
+                    "p95": 2.6013185448029748
+                  },
+                  "tcp_length": {
+                    "median": 1.1988454305869498,
+                    "p95": 2.3698657294495074
+                  },
+                  "joint_length": {
+                    "median": 4.148823367534125,
+                    "p95": 6.047134906687174
+                  },
+                  "waypoints": {
+                    "median": 5.0,
+                    "p95": 7.0
+                  },
+                  "planning_time": {
+                    "median": 0.2627472779713571,
+                    "p95": 0.49879090260947123
+                  },
+                  "postprocessing_time": {
+                    "median": 0.031108701252378523,
+                    "p95": 0.08175696188118309
+                  },
+                  "end_to_end": {
+                    "median": 2.1826829036841415,
+                    "p95": 3.0486348024428724
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 1.9721292769301557,
+                    "p95": 2.635113920348305
+                  },
+                  "tcp_length": {
+                    "median": 1.2650537057620264,
+                    "p95": 2.30267422813179
+                  },
+                  "joint_length": {
+                    "median": 4.04474047421418,
+                    "p95": 6.148404341046324
+                  },
+                  "waypoints": {
+                    "median": 5.0,
+                    "p95": 7.416666666666667
+                  },
+                  "planning_time": {
+                    "median": 0.309674451360479,
+                    "p95": 0.5215858089504763
+                  },
+                  "postprocessing_time": {
+                    "median": 0.03096327790990472,
+                    "p95": 0.05608422249012316
+                  },
+                  "end_to_end": {
+                    "median": 2.32372860579834,
+                    "p95": 3.144817308348351
+                  }
+                }
+              }
+            }
+          },
+          "ood_size_yaw": {
+            "check": {
+              "pairings": 3,
+              "paired": 471.3333333333333,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 2.0388876325021617,
+                    "p95": 2.751006113940172
+                  },
+                  "tcp_length": {
+                    "median": 2.2094820004230864,
+                    "p95": 3.4576871924788795
+                  },
+                  "joint_length": {
+                    "median": 5.012339932505915,
+                    "p95": 7.293113045817205
+                  },
+                  "waypoints": {
+                    "median": 4.0,
+                    "p95": 6.0
+                  },
+                  "planning_time": {
+                    "median": 0.4276730556351443,
+                    "p95": 0.770802584849298
+                  },
+                  "postprocessing_time": {
+                    "median": 0.03929189588719358,
+                    "p95": 0.061083280981983984
+                  },
+                  "end_to_end": {
+                    "median": 2.5322383715953998,
+                    "p95": 3.50249544762759
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 2.0044926377088252,
+                    "p95": 2.5274135413925225
+                  },
+                  "tcp_length": {
+                    "median": 2.128715912904639,
+                    "p95": 3.3605491344161558
+                  },
+                  "joint_length": {
+                    "median": 4.63501631147732,
+                    "p95": 6.430248692350594
+                  },
+                  "waypoints": {
+                    "median": 16.0,
+                    "p95": 16.0
+                  },
+                  "planning_time": {
+                    "median": 0.02076217388579001,
+                    "p95": 0.04613530601685245
+                  },
+                  "postprocessing_time": {
+                    "median": 0.03105574337920795,
+                    "p95": 0.04362180668783064
+                  },
+                  "end_to_end": {
+                    "median": 2.056591301343417,
+                    "p95": 2.60183315812589
+                  }
+                }
+              }
+            },
+            "repair": {
+              "pairings": 3,
+              "paired": 223.0,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 1.9983967534668927,
+                    "p95": 2.677033950919821
+                  },
+                  "tcp_length": {
+                    "median": 1.8415633424492988,
+                    "p95": 3.137699479830198
+                  },
+                  "joint_length": {
+                    "median": 4.674118410883286,
+                    "p95": 6.61495422499505
+                  },
+                  "waypoints": {
+                    "median": 4.0,
+                    "p95": 6.0
+                  },
+                  "planning_time": {
+                    "median": 0.3613711321571221,
+                    "p95": 0.6703297185284707
+                  },
+                  "postprocessing_time": {
+                    "median": 0.03641563203806678,
+                    "p95": 0.0801140771519082
+                  },
+                  "end_to_end": {
+                    "median": 2.4164487385502635,
+                    "p95": 3.2875859646191077
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 3.02734355155007,
+                    "p95": 5.4500085500587465
+                  },
+                  "tcp_length": {
+                    "median": 1.8656950961824592,
+                    "p95": 3.2477421394387807
+                  },
+                  "joint_length": {
+                    "median": 4.669131299841529,
+                    "p95": 7.0225291271468855
+                  },
+                  "waypoints": {
+                    "median": 16.0,
+                    "p95": 29.433333333333326
+                  },
+                  "planning_time": {
+                    "median": 0.05447060440201312,
+                    "p95": 0.06825304951441165
+                  },
+                  "postprocessing_time": {
+                    "median": 0.038357868402575455,
+                    "p95": 0.11282170042783642
+                  },
+                  "end_to_end": {
+                    "median": 3.147219328809616,
+                    "p95": 5.570886955521378
+                  }
+                }
+              }
+            },
+            "fallback": {
+              "pairings": 3,
+              "paired": 291.6666666666667,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 2.247326155520722,
+                    "p95": 3.093549111244865
+                  },
+                  "tcp_length": {
+                    "median": 1.9198537103464537,
+                    "p95": 3.767950578591254
+                  },
+                  "joint_length": {
+                    "median": 5.317029540348476,
+                    "p95": 8.012465702374152
+                  },
+                  "waypoints": {
+                    "median": 5.0,
+                    "p95": 6.333333333333333
+                  },
+                  "planning_time": {
+                    "median": 0.43329857670081157,
+                    "p95": 0.8744486133296351
+                  },
+                  "postprocessing_time": {
+                    "median": 0.04139932636947682,
+                    "p95": 0.09566329359464966
+                  },
+                  "end_to_end": {
+                    "median": 2.734096294954194,
+                    "p95": 3.8705083320771045
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 2.259911559678708,
+                    "p95": 3.032234383087777
+                  },
+                  "tcp_length": {
+                    "median": 1.8672312903411334,
+                    "p95": 3.790729185848848
+                  },
+                  "joint_length": {
+                    "median": 5.292338828402458,
+                    "p95": 7.715085364556543
+                  },
+                  "waypoints": {
+                    "median": 5.0,
+                    "p95": 7.0
+                  },
+                  "planning_time": {
+                    "median": 0.49643219425342977,
+                    "p95": 0.9067388243468789
+                  },
+                  "postprocessing_time": {
+                    "median": 0.040891888978270195,
+                    "p95": 0.10960536415611082
+                  },
+                  "end_to_end": {
+                    "median": 2.8369653981860528,
+                    "p95": 3.835273412723035
+                  }
+                }
+              }
+            }
+          },
+          "ood_place": {
+            "check": {
+              "pairings": 3,
+              "paired": 687.3333333333334,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 1.9669301755623,
+                    "p95": 2.7061682240734783
+                  },
+                  "tcp_length": {
+                    "median": 2.166202416216729,
+                    "p95": 3.6841419869340446
+                  },
+                  "joint_length": {
+                    "median": 4.695907197270324,
+                    "p95": 6.96567253341059
+                  },
+                  "waypoints": {
+                    "median": 4.0,
+                    "p95": 6.0
+                  },
+                  "planning_time": {
+                    "median": 0.3470359305695941,
+                    "p95": 0.6861862365311632
+                  },
+                  "postprocessing_time": {
+                    "median": 0.03798227109170208,
+                    "p95": 0.08317268044144535
+                  },
+                  "end_to_end": {
+                    "median": 2.3472648656237385,
+                    "p95": 3.4101801999917307
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 1.914665235221624,
+                    "p95": 2.5108841600890734
+                  },
+                  "tcp_length": {
+                    "median": 2.0328204577877913,
+                    "p95": 3.5105392846961645
+                  },
+                  "joint_length": {
+                    "median": 4.373466864466571,
+                    "p95": 6.281813406963104
+                  },
+                  "waypoints": {
+                    "median": 16.0,
+                    "p95": 16.0
+                  },
+                  "planning_time": {
+                    "median": 0.019190048255647223,
+                    "p95": 0.04480366236530244
+                  },
+                  "postprocessing_time": {
+                    "median": 0.02817077092671146,
+                    "p95": 0.041648648415381705
+                  },
+                  "end_to_end": {
+                    "median": 1.9633297692602634,
+                    "p95": 2.5905301649424017
+                  }
+                }
+              }
+            },
+            "repair": {
+              "pairings": 3,
+              "paired": 212.0,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 2.035128271185041,
+                    "p95": 2.7733628302338276
+                  },
+                  "tcp_length": {
+                    "median": 1.9297369955224546,
+                    "p95": 3.554076927587961
+                  },
+                  "joint_length": {
+                    "median": 4.706416886507765,
+                    "p95": 6.940070472138804
+                  },
+                  "waypoints": {
+                    "median": 4.0,
+                    "p95": 6.0
+                  },
+                  "planning_time": {
+                    "median": 0.32102168766626465,
+                    "p95": 0.6192120674648321
+                  },
+                  "postprocessing_time": {
+                    "median": 0.037096868346755706,
+                    "p95": 0.10183918900632606
+                  },
+                  "end_to_end": {
+                    "median": 2.380271175394768,
+                    "p95": 3.3879511307257935
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 2.6329797921111098,
+                    "p95": 5.118307923060117
+                  },
+                  "tcp_length": {
+                    "median": 1.9768521204248148,
+                    "p95": 3.520394608640791
+                  },
+                  "joint_length": {
+                    "median": 4.6560513702824124,
+                    "p95": 7.192576929404964
+                  },
+                  "waypoints": {
+                    "median": 15.333333333333334,
+                    "p95": 28.183333333333326
+                  },
+                  "planning_time": {
+                    "median": 0.04895610393335422,
+                    "p95": 0.07154364167169357
+                  },
+                  "postprocessing_time": {
+                    "median": 0.03475044415487597,
+                    "p95": 0.09939562754395108
+                  },
+                  "end_to_end": {
+                    "median": 2.7202300428245496,
+                    "p95": 5.23677570641916
+                  }
+                }
+              }
+            },
+            "fallback": {
+              "pairings": 3,
+              "paired": 95.66666666666667,
+              "methods": {
+                "rrt_connect": {
+                  "duration": {
+                    "median": 2.1988996319426266,
+                    "p95": 3.141931020988531
+                  },
+                  "tcp_length": {
+                    "median": 2.1199639761991786,
+                    "p95": 3.7104697117764913
+                  },
+                  "joint_length": {
+                    "median": 5.148045290764794,
+                    "p95": 7.896903012537777
+                  },
+                  "waypoints": {
+                    "median": 4.0,
+                    "p95": 7.0
+                  },
+                  "planning_time": {
+                    "median": 0.37874589561639976,
+                    "p95": 0.8204006312337393
+                  },
+                  "postprocessing_time": {
+                    "median": 0.040588041922698416,
+                    "p95": 0.07864463170602297
+                  },
+                  "end_to_end": {
+                    "median": 2.635790002746779,
+                    "p95": 3.981865690952869
+                  }
+                },
+                "il_hybrid": {
+                  "duration": {
+                    "median": 2.2367281210403998,
+                    "p95": 3.043621764845182
+                  },
+                  "tcp_length": {
+                    "median": 1.978176140846956,
+                    "p95": 3.585441058840081
+                  },
+                  "joint_length": {
+                    "median": 5.072212780351755,
+                    "p95": 7.810542766810475
+                  },
+                  "waypoints": {
+                    "median": 4.0,
+                    "p95": 6.333333333333333
+                  },
+                  "planning_time": {
+                    "median": 0.38007043053706485,
+                    "p95": 0.815786699236681
+                  },
+                  "postprocessing_time": {
+                    "median": 0.0400834585307166,
+                    "p95": 0.08473337558486187
+                  },
+                  "end_to_end": {
+                    "median": 2.6773599019593015,
+                    "p95": 3.77740054601554
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "methods": {
+      "files": [
+        "methods.gif",
+        "methods_still.png"
+      ],
+      "runs": [
         {
-          "run": "2026-12-08_1220_final_test_rrt_connect_p0",
-          "git_commit": "ca389414f98366795c71a98f0ea893d6bc836d38",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-11_1228_readme_frames_test_il",
-          "git_commit": "8b21b55fb7edaaafba388ccb01b722e5b15c20f5",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-08_1250_final_test_il_n16_s0",
-          "git_commit": "ca389414f98366795c71a98f0ea893d6bc836d38",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-11_1231_readme_frames_test_il_hybrid",
-          "git_commit": "8b21b55fb7edaaafba388ccb01b722e5b15c20f5",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
-          "git_commit": "ca389414f98366795c71a98f0ea893d6bc836d38",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-11_1234_readme_frames_ood_rrt_connect",
-          "git_commit": "8b21b55fb7edaaafba388ccb01b722e5b15c20f5",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-10_2244_final_ood_size_yaw_rrt_connect_p0",
-          "git_commit": "010ea0c81fbb122a31dbb532f6ca213c2f880b5b",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-11_1237_readme_frames_ood_il",
-          "git_commit": "8b21b55fb7edaaafba388ccb01b722e5b15c20f5",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-10_2259_final_ood_size_yaw_il_n16_s0",
-          "git_commit": "010ea0c81fbb122a31dbb532f6ca213c2f880b5b",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-11_1239_readme_frames_ood_il_hybrid",
-          "git_commit": "8b21b55fb7edaaafba388ccb01b722e5b15c20f5",
-          "work_tree_modified": false
-        },
-        {
-          "run": "2026-12-10_2318_final_ood_size_yaw_il_hybrid_n16_b0p05_s0",
-          "git_commit": "010ea0c81fbb122a31dbb532f6ca213c2f880b5b",
+          "run": "2026-12-13_0821_methods_animation",
+          "git_commit": "c7412a28b5a5c0838d3c4b5fee2b2ef892830b6f",
           "work_tree_modified": false
         }
       ],
       "data": {
         "clips": [
           {
-            "title": "Final test, scene 121006",
-            "scene_seed": 121006,
-            "panels": [
-              {
-                "frames_run": "2026-12-11_1224_readme_frames_test_rrt_connect",
-                "evaluation_run": "2026-12-08_1220_final_test_rrt_connect_p0",
-                "setting": "rrt_connect_p0",
-                "model": null,
-                "name": "RRT-Connect (baseline)",
-                "query": {
-                  "success": true,
-                  "status": "success",
-                  "planning_time": 0.3342084160540253,
-                  "stage": null,
-                  "path_valid": true,
-                  "trajectory_valid": true
-                },
-                "frames": 69
+            "example": "left",
+            "table": "final_test",
+            "scene_seed": 121007,
+            "level": 0,
+            "caption": "Final test $\\cdot$ passes the box on the left",
+            "azimuth": 1.2060539695025396,
+            "elevation": -0.8726646259971648,
+            "hidden": 0.031408308004052685,
+            "over_box": 0.0,
+            "robot_hidden": 0.0,
+            "methods": {
+              "rrt_connect": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.5825437500607222,
+                "duration": 2.385023081739243,
+                "label": "RRT-Connect $\\cdot$ 583 ms"
               },
-              {
-                "frames_run": "2026-12-11_1228_readme_frames_test_il",
-                "evaluation_run": "2026-12-08_1250_final_test_il_n16_s0",
-                "setting": "il_n16",
-                "model": "s0",
-                "name": "MoveFree-IL (CVAE)",
-                "query": {
-                  "success": true,
-                  "status": "success",
-                  "planning_time": 0.01185237499885261,
-                  "stage": null,
-                  "path_valid": true,
-                  "trajectory_valid": true
-                },
-                "frames": 50
+              "il": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.02098724991083145,
+                "duration": 2.0291251278856866,
+                "label": "MoveFree-IL $\\cdot$ 21 ms"
               },
-              {
-                "frames_run": "2026-12-11_1231_readme_frames_test_il_hybrid",
-                "evaluation_run": "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
-                "setting": "il_hybrid_n16_b0p05",
-                "model": "s0",
-                "name": "MoveFree-IL-Hybrid (CVAE)",
-                "query": {
-                  "success": true,
-                  "status": "success",
-                  "planning_time": 0.011859667021781206,
-                  "stage": "check",
-                  "path_valid": true,
-                  "trajectory_valid": true
-                },
-                "frames": 50
+              "il_hybrid": {
+                "success": true,
+                "status": "success",
+                "stage": "check",
+                "planning_time": 0.020844917045906186,
+                "duration": 2.0291251278856866,
+                "label": "MoveFree-IL-Hybrid $\\cdot$ 21 ms"
               }
-            ]
+            }
           },
           {
-            "title": "Final test, scene 121005: MoveFree-IL finds no free candidate",
-            "scene_seed": 121005,
-            "panels": [
-              {
-                "frames_run": "2026-12-11_1224_readme_frames_test_rrt_connect",
-                "evaluation_run": "2026-12-08_1220_final_test_rrt_connect_p0",
-                "setting": "rrt_connect_p0",
-                "model": null,
-                "name": "RRT-Connect (baseline)",
-                "query": {
-                  "success": true,
-                  "status": "success",
-                  "planning_time": 0.18667029216885567,
-                  "stage": null,
-                  "path_valid": true,
-                  "trajectory_valid": true
-                },
-                "frames": 56
+            "example": "right",
+            "table": "final_test",
+            "scene_seed": 121010,
+            "level": 0,
+            "caption": "Final test $\\cdot$ passes the box on the right",
+            "azimuth": -0.5131742489654075,
+            "elevation": -0.6981317007977318,
+            "hidden": 0.13372093023255813,
+            "over_box": 0.0,
+            "robot_hidden": 0.0,
+            "methods": {
+              "rrt_connect": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.3164795411285013,
+                "duration": 1.9107731070344025,
+                "label": "RRT-Connect $\\cdot$ 316 ms"
               },
-              {
-                "frames_run": "2026-12-11_1228_readme_frames_test_il",
-                "evaluation_run": "2026-12-08_1250_final_test_il_n16_s0",
-                "setting": "il_n16",
-                "model": "s0",
-                "name": "MoveFree-IL (CVAE)",
-                "query": {
-                  "success": false,
-                  "status": "no_free_candidate",
-                  "planning_time": 0.0026622088626027107,
-                  "stage": null,
-                  "path_valid": false,
-                  "trajectory_valid": null
-                },
-                "frames": 21
+              "il": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.012540916912257671,
+                "duration": 1.5369725548422128,
+                "label": "MoveFree-IL $\\cdot$ 13 ms"
               },
-              {
-                "frames_run": "2026-12-11_1231_readme_frames_test_il_hybrid",
-                "evaluation_run": "2026-12-08_1306_final_test_il_hybrid_n16_b0p05_s0",
-                "setting": "il_hybrid_n16_b0p05",
-                "model": "s0",
-                "name": "MoveFree-IL-Hybrid (CVAE)",
-                "query": {
-                  "success": true,
-                  "status": "success",
-                  "planning_time": 0.05398741690441966,
-                  "stage": "repair",
-                  "path_valid": true,
-                  "trajectory_valid": true
-                },
-                "frames": 70
+              "il_hybrid": {
+                "success": true,
+                "status": "success",
+                "stage": "check",
+                "planning_time": 0.012454374926164746,
+                "duration": 1.5369725548422128,
+                "label": "MoveFree-IL-Hybrid $\\cdot$ 12 ms"
               }
-            ]
+            }
           },
           {
-            "title": "OOD size and yaw, scene 130005",
-            "scene_seed": 130005,
-            "panels": [
-              {
-                "frames_run": "2026-12-11_1234_readme_frames_ood_rrt_connect",
-                "evaluation_run": "2026-12-10_2244_final_ood_size_yaw_rrt_connect_p0",
-                "setting": "rrt_connect_p0",
-                "model": null,
-                "name": "RRT-Connect (baseline)",
-                "query": {
-                  "success": true,
-                  "status": "success",
-                  "planning_time": 0.3996859579347074,
-                  "stage": null,
-                  "path_valid": true,
-                  "trajectory_valid": true
-                },
-                "frames": 92
+            "example": "over",
+            "table": "final_test",
+            "scene_seed": 121018,
+            "level": 0,
+            "caption": "Final test $\\cdot$ passes over the box",
+            "azimuth": 2.3142625714462586,
+            "elevation": -0.20943951023931956,
+            "hidden": 0.013910355486862442,
+            "over_box": 0.0,
+            "robot_hidden": 0.0,
+            "methods": {
+              "rrt_connect": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.49545691604726017,
+                "duration": 1.9561272113567412,
+                "label": "RRT-Connect $\\cdot$ 495 ms"
               },
-              {
-                "frames_run": "2026-12-11_1237_readme_frames_ood_il",
-                "evaluation_run": "2026-12-10_2259_final_ood_size_yaw_il_n16_s0",
-                "setting": "il_n16",
-                "model": "s0",
-                "name": "MoveFree-IL (CVAE)",
-                "query": {
-                  "success": true,
-                  "status": "success",
-                  "planning_time": 0.020338542060926557,
-                  "stage": null,
-                  "path_valid": true,
-                  "trajectory_valid": true
-                },
-                "frames": 66
+              "il": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.020191875053569674,
+                "duration": 1.970338179565954,
+                "label": "MoveFree-IL $\\cdot$ 20 ms"
               },
-              {
-                "frames_run": "2026-12-11_1239_readme_frames_ood_il_hybrid",
-                "evaluation_run": "2026-12-10_2318_final_ood_size_yaw_il_hybrid_n16_b0p05_s0",
-                "setting": "il_hybrid_n16_b0p05",
-                "model": "s0",
-                "name": "MoveFree-IL-Hybrid (CVAE)",
-                "query": {
-                  "success": true,
-                  "status": "success",
-                  "planning_time": 0.020486541790887713,
-                  "stage": "check",
-                  "path_valid": true,
-                  "trajectory_valid": true
-                },
-                "frames": 66
+              "il_hybrid": {
+                "success": true,
+                "status": "success",
+                "stage": "check",
+                "planning_time": 0.0200187920127064,
+                "duration": 1.970338179565954,
+                "label": "MoveFree-IL-Hybrid $\\cdot$ 20 ms"
               }
-            ]
+            }
+          },
+          {
+            "example": "under",
+            "table": "final_test",
+            "scene_seed": 121143,
+            "level": 0,
+            "caption": "Final test $\\cdot$ passes under the box",
+            "azimuth": 1.0429168121305346,
+            "elevation": -0.20943951023931956,
+            "hidden": 0.0,
+            "over_box": 0.008488964346349746,
+            "robot_hidden": 0.0,
+            "methods": {
+              "rrt_connect": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.2799272909760475,
+                "duration": 1.8662077027238255,
+                "label": "RRT-Connect $\\cdot$ 280 ms"
+              },
+              "il": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.016174625139683485,
+                "duration": 1.8653748880014303,
+                "label": "MoveFree-IL $\\cdot$ 16 ms"
+              },
+              "il_hybrid": {
+                "success": true,
+                "status": "success",
+                "stage": "check",
+                "planning_time": 0.01611637487076223,
+                "duration": 1.8653748880014303,
+                "label": "MoveFree-IL-Hybrid $\\cdot$ 16 ms"
+              }
+            }
+          },
+          {
+            "example": "ood_size_yaw",
+            "table": "ood_size_yaw",
+            "scene_seed": 130006,
+            "level": null,
+            "caption": "Out of distribution, box size and yaw $\\cdot$ MoveFree-IL finds no free candidate, MoveFree-IL-Hybrid repairs one",
+            "azimuth": 0.9504506638109359,
+            "elevation": -1.0471975511965976,
+            "hidden": 0.004975124378109453,
+            "over_box": 0.0,
+            "robot_hidden": 0.0,
+            "methods": {
+              "rrt_connect": {
+                "success": true,
+                "status": "success",
+                "stage": null,
+                "planning_time": 0.41390808392316103,
+                "duration": 1.7788216860874784,
+                "label": "RRT-Connect $\\cdot$ 414 ms"
+              },
+              "il": {
+                "success": false,
+                "status": "no_free_candidate",
+                "stage": null,
+                "planning_time": 0.0033656670711934566,
+                "duration": null,
+                "label": "MoveFree-IL $\\cdot$ no path (no free candidate)"
+              },
+              "il_hybrid": {
+                "success": true,
+                "status": "success",
+                "stage": "repair",
+                "planning_time": 0.05697449995204806,
+                "duration": 2.9728265560230533,
+                "label": "MoveFree-IL-Hybrid $\\cdot$ 57 ms $\\cdot$ repaired"
+              }
+            }
           }
         ],
         "gif": {
-          "width": 1440,
-          "height": 348,
-          "frames": 231,
-          "stored_frames": 171,
-          "duration_s": 14.55,
-          "palette_colors": 256,
-          "mean_color_error": 1.310599071931687,
-          "p99_color_error": 6.0,
-          "max_color_error": 27,
+          "width": 960,
+          "height": 287,
+          "frames": 380,
+          "stored_frames": 230,
+          "duration_s": 19.0,
+          "palette_colors": 255,
+          "mean_color_error": 1.4180929075738127,
+          "p99_color_error": 7.0,
+          "max_color_error": 32,
           "max_patch_color_error": 6.703703703703703,
-          "clip_hold_s": 1.0,
-          "bytes": 2741855
-        },
-        "video": {
-          "frames": 291,
+          "bytes": 3343945,
           "frames_per_second": 20,
-          "duration_s": 14.55,
-          "crf": 20,
-          "encoder": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
-          "bytes": 523478
+          "reduced": true,
+          "attempts": [
+            {
+              "width": 1508,
+              "frames_per_second": 20,
+              "bytes": 5078540
+            },
+            {
+              "width": 960,
+              "frames_per_second": 20,
+              "bytes": 3343945
+            }
+          ],
+          "full_size_bytes": 5078540
+        },
+        "still": {
+          "file": "methods_still.png",
+          "bytes": 1291508
+        }
+      }
+    },
+    "hero": {
+      "files": [
+        "hero.gif"
+      ],
+      "runs": [
+        {
+          "run": "2026-12-13_0816_hero",
+          "git_commit": "c7412a28b5a5c0838d3c4b5fee2b2ef892830b6f",
+          "work_tree_modified": false
+        }
+      ],
+      "data": {
+        "panels": [
+          {
+            "set": "final_test",
+            "scene_seed": 121006,
+            "stage": "check",
+            "passage": "left",
+            "planning_time": 0.011859667021781206,
+            "duration": 1.4482215851542128,
+            "azimuth": -1.7526723674775329,
+            "elevation": -0.5235987755982988
+          },
+          {
+            "set": "final_test",
+            "scene_seed": 121010,
+            "stage": "check",
+            "passage": "right",
+            "planning_time": 0.012454374926164746,
+            "duration": 1.5369725548422128,
+            "azimuth": -0.5131742489654075,
+            "elevation": -0.3490658503988659
+          },
+          {
+            "set": "final_test",
+            "scene_seed": 121008,
+            "stage": "check",
+            "passage": "over",
+            "planning_time": 0.01220020791515708,
+            "duration": 1.5929909987427466,
+            "azimuth": -1.9573802922798382,
+            "elevation": -0.5235987755982988
+          },
+          {
+            "set": "final_test",
+            "scene_seed": 121143,
+            "stage": "check",
+            "passage": "under",
+            "planning_time": 0.01611637487076223,
+            "duration": 1.8653748880014303,
+            "azimuth": -1.4005441406615269,
+            "elevation": -0.8726646259971648
+          },
+          {
+            "set": "final_test",
+            "scene_seed": 121005,
+            "stage": "repair",
+            "passage": "over",
+            "planning_time": 0.05398741690441966,
+            "duration": 2.4319996772030295,
+            "azimuth": 1.3032551211276306,
+            "elevation": -0.13962634015954636
+          },
+          {
+            "set": "ood_size_yaw",
+            "scene_seed": 130005,
+            "stage": "check",
+            "passage": "over",
+            "planning_time": 0.020486541790887713,
+            "duration": 2.245179361974561,
+            "azimuth": 2.669861598877178,
+            "elevation": -0.5235987755982988
+          },
+          {
+            "set": "ood_size_yaw",
+            "scene_seed": 130006,
+            "stage": "repair",
+            "passage": "left",
+            "planning_time": 0.05697449995204806,
+            "duration": 2.9728265560230533,
+            "azimuth": -0.4458127377845277,
+            "elevation": -0.8726646259971648
+          },
+          {
+            "set": "ood_place",
+            "scene_seed": 140005,
+            "stage": "check",
+            "passage": "left",
+            "planning_time": 0.02551133302040398,
+            "duration": 2.365350638048892,
+            "azimuth": -2.7276296876189403,
+            "elevation": -0.5235987755982988
+          },
+          {
+            "set": "ood_place",
+            "scene_seed": 140014,
+            "stage": "fallback",
+            "passage": "right",
+            "planning_time": 0.5075010000728071,
+            "duration": 2.483412843722367,
+            "azimuth": -3.0867231675687763,
+            "elevation": -0.5235987755982988
+          }
+        ],
+        "gif": {
+          "width": 1208,
+          "height": 1208,
+          "frames": 121,
+          "stored_frames": 61,
+          "duration_s": 6.05,
+          "palette_colors": 255,
+          "mean_color_error": 1.4317619494632141,
+          "p99_color_error": 6.0,
+          "max_color_error": 20,
+          "max_patch_color_error": 10.851851851851851,
+          "bytes": 3334485,
+          "frames_per_second": 20,
+          "reduced": false,
+          "attempts": [
+            {
+              "width": 1208,
+              "frames_per_second": 20,
+              "bytes": 3334485
+            }
+          ]
         }
       }
     }
