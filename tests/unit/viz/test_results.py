@@ -26,6 +26,7 @@ from movefree.viz.results import (
     plot_step_times,
     plot_success_rates,
     plot_training_history,
+    rounded_shares,
 )
 
 COLORS = MethodColors(rrt_connect="#257de0", il="#f47230", il_hybrid="#00b894")
@@ -208,10 +209,11 @@ def test_a_curve_that_would_be_drawn_wrongly_is_refused(
         plot_rate_curve(curves, COLORS, label="N", log_scale=log_scale, with_time=True)
 
 
-def test_stage_shares_split_a_bar_per_run_and_label_the_wide_segments() -> None:
+def test_stage_shares_split_a_bar_per_run_and_write_every_share_right_of_it() -> None:
     runs = [
         ("s0", {"check": 700, "repair": 221, "fallback": 79}),
         ("s1", {"check": 900, "repair": 100, "fallback": 0}),
+        ("s2", {"check": 1, "repair": 1, "fallback": 1}),
     ]
 
     with plot_style():
@@ -219,22 +221,29 @@ def test_stage_shares_split_a_bar_per_run_and_label_the_wide_segments() -> None:
 
     (panel,) = figure.axes
     # A segment per stage with queries; no segment of width 0.
-    assert len(panel.patches) == 5
+    assert len(panel.patches) == 8
     assert [to_hex(patch.get_facecolor()) for patch in panel.patches[:3]] == [
         "#36c4a0",
         "#008f73",
         "#005446",
     ]
-    # 7.9 % is too narrow for its label.
-    assert [text.get_text() for text in panel.texts] == ["$70.0$", "$22.1$", "$90.0$", "$10.0$"]
-    # Dark text on the light stage, the colour of the surface on the dark ones.
-    surface = to_hex(figure.axes[0].get_facecolor())
-    assert [to_hex(text.get_color()) for text in panel.texts] == [
-        "#1a1a1a",
-        surface,
-        "#1a1a1a",
-        surface,
+    # No label inside a bar, however wide its segment: one text per row, right of the
+    # bar, with all three shares in the order of the legend, a share of 0 included and
+    # the shares of a third rounded so that they sum to 100.
+    assert [text.get_text() for text in panel.texts] == [
+        r"$70.0 \cdot 22.1 \cdot 7.9\,\%$",
+        r"$90.0 \cdot 10.0 \cdot 0.0\,\%$",
+        r"$33.4 \cdot 33.3 \cdot 33.3\,\%$",
     ]
+    assert [text.xy[1] for text in panel.texts] == [0, 1, 2]
+    # Every text lies right of the bars, outside the panel, and inside the figure.
+    figure.canvas.draw()
+    renderer = figure.canvas.get_renderer()
+    for text in panel.texts:
+        assert text.xycoords == ("axes fraction", "data")
+        extent = text.get_window_extent(renderer)
+        assert extent.x0 > panel.get_window_extent(renderer).x1
+        assert extent.x1 <= figure.bbox.x1
     assert legend_labels(figure) == ["candidate passed", "repaired", "fallback"]
     with pytest.raises(ValueError, match="expected a count"):
         plot_stage_shares([("s0", {"check": 1})], STAGES)
@@ -242,6 +251,47 @@ def test_stage_shares_split_a_bar_per_run_and_label_the_wide_segments() -> None:
         plot_stage_shares([("s0", {"check": 0.5, "repair": 0, "fallback": 0})], STAGES)
     with pytest.raises(ValueError, match="no query"):
         plot_stage_shares([("s0", {"check": 0, "repair": 0, "fallback": 0})], STAGES)
+
+
+@pytest.mark.parametrize(
+    ("counts", "decimals", "shares"),
+    [
+        ([871, 83, 46], 1, [87.1, 8.3, 4.6]),
+        ([1, 1, 1], 1, [33.4, 33.3, 33.3]),
+        ([2, 1], 0, [67.0, 33.0]),
+        ([1, 0, 0], 1, [100.0, 0.0, 0.0]),
+        ([1, 2, 3, 4, 5, 6], 1, [4.8, 9.5, 14.3, 19.0, 23.8, 28.6]),
+        ([1, 1, 1], 2, [33.34, 33.33, 33.33]),
+    ],
+)
+def test_rounded_shares_sum_to_exactly_100(
+    counts: list[int], decimals: int, shares: list[float]
+) -> None:
+    rounded = rounded_shares(counts, decimals)
+
+    assert rounded == shares
+    assert round(sum(rounded), decimals) == 100.0
+    # No share is more than one unit of its last decimal from its exact value.
+    exact = [100.0 * count / sum(counts) for count in counts]
+    assert all(abs(a - b) < 10**-decimals for a, b in zip(rounded, exact, strict=True))
+
+
+@pytest.mark.parametrize(
+    ("counts", "decimals"),
+    [
+        ([0, 0], 1),
+        ([1, -1, 2], 1),
+        ([1.5, 1.5], 1),
+        ([True, 1], 1),
+        ([], 1),
+        ([1, 1], -1),
+        ([1, 2], 1.5),
+        ([1, 2], True),
+    ],
+)
+def test_rounded_shares_refuse_what_has_no_share(counts: list, decimals: object) -> None:
+    with pytest.raises(ValueError, match="not negative"):
+        rounded_shares(counts, decimals)
 
 
 @pytest.mark.parametrize("dark", [False, True])

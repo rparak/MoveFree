@@ -79,8 +79,12 @@ _STAGE_ROW_HEIGHT = 0.35
 _STAGE_HEIGHT_BASE = 1.1
 # The surface gap between two segments of a bar [points].
 _SEGMENT_GAP = 1.5
-# A segment holds its share as a label if it is at least this wide (share of the bar).
-_LABEL_SHARE = 0.08
+# Decimals of a share in the text right of a bar of the figure of stages.
+_SHARE_DECIMALS = 1
+# Gap between the end of a bar of the figure of stages and its text [points].
+_SHARES_OFFSET = 6.0
+# A whole of percent, as a whole number, so that the shares sum to it exactly.
+_WHOLE_PERCENT = 100
 # Thickness of the line through the means of a curve [points], and that of an ECDF.
 _CURVE_WIDTH = 1.5
 _ECDF_WIDTH = 1.0
@@ -470,6 +474,38 @@ def plot_rate_curve(
     return figure
 
 
+def rounded_shares(counts: Sequence[int], decimals: int) -> list[float]:
+    """Rounds the shares of counts in percent so that they sum to exactly 100.
+
+    Every share is rounded down to its decimals, and the units of the last
+    decimal still missing go to the shares with the largest remainders, the
+    first of equal ones first (the largest-remainder method). No share moves
+    by a full unit of its last decimal.
+
+    Args:
+        counts: The counts, whole numbers, not all zero, none negative.
+        decimals: Decimals of a share, a whole number, not negative.
+
+    Returns:
+        The shares [%], in the order of the counts, summing to 100.
+
+    Raises:
+        ValueError: If a count is not a whole number, negative, or all are
+            zero, or decimals is not a whole number or negative.
+    """
+    if not _is_count(decimals) or decimals < 0:
+        raise ValueError(f"expected a whole number of decimals, not negative, got {decimals!r}")
+    if any(not _is_count(count) or count < 0 for count in counts) or not sum(counts):
+        raise ValueError("expected counts that are whole numbers, not negative and not all zero")
+    units = _WHOLE_PERCENT * 10**decimals
+    total = sum(counts)
+    floors = [count * units // total for count in counts]
+    order = sorted(range(len(counts)), key=lambda index: -(counts[index] * units % total))
+    for index in order[: units - sum(floors)]:
+        floors[index] += 1
+    return [value / 10**decimals for value in floors]
+
+
 def plot_stage_shares(runs: Sequence[tuple[str, Mapping[str, int]]], colors: StageColors) -> Figure:
     """Plots the share of the queries of every run of IL-Hybrid that ended at each stage.
 
@@ -480,8 +516,9 @@ def plot_stage_shares(runs: Sequence[tuple[str, Mapping[str, int]]], colors: Sta
 
     Returns:
         The figure: a bar of 100 % per run, split into the stages in their
-        order with a gap of the surface between them; a segment wide enough
-        holds its share, and a legend names the stages.
+        order with a gap of the surface between them, the shares of every stage
+        right of the bar in the order of the legend (``rounded_shares``), and a
+        legend that names the stages.
 
     Raises:
         ValueError: If there is no run, a run lacks a stage, a count is not
@@ -515,20 +552,18 @@ def plot_stage_shares(runs: Sequence[tuple[str, Mapping[str, int]]], colors: Sta
                     edgecolor=surface,
                     linewidth=_SEGMENT_GAP,
                 )
-            if share >= _LABEL_SHARE:
-                # The text colour of the style on the first stage, which is the light one
-                # in the light style and the dark one in the dark style; the colour of the
-                # background on the others.
-                text = matplotlib.rcParams["text.color"] if stage == STAGES[0] else surface
-                panel.annotate(
-                    f"${_PERCENT * share:.1f}$",
-                    (_PERCENT * (left + share / 2.0), row),
-                    ha="center",
-                    va="center",
-                    color=text,
-                    fontsize=matplotlib.rcParams["xtick.labelsize"],
-                )
             left += share
+        shares = rounded_shares([counts[stage] for stage in STAGES], _SHARE_DECIMALS)
+        panel.annotate(
+            "$" + r" \cdot ".join(f"{value:.{_SHARE_DECIMALS}f}" for value in shares) + r"\,\%$",
+            (1.0, row),
+            xycoords=("axes fraction", "data"),
+            xytext=(_SHARES_OFFSET, 0.0),
+            textcoords="offset points",
+            ha="left",
+            va="center",
+            fontsize=matplotlib.rcParams["xtick.labelsize"],
+        )
     panel.set_yticks(range(len(runs)), [name for name, _ in runs])
     panel.set_ylim(len(runs) - 1 + _ROW_PAD, -_ROW_PAD)
     panel.tick_params(axis="y", length=0)
