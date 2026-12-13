@@ -1330,6 +1330,23 @@
           ]
         }
       }
+    },
+    "diagram": {
+      "files": [
+        "diagram.svg",
+        "diagram_dark.svg"
+      ],
+      "runs": [],
+      "data": {
+        "config": "configs/viz/diagram.yaml",
+        "config_sha256": "f4091aee66ab43dbddfaad28aeff4c5374e4465937ef9f94500d7cfb03db28f3",
+        "git_commit": "ad5efde7bcbb02f4720abfc93be9edf63dc0e0e1",
+        "git_modified": false,
+        "bytes": {
+          "diagram.svg": 54987,
+          "diagram_dark.svg": 54987
+        }
+      }
     }
   }
 }
