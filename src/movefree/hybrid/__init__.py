@@ -1,4 +1,4 @@
-"""The learned planners: pure IL, and IL-Hybrid with local repair and fallback (phase 4)."""
+"""The learned planners: MoveFree-IL, and MoveFree-IL-Hybrid with local repair and fallback."""
 
 from movefree.hybrid.il_hybrid import (
     FALLBACK_ITERATIONS,

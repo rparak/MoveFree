@@ -82,7 +82,8 @@ def test_shipped_planner_config_has_the_time_limit_of_the_project(repo_root: Pat
         repo_root / "configs" / "planners" / "rrt_connect.yaml", RRTConnectPlannerConfig
     )
 
-    # docs/PROJECT.md, "Compared Methods": 5 s per query for every method.
+    # docs/decisions/0005-expert-pipeline-and-fair-comparison.md: 5 s per query for every
+    # method.
     assert config.time_limit == 5.0
     assert config.rrt_connect.max_extension > 0.0
     assert config.rrt_connect.max_iterations >= 1
@@ -133,12 +134,12 @@ def test_shipped_il_planner_config_uses_the_final_cvae_of_seed_0(repo_root: Path
     )
 
     # The same limit for every method, one thread for PyTorch in every timed run, and
-    # the final model of training seed 0 (docs/DECISIONS.md, 2026-12-07).
+    # the final model of training seed 0 (docs/decisions/0001-imitation-learning-with-a-cvae.md).
     assert config.time_limit == rrt.time_limit == 5.0
     assert config.torch_threads == 1
     assert config.training_run == Path("runs/2026-12-06_1632_final_cvae_s0_base_s0")
     assert config.checkpoint == "selected"
-    # N as chosen in phase 4 (docs/DECISIONS.md, 2026-12-07).
+    # N as chosen on the validation scenes (docs/decisions/0007-il-hybrid-repair-and-fallback.md).
     assert config.candidates == 16
 
 
@@ -185,13 +186,14 @@ def test_shipped_il_hybrid_config_falls_back_to_the_baseline_and_shares_the_mode
     rrt = load_config(planners / "rrt_connect.yaml", RRTConnectPlannerConfig)
 
     # The fallback is the RRT-Connect baseline, with its search and its shortcut, and the
-    # repair searches as it does (docs/DECISIONS.md, 2026-12-07).
+    # repair searches as it does (docs/decisions/0007-il-hybrid-repair-and-fallback.md).
     assert hybrid.rrt_connect == rrt.rrt_connect
     assert hybrid.shortcut == rrt.shortcut
     assert hybrid.time_limit == rrt.time_limit == 5.0
-    # The same model and the same N as pure IL, whose N is that of IL-Hybrid.
+    # The same model and the same N as MoveFree-IL, whose N is that of MoveFree-IL-Hybrid.
     assert (hybrid.training_run, hybrid.checkpoint) == (il.training_run, il.checkpoint)
     assert hybrid.candidates == il.candidates
     assert hybrid.torch_threads == 1
-    # The repair budget as chosen in phase 4 (docs/DECISIONS.md, 2026-12-07).
+    # The repair budget as chosen on the validation scenes
+    # (docs/decisions/0007-il-hybrid-repair-and-fallback.md).
     assert hybrid.repair_budget == 0.05

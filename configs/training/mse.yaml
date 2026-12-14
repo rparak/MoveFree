@@ -1,10 +1,19 @@
-# Training of the MSE baseline. Schema: movefree.config.TrainingConfig.
-# Paths are relative to configs/. Each model has its own file in this folder.
-# Run by: python scripts/train.py --config configs/training/mse.yaml --name train_mse_development
+# Training of MoveFree-IL (MSE), every key commented: the starting point for a
+# model of your own. Schema: movefree.config.TrainingConfig. Paths are relative
+# to configs/. The values are those of the published model of training seed 0
+# (configs/training/final/mse_s0.yaml); a unit test keeps the two equal.
+# Run by: python scripts/train.py --config configs/training/mse.yaml --name mse_s0
+#   [--dataset <folder>]
+# On the final dataset a run takes roughly 35 min on an Apple M2 Pro, after a
+# check of every training target of about 2 h. Later runs reuse a passed check
+# while the paths used (waypoints, selection, planner_seeds,
+# train_scene_fraction), the robot and checker configs, the library versions
+# and the movefree code are unchanged.
 
 # The regression baseline: one deterministic path per scene.
 model: mse
 
+# The robot (configs/robots/).
 robot: robots/ur5e.yaml
 # The checker of the evaluation (safety margin 0.01 m). Every target is checked
 # with it when the data of a run is loaded, for the number of waypoints below,
@@ -12,28 +21,26 @@ robot: robots/ur5e.yaml
 collision: collision/checker.yaml
 
 data:
-  # Folder of the dataset in the data directory (data/).
-  dataset: 2026-12-01_1514_development
+  # Folder of the dataset in the data directory (data/): the final dataset
+  # (configs/datasets/final.yaml). --dataset of train.py names another folder.
+  dataset: 2026-12-06_0818_final
+  # The splits of the dataset that the model is trained and validated on.
   train_split: train
   validation_split: validation
   # Number K of waypoints of a path. A model predicts the K - 2 inner ones; the
   # first and the last are the start and the goal, copied from its input.
-  # Starting value, tuned later (docs/DECISIONS.md, 2026-12-02).
   waypoints: 16
-  # Paths of a scene that are used. all, the default of both models since step
-  # 6: every stored path of a scene (docs/DECISIONS.md, 2026-12-04). Options
+  # Paths of a scene that are used. all: every stored path of a scene. Options
   # for a comparison: one_per_class (one path per homotopy class, the one with
-  # the lowest planner seed; the default before) and shortest_per_class (the
-  # shortest path of the class in joint space, on a tie the lowest planner seed).
+  # the lowest planner seed) and shortest_per_class (the shortest path of the
+  # class in joint space, on a tie the lowest planner seed).
   selection: all
   # Of how many planner seeds of a scene the paths are used, in training and
   # validation alike: null, every stored planner seed; k, the planner seeds 0 to
-  # k - 1, whichever of them were solved. For the measurement of paths per scene
-  # of phase 3, step 7 (docs/DECISIONS.md, 2026-12-04).
-  planner_seeds: null
+  # k - 1, whichever of them were solved. The published models use 20.
+  planner_seeds: 20
   # Share of the training scenes that are used, in (0, 1]: the scenes with the
-  # lowest seeds, their number rounded to the nearest whole scene. 0.25 and 0.5
-  # are the other points of the learning curve.
+  # lowest seeds, their number rounded to the nearest whole scene.
   train_scene_fraction: 1.0
   # What a model predicts for an inner waypoint. absolute, the default: its
   # joint angles. Option for one comparison: offsets, its offset from the
@@ -58,18 +65,18 @@ data:
 seed: 0
 
 # cpu: the same numbers on every run of a machine, the default. Options: mps,
-# the GPU of an Apple Silicon Mac, and cuda, an NVIDIA GPU, which is untested:
-# no machine of the project has one. A run fails on a machine that does not
+# the GPU of an Apple Silicon Mac, and cuda, an NVIDIA GPU, which is untested.
+# A run fails on a machine that does not
 # have its device.
 device: cpu
 
 # The network: fully connected, ReLU between the layers. Its input is the
 # normalized encoding of a scene, its output the K - 2 inner waypoints.
-# Starting values; the size is tuned per model (docs/DECISIONS.md, 2026-12-02).
 network:
   hidden_sizes: [512, 512, 512]
 
-# Adam on minibatches. Starting values, confirmed by the owner and tuned later.
+# Adam on minibatches: its learning rate, the paths per minibatch, and the
+# epochs, each one pass over every training path.
 optimization:
   learning_rate: 1.0e-3
   batch_size: 128
@@ -81,15 +88,13 @@ optimization:
 # every `every_epochs` epochs and after the last one.
 validation:
   samples: 8
-  every_epochs: 10
+  every_epochs: 12
   # The passes of a training run on this many validation scenes, those with
   # the lowest seeds, and the model is selected on them; the other validation
   # scenes are held out, and the analysis of the selected model reports on
-  # them. null: all validation scenes, none held out, as for the development
-  # dataset with its 100 validation scenes.
-  scenes: null
+  # them. null: all validation scenes, none held out.
+  scenes: 300
   # From which pass on a model can be selected: after_warmup, only once the
-  # weight of the KL term has reached beta (the CVAE; the baseline has no
-  # warm-up), or first_pass, from the first pass on, as every run before this
-  # option (docs/DECISIONS.md, 2026-12-05).
+  # weight of the KL term has reached beta (the CVAE; this model has no
+  # warm-up), or first_pass, from the first pass on.
   selection_start: after_warmup

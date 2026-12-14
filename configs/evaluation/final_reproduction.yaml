@@ -1,4 +1,4 @@
-# The reproduction check of C5 (b) (owner, docs/DECISIONS.md, 2026-12-08): one
+# The reproduction check of C5(b) (docs/decisions/0009-how-results-are-judged.md): one
 # evaluation run of each method on 50 scenes, made twice from the same commit. The
 # scenes are the first 50 of the final test set, measured with its judge; the
 # settings and the model are those that judge C1 to C3 on the final test.
@@ -30,7 +30,8 @@ trajectory_check_time_step: 0.00037
 models:
   - {name: s0, training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0}
 
-# RRT-Connect with planner seed 0, pure IL and IL-Hybrid as on the final test.
+# RRT-Connect with planner seed 0, MoveFree-IL and
+# MoveFree-IL-Hybrid as on the final test.
 settings:
   - {name: rrt_connect_p0, method: rrt_connect, planner: planners/rrt_connect.yaml,
      planner_seed: 0}

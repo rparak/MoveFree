@@ -1,14 +1,14 @@
-"""The final report: the verdicts on C1 to C5 and the tables of phase 5, from stored runs.
+"""The final report: the verdicts on C1 to C5 and the tables of the final runs.
 
 Reads a report config (``configs/report/*.yaml``, ``FinalReportConfig``) that
-names the run folders of phase 5 by their role and says what every role
+names the run folders of the final runs by their role and says what every role
 expects, checks every run against its role, and computes the verdicts by
-``movefree.bench.report`` and the rules of the owner (``docs/DECISIONS.md``,
-2026-12-08):
+``movefree.bench.report`` and the rules of
+``docs/decisions/0009-how-results-are-judged.md``:
 
 * **C1, C2, C3** from the runs of ``scripts/evaluate.py`` on the final test set:
-  RRT-Connect with one run per setting of its planner seeds, pure IL and
-  IL-Hybrid with the settings of the roles and one run per model; C2 from
+  RRT-Connect with one run per setting of its planner seeds, MoveFree-IL and
+  MoveFree-IL-Hybrid with the settings of the roles and one run per model; C2 from
   these runs and from their repeat;
 * **C4** from the runs of ``scripts/evaluate_model.py`` of the CVAE and of the
   MSE models on the test split, with the N of C4;
@@ -33,8 +33,8 @@ fit its role before anything is written:
   of the roles with its N, with a model of the right kind, and judge the
   training run of a model of its role in the final test, each once, on the
   dataset that the model was trained on, all on one dataset;
-* a run of the inference timing must time the setting of pure IL or of
-  IL-Hybrid of the roles with a model of the roles, on the final test;
+* a run of the inference timing must time the setting of MoveFree-IL or of
+  MoveFree-IL-Hybrid of the roles with a model of the roles, on the final test;
 * a reproduction pair must be two runs of its method of the settings and the
   model of the roles on the reproduction set of the roles, with the number of
   scenes of the roles, measuring the same, from one commit.
@@ -64,6 +64,7 @@ import yaml
 
 from movefree.bench.report import (
     ReportError,
+    named_runs,
     reproduction,
     successes_of,
     trace_run,
@@ -516,7 +517,7 @@ def criteria(report: FinalReportConfig, runs_dir: Path) -> tuple[dict[str, Any],
         verdicts["C1"] = _missing(rrt_connect=roles.rrt_connect, il_hybrid=roles.models)
     repeat = read_set(report.timing_repeat, final, roles, runs_dir, "timing_repeat")
     if repeat["il"]:
-        raise ReportError("the repeat of the timed runs holds no run of pure IL")
+        raise ReportError("the repeat of the timed runs holds no run of MoveFree-IL")
     if any(repeat.values()):
         tables["timing_repeat"] = _rows(repeat, level)
     repeat_complete = _complete(repeat["rrt_connect"], "setting", roles.rrt_connect) and (
@@ -593,7 +594,7 @@ def inference_rows(
 ) -> list[dict[str, Any]]:
     """The timing of the inference of every named run of measure_inference.py.
 
-    Each must time the setting of pure IL or of IL-Hybrid of the roles with a
+    Each must time the setting of MoveFree-IL or of MoveFree-IL-Hybrid of the roles with a
     model of the roles, on the scenes of the final test, with the N and the
     planner seed of its setting and the training run of its model.
     """
@@ -637,7 +638,7 @@ def inference_rows(
 
 
 def reproductions(report: FinalReportConfig, runs_dir: Path) -> list[dict[str, Any]]:
-    """C5 (b): every reproduction pair compared query by query."""
+    """C5(b): every reproduction pair compared query by query."""
     roles = report.roles
     if not report.reproduction:
         return []
@@ -689,25 +690,6 @@ def reproductions(report: FinalReportConfig, runs_dir: Path) -> list[dict[str, A
         check["passed"] = check["passed"] and check["same_commit"]
         checks.append({"method": pair.method, "first": pair.first, "repeat": pair.repeat, **check})
     return checks
-
-
-def named_runs(report: FinalReportConfig) -> list[str]:
-    """Every run that the report config names, once, in its order."""
-    names: list[str] = []
-    groups: list[Sequence[str]] = [
-        report.final_test.all(),
-        report.timing_repeat.all(),
-        *(ood.runs.all() for ood in report.ood_sets),
-        report.c4_cvae,
-        report.c4_mse,
-        report.coverage,
-        *((pair.first, pair.repeat) for pair in report.reproduction),
-        *(ablation.runs for ablation in report.ablations),
-        report.inference,
-    ]
-    for group in groups:
-        names.extend(name for name in group if name not in names)
-    return names
 
 
 def verdict_c5(traces: list[dict[str, Any]], checks: list[dict[str, Any]]) -> dict[str, Any]:
@@ -876,7 +858,7 @@ def _coverage_lines(rows: list[dict[str, Any]]) -> list[str]:
 
 
 def _reproduction_lines(checks: list[dict[str, Any]]) -> list[str]:
-    """The table of C5 (b): every reproduction pair compared query by query."""
+    """The table of C5(b): every reproduction pair compared query by query."""
     if not checks:
         return []
     lines = [

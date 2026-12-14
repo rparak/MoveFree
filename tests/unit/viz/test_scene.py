@@ -21,14 +21,10 @@ from movefree.scenes import FLOOR_GEOM_NAME, Obstacle, Scene, obstacle_geom_name
 from movefree.viz import (
     CameraPose,
     DirectionMarks,
-    GhostOverlay,
     PathOverlay,
     SceneRenderer,
     build_visual_model,
     camera_axes,
-    class_path_overlay,
-    direct_ghost,
-    direct_path_overlay,
     path_color,
     planned_path_overlay,
     raw_path_overlay,
@@ -39,9 +35,11 @@ SCENE = Scene(q_start=(-0.5, 0.0, 0.0), q_goal=(0.5, 0.2, 0.0), obstacles=(BOX,)
 # The test arm has three capsules, all on bodies that move.
 ARM_GEOMS = 3
 MAX_GEOMS = 300
-# The direction marks of a path: a ring of 32 pieces, the marker at the goal, the arrow.
-RING, MARKS = 32, 34
-PATH, WAYPOINT, GHOST = "#8fe3a0", "#55cc85", "#dbe6f5"
+# The direction marks of a path: a ring of 32 pieces and the marker at the goal.
+RING, MARKS = 32, 33
+# The colours of the test render config: the methods, the marks and the ghost.
+RRT_CONNECT, IL, IL_HYBRID = "#257de0", "#f47230", "#00b894"
+MARK, GHOST = "#e6e9ef", "#dbe6f5"
 # Every decorated scene gets the edges of its one box first: the nine that the camera
 # of the render config sees, which looks at three of its faces.
 BOX_EDGES = 9
@@ -311,108 +309,40 @@ def test_ghost_is_the_robot_at_another_configuration_in_one_tint(
     assert renderer.data.site("tcp").xpos == pytest.approx([math.cos(-0.5), math.sin(-0.5), 0.5])
 
 
-def test_more_ghosts_are_drawn_each_in_its_own_tint(
-    renderer: SceneRenderer, render: RenderConfig
-) -> None:
-    scene = scene_of(renderer)
-    before = scene.ngeom + BOX_EDGES
-    half_way = np.array([0.0, 0.1, 0.0])
-
-    renderer.decorate(
-        scene, ghost=np.array(SCENE.q_goal), more_ghosts=[direct_ghost(render, half_way)]
-    )
-
-    # The ghost at the goal first, then the other one: the arm once more.
-    assert scene.ngeom == before + 2 * ARM_GEOMS
-    link_3 = renderer.model.geom("link_3_geom").id
-    positions = []
-    for first, tint in ((before, [*hex_to_rgb(GHOST), 0.34]), (before + ARM_GEOMS, None)):
-        for index in range(first, first + ARM_GEOMS):
-            geom = scene.geoms[index]
-            # The muted yellow of the direct motion, fainter than the ghost at the goal.
-            expected = tint or [*hex_to_rgb("#e6c86e"), 0.22]
-            assert geom.rgba.tolist() == pytest.approx(expected, abs=1e-6)
-            assert geom.transparent == 1 and geom.castshadow == 0
-            if geom.objid == link_3:
-                positions.append(geom.pos.copy())
-    # Two robots at two configurations.
-    assert np.linalg.norm(positions[0] - positions[1]) > 0.2
-    with pytest.raises(ValueError, match="opacity must lie within"):
-        GhostOverlay(configuration=half_way, color="#ffffff", opacity=1.5)
-    with pytest.raises(ValueError, match="expected a colour"):
-        GhostOverlay(configuration=half_way, color="yellow", opacity=0.5)
-
-
-def test_direct_motion_is_a_thin_dashed_line_with_one_mark(
-    renderer: SceneRenderer, render: RenderConfig
-) -> None:
-    # A straight line of 0.3 m, sampled every millimeter.
-    line = np.column_stack([np.linspace(0.0, 0.3, 301), np.zeros(301), np.ones(301)])
-    mark = np.array([0.1, 0.0, 1.0])
-    scene = scene_of(renderer)
-    before = scene.ngeom + BOX_EDGES
-
-    overlay = direct_path_overlay(render, line, mark)
-    renderer.decorate(scene, overlays=[overlay])
-
-    assert (overlay.color, overlay.radius, overlay.dash_length) == ("#e6c86e", 0.003, 0.03)
-    assert overlay.direction is None
-    added = [scene.geoms[index] for index in range(before, scene.ngeom)]
-    pieces, markers = added[:-1], added[-1:]
-    # One marker, at the mark, in the colour of the line.
-    assert markers[0].type == mujoco.mjtGeom.mjGEOM_SPHERE
-    assert markers[0].pos.tolist() == pytest.approx(mark.tolist())
-    assert markers[0].rgba.tolist() == pytest.approx([*hex_to_rgb("#e6c86e"), 1.0], abs=1e-6)
-    # A solid line of the same positions is thinned to pieces of about its radius, 3 mm.
-    solid = scene_of(renderer)
-    renderer.decorate(solid, overlays=[dataclasses.replace(overlay, dash_length=None)])
-    solid_pieces = solid.ngeom - before - 1
-    assert 75 <= solid_pieces <= 100
-    # Dashed, every second stretch of 3 cm is left out: half of the pieces are drawn,
-    # in five dashes with four gaps between them. Opaque, like every line.
-    assert all(piece.type == mujoco.mjtGeom.mjGEOM_CAPSULE for piece in pieces)
-    assert all(piece.transparent == 0 and piece.camdist == 0.0 for piece in added)
-    assert abs(len(pieces) - solid_pieces / 2) <= 2
-    along = np.sort([piece.pos[0] for piece in pieces])
-    assert np.all(np.floor(along / 0.03) % 2 == 0)
-    assert np.sum(np.diff(along) > 0.02) == 4
-    with pytest.raises(ValueError, match="dash_length must be positive"):
-        dataclasses.replace(overlay, dash_length=0.0)
-
-
-def test_path_is_a_line_of_capsules_with_a_marker_per_waypoint(
+def test_path_is_a_line_of_capsules_in_the_colour_of_its_method_without_waypoint_markers(
     renderer: SceneRenderer, render: RenderConfig
 ) -> None:
     line = np.array([[0.0, 0.0, 1.0], [0.1, 0.0, 1.0], [0.1, 0.2, 1.0], [0.1, 0.2, 1.5]])
-    waypoints = line[[0, 3]]
     scene = scene_of(renderer)
     before = scene.ngeom + BOX_EDGES
 
-    renderer.decorate(scene, overlays=[planned_path_overlay(render, line, waypoints, Passage.OVER)])
+    renderer.decorate(
+        scene, overlays=[planned_path_overlay(render, line, "il_hybrid", Passage.OVER)]
+    )
 
     added = [scene.geoms[index] for index in range(before, scene.ngeom)]
-    assert len(added) == 3 + 2 + MARKS
-    capsules, markers = added[:3], added[3:5]
+    # Three capsules and the marks of the direction: no sphere at any waypoint.
+    assert len(added) == 3 + MARKS
+    capsules = added[:3]
     assert [geom.type for geom in capsules] == [mujoco.mjtGeom.mjGEOM_CAPSULE] * 3
-    assert [geom.type for geom in markers] == [mujoco.mjtGeom.mjGEOM_SPHERE] * 2
+    spheres = [geom for geom in added if geom.type == mujoco.mjtGeom.mjGEOM_SPHERE]
+    assert [geom.pos.tolist() for geom in spheres] == [pytest.approx(line[-1].tolist())]
     # Each capsule lies between two neighbours of the line: centered between them, as long
-    # as their distance, with the radius of the config, in the one path colour.
+    # as their distance, with the radius of the config, in the colour of the method.
     for geom, start, end in zip(capsules, line[:-1], line[1:], strict=True):
         assert geom.pos == pytest.approx((start + end) / 2.0)
         assert geom.size[0] == pytest.approx(0.006)
         assert 2.0 * geom.size[2] == pytest.approx(np.linalg.norm(end - start))
-        assert geom.rgba.tolist() == pytest.approx([*hex_to_rgb(PATH), 1.0], abs=1e-6)
-    for geom, position in zip(markers, waypoints, strict=True):
-        assert geom.pos == pytest.approx(position)
-        assert geom.size[0] == pytest.approx(0.02)
-        assert geom.rgba.tolist() == pytest.approx([*hex_to_rgb(WAYPOINT), 1.0], abs=1e-6)
+        assert geom.rgba.tolist() == pytest.approx([*hex_to_rgb(IL_HYBRID), 1.0], abs=1e-6)
     # Decorations cast no shadow and glow, so they keep their colour in a shadow.
     assert all(geom.castshadow == 0 for geom in added)
     assert all(geom.emission == pytest.approx(0.3) for geom in added)
     assert all(geom.category == mujoco.mjtCatBit.mjCAT_DECOR for geom in added)
+    # Opaque, whatever an earlier geom in the same slot left behind.
+    assert all(geom.transparent == 0 and geom.camdist == 0.0 for geom in added)
 
 
-def test_direction_of_a_path_is_marked_at_its_start_its_goal_and_in_between(
+def test_direction_of_a_path_is_marked_by_a_ring_at_its_start_and_a_marker_at_its_goal(
     renderer: SceneRenderer, render: RenderConfig
 ) -> None:
     # One meter along x, from the start at the origin of the line to the goal.
@@ -421,10 +351,10 @@ def test_direction_of_a_path_is_marked_at_its_start_its_goal_and_in_between(
     scene = scene_of(renderer)
     before = scene.ngeom + BOX_EDGES
 
-    renderer.decorate(scene, overlays=[planned_path_overlay(render, line, line[[0, -1]], None)])
+    renderer.decorate(scene, overlays=[planned_path_overlay(render, line, "rrt_connect", None)])
 
     marks = [scene.geoms[index] for index in range(scene.ngeom - MARKS, scene.ngeom)]
-    ring, goal_marker, arrow = marks[:RING], marks[RING], marks[RING + 1]
+    ring, goal_marker = marks[:RING], marks[RING]
     # A horizontal ring of the configured radius around the start, closed.
     for piece in ring:
         assert piece.type == mujoco.mjtGeom.mjGEOM_CAPSULE
@@ -436,54 +366,20 @@ def test_direction_of_a_path_is_marked_at_its_start_its_goal_and_in_between(
     assert sum(2.0 * piece.size[2] for piece in ring) == pytest.approx(
         2 * RING * 0.06 * math.sin(math.pi / RING)
     )
-    # A filled marker at the goal, larger than a waypoint marker.
+    # A filled marker at the goal.
     assert goal_marker.type == mujoco.mjtGeom.mjGEOM_SPHERE
     assert goal_marker.pos == pytest.approx(goal)
     assert goal_marker.size[0] == pytest.approx(0.026)
-    # An arrow of the configured length around the middle of the path. MuJoCo draws an
-    # arrow from its position along its z-axis: it points toward the goal.
-    assert arrow.type == mujoco.mjtGeom.mjGEOM_ARROW
-    assert arrow.pos == pytest.approx([0.5 - 0.08, 0.0, 1.0])
-    assert arrow.mat.reshape(3, 3)[:, 2] == pytest.approx([1.0, 0.0, 0.0], abs=1e-6)
-    assert arrow.size[2] == pytest.approx(0.16)
     for mark in marks:
-        assert mark.rgba.tolist() == pytest.approx([*hex_to_rgb(WAYPOINT), 1.0], abs=1e-6)
-    # Nothing but the line, the two waypoints and the marks was added.
-    assert scene.ngeom - before == len(marks) + 2 + sum(
-        geom.type == mujoco.mjtGeom.mjGEOM_CAPSULE
-        for geom in (scene.geoms[index] for index in range(before, scene.ngeom - MARKS - 2))
+        assert mark.rgba.tolist() == pytest.approx([*hex_to_rgb(MARK), 1.0], abs=1e-6)
+    # Nothing but the capsules of the line and the marks was added: no arrow, no marker
+    # at a waypoint.
+    line_geoms = [scene.geoms[index] for index in range(before, scene.ngeom - MARKS)]
+    assert all(geom.type == mujoco.mjtGeom.mjGEOM_CAPSULE for geom in line_geoms)
+    assert all(
+        geom.rgba.tolist() == pytest.approx([*hex_to_rgb(RRT_CONNECT), 1.0], abs=1e-6)
+        for geom in line_geoms
     )
-
-
-def test_arrow_sits_in_the_longest_stretch_between_two_waypoints(
-    renderer: SceneRenderer, render: RenderConfig
-) -> None:
-    # Waypoints at 0, 0.2 and 1 m along the line: the longest stretch is from 0.2 to 1.
-    line = np.linspace([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], 101)
-    waypoints = line[[0, 20, 100]]
-    scene = scene_of(renderer)
-
-    renderer.decorate(scene, overlays=[planned_path_overlay(render, line, waypoints, None)])
-
-    arrow = scene.geoms[scene.ngeom - 1]
-    assert arrow.type == mujoco.mjtGeom.mjGEOM_ARROW
-    # 0.16 m long around the middle of the stretch at 0.6 m, pointing toward the goal.
-    assert arrow.pos == pytest.approx([0.6 - 0.08, 0.0, 1.0])
-    assert arrow.mat.reshape(3, 3)[:, 2] == pytest.approx([1.0, 0.0, 0.0], abs=1e-6)
-
-
-def test_arrow_is_not_longer_than_the_stretch_it_sits_in(
-    renderer: SceneRenderer, render: RenderConfig
-) -> None:
-    # A path of 10 cm, shorter than the arrow of 16 cm.
-    line = np.linspace([0.0, 0.0, 1.0], [0.1, 0.0, 1.0], 11)
-    scene = scene_of(renderer)
-
-    renderer.decorate(scene, overlays=[planned_path_overlay(render, line, line[[0, -1]], None)])
-
-    arrow = scene.geoms[scene.ngeom - 1]
-    assert arrow.pos == pytest.approx([0.0, 0.0, 1.0], abs=1e-9)
-    assert arrow.size[2] == pytest.approx(0.1)
 
 
 def test_dense_positions_are_thinned_to_the_radius_of_the_line(
@@ -542,7 +438,7 @@ def test_positions_without_extent_give_no_line(
         scene,
         overlays=[
             raw_path_overlay(render, line),
-            planned_path_overlay(render, line, np.empty((0, 3)), None),
+            planned_path_overlay(render, line, "il", None),
         ],
     )
 
@@ -576,25 +472,27 @@ def test_scene_without_room_is_an_error(renderer: SceneRenderer, render: RenderC
         renderer.decorate(scene, ghost=np.zeros(2))
 
 
-def test_path_has_one_colour_unless_paths_are_coloured_by_class(
+def test_path_has_the_colour_of_its_method_unless_paths_are_coloured_by_class(
     render: RenderConfig, render_by_class: RenderConfig
 ) -> None:
-    assert [path_color(render, passage) for passage in (*Passage, None)] == [PATH] * 5
-    assert [path_color(render_by_class, passage) for passage in Passage] == [
+    for method, color in (("rrt_connect", RRT_CONNECT), ("il", IL), ("il_hybrid", IL_HYBRID)):
+        assert [path_color(render, method, passage) for passage in (*Passage, None)] == [color] * 5
+    assert [path_color(render_by_class, "il", passage) for passage in Passage] == [
         "#338ced",
         "#e76624",
         "#00a888",
         "#d28e05",
     ]
     # A path without a label has no class colour.
-    assert path_color(render_by_class, None) == PATH
+    assert path_color(render_by_class, "il", None) == IL
     line = np.array([[0.0, 0.0, 1.0], [0.5, 0.0, 1.0]])
-    assert planned_path_overlay(render, line, line, Passage.LEFT).color == PATH
-    by_class = planned_path_overlay(render_by_class, line, line, Passage.LEFT)
+    assert planned_path_overlay(render, line, "il", Passage.LEFT).color == IL
+    by_class = planned_path_overlay(render_by_class, line, "il", Passage.LEFT)
     assert by_class.color == "#338ced"
-    # The markers keep their colour either way.
-    assert by_class.waypoint_color == WAYPOINT
-    assert by_class.direction.color == WAYPOINT
+    # The marks keep their colour either way.
+    assert by_class.direction.color == MARK
+    with pytest.raises(ValueError, match="method must be one of"):
+        path_color(render, "mse", None)
 
 
 def test_fixed_camera_stays_when_scenes_are_not_framed(renderer: SceneRenderer) -> None:
@@ -629,7 +527,7 @@ def test_camera_frames_the_robot_the_box_and_the_path(
 ) -> None:
     renderer = SceneRenderer(arm3, SCENE, auto_frame, fixtures_root)
     line = np.array([[0.9, -0.5, 0.5], [0.9, 0.0, 1.6], [0.9, 0.5, 0.5]])
-    overlay = planned_path_overlay(auto_frame, line, line, None)
+    overlay = planned_path_overlay(auto_frame, line, "rrt_connect", None)
     start, goal = np.array(SCENE.q_start), np.array(SCENE.q_goal)
 
     without_path = renderer.frame([start, goal])
@@ -648,7 +546,7 @@ def test_camera_frames_the_robot_the_box_and_the_path(
         ([math.cos(-0.5), math.sin(-0.5), 0.5], 0.0),
         ([0.0, 0.0, 0.5], 0.0),
         (list(BOX.position), 0.0),
-        (line[1], 0.02),
+        (line[1], 0.006),
         (line[0], 0.06 + 0.006),
         (line[2], 0.026),
     ]
@@ -703,7 +601,6 @@ def test_wider_image_lets_the_camera_come_closer_to_a_wide_scene(
     ("changes", "message"),
     [
         ({"tool_positions": np.zeros((4, 2))}, "tool_positions must have the shape"),
-        ({"waypoints": np.zeros(3)}, "waypoints must have the shape"),
         ({"tool_positions": np.full((2, 3), np.nan)}, "tool_positions must be finite"),
         ({"color": "blue"}, "expected a colour"),
         ({"radius": 0.0}, "must be positive"),
@@ -712,11 +609,8 @@ def test_wider_image_lets_the_camera_come_closer_to_a_wide_scene(
 def test_malformed_overlay_is_rejected(changes: dict, message: str) -> None:
     valid = {
         "tool_positions": np.zeros((2, 3)),
-        "waypoints": np.zeros((0, 3)),
         "color": "#000000",
         "radius": 0.005,
-        "waypoint_color": "#000000",
-        "waypoint_radius": 0.01,
     }
 
     with pytest.raises(ValueError, match=message):
@@ -727,35 +621,11 @@ def test_direction_marks_need_sizes_and_a_colour() -> None:
     valid = {
         "start_ring_radius": 0.05,
         "goal_marker_radius": 0.02,
-        "arrow_length": 0.1,
-        "arrow_radius": 0.01,
         "color": "#ffffff",
     }
 
-    assert DirectionMarks(**valid).arrow_length == 0.1
+    assert DirectionMarks(**valid).goal_marker_radius == 0.02
     with pytest.raises(ValueError, match="sizes of the direction marks must be positive"):
-        DirectionMarks(**(valid | {"arrow_length": 0.0}))
+        DirectionMarks(**(valid | {"goal_marker_radius": 0.0}))
     with pytest.raises(ValueError, match="expected a colour"):
         DirectionMarks(**(valid | {"color": "white"}))
-
-
-def test_path_shown_for_its_class_has_the_class_colour_and_no_marks(
-    render: RenderConfig, renderer: SceneRenderer
-) -> None:
-    line = np.array([[0.0, 0.0, 1.0], [0.5, 0.0, 1.0]])
-
-    overlays = [class_path_overlay(render, line, passage) for passage in Passage]
-
-    # The class colour whatever the config says about colouring paths, which is off here.
-    assert render.overlay.color_path_by_class is False
-    assert [overlay.color for overlay in overlays] == ["#338ced", "#e76624", "#00a888", "#d28e05"]
-    assert all(overlay.direction is None and len(overlay.waypoints) == 0 for overlay in overlays)
-    assert all(overlay.radius == render.overlay.path_radius for overlay in overlays)
-    # Drawn, it is one line and nothing else.
-    scene = scene_of(renderer)
-    before = scene.ngeom + BOX_EDGES
-    renderer.decorate(scene, overlays=overlays[:1])
-    assert scene.ngeom == before + 1
-    assert scene.geoms[before].rgba.tolist() == pytest.approx(
-        [*hex_to_rgb("#338ced"), 1.0], abs=1e-6
-    )

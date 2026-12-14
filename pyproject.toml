@@ -4,16 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "movefree"
-version = "0.1.0"
-description = "Imitation learning for collision-free motion planning of a UR5e in MuJoCo."
+version = "1.0.0"
+description = "Imitation learning for collision-free motion planning in MuJoCo: a CVAE learns from RRT-Connect paths, with local repair and fallback, for a UR5e arm."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-authors = [{ name = "Roman Parak" }]
+authors = [{ name = "Roman Parak", email = "roman.parak@outlook.com" }]
 keywords = ["robotics", "motion-planning", "imitation-learning", "mujoco", "ur5e"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
@@ -29,6 +29,7 @@ dependencies = [
     "pyyaml>=6.0,<7",
     "toppra==0.6.3",
     "torch==2.15.0",
+    # Not used by MoveFree: toppra requires it and imports it when it is loaded.
     "matplotlib>=3.8,<4",
     "pillow>=10,<14",
 ]
@@ -41,9 +42,6 @@ Repository = "https://github.com/rparak/MoveFree"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-movefree = ["viz/*.mplstyle"]
 
 [tool.ruff]
 line-length = 100

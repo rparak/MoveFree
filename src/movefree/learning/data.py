@@ -88,7 +88,6 @@ from movefree.learning.dataset import (
     ExpertPaths,
     load_expert_paths,
     load_split,
-    paths_of_scenes,
 )
 from movefree.learning.features import (
     DERIVED_SIZE,
@@ -116,9 +115,6 @@ straight joint-space motion from start to goal."""
 
 BASE: Encoding = "base"
 TOOL_FRAME: Encoding = "tool_frame"
-ENCODINGS = (BASE, TOOL_FRAME)
-"""What a model is given of a scene: its encoding, or its encoding with the derived tool and
-frame values appended."""
 
 TARGET_CHECKS_DIR = "target_checks"
 """Name of the folder in the data directory that holds the records of passed target checks."""
@@ -970,98 +966,6 @@ def load_training_data(
         validation_expert=load_expert_paths(dataset_dir, config.validation_split),
         normalization=normalization,
         dataset_version=train.dataset_version,
-        target_checks=checks,
-    )
-
-
-def load_memorization_data(
-    config: TrainingDataConfig,
-    data_dir: Path,
-    robot: RobotConfig,
-    collision: CollisionConfig,
-    root: Path,
-    device: torch.device,
-    *,
-    scenes: int,
-    expert_classes: int,
-    cache_dir: Path | None = None,
-) -> TrainingData:
-    """Loads the data of a memorization check: a few training scenes, validated on themselves.
-
-    The scenes are the training scenes in which the expert found exactly
-    ``expert_classes`` homotopy classes among all its stored paths, of them
-    those with the lowest seeds. Their selected paths are the training paths
-    and, unchanged, the validation paths, and the validation metrics are
-    measured on the same scenes. A model that learns these paths by heart must
-    pass the validation there; if it does not, something between the dataset
-    and the judge is wrong, not the model.
-
-    Args:
-        config: Which dataset, training split, number of waypoints and paths;
-            the validation split and the share of the scenes are not used.
-        data_dir: Directory that holds the datasets, normally ``data/``.
-        robot: Robot config.
-        collision: Parameters of the collision checker of the evaluation.
-        root: Directory that ``robot.mjcf_path`` is relative to.
-        device: Device that the tensors are put on.
-        scenes: Number of scenes, at least 1.
-        expert_classes: Number of classes that the expert found in each of
-            them, at least 1.
-        cache_dir: Directory of the records of passed target checks
-            (``check_targets_once``), or ``None`` to check every time.
-
-    Returns:
-        The data, with the same paths for training and validation.
-
-    Raises:
-        DatasetError: If the dataset cannot be loaded, the training split has
-            fewer such scenes, or a target does not pass the check of the
-            evaluation.
-        ValueError: If ``scenes`` or ``expert_classes`` is below 1.
-    """
-    if scenes < 1 or expert_classes < 1:
-        raise ValueError(
-            f"scenes and expert_classes must be at least 1, got {scenes} and {expert_classes}"
-        )
-    dataset_dir = Path(data_dir) / config.dataset
-    split = load_split(
-        dataset_dir,
-        config.train_split,
-        waypoints=config.waypoints,
-        selection=config.selection,
-        planner_seeds=config.planner_seeds,
-    )
-    expert = load_expert_paths(dataset_dir, config.train_split)
-    # Of these scenes, those that keep a path among the first planner seeds of the config.
-    with_paths = set(np.unique(split.scene_seeds).tolist())
-    seeds = [
-        int(seed)
-        for seed in np.unique(expert.scene_seeds)
-        if len({tuple(labels) for labels in expert.passages[expert.scene_seeds == seed].tolist()})
-        == expert_classes
-        and int(seed) in with_paths
-    ]
-    if len(seeds) < scenes:
-        raise DatasetError(
-            f"the split {config.train_split!r} of {dataset_dir} has {len(seeds)} scenes in which "
-            f"the expert found {expert_classes} class(es), {scenes} are asked for"
-        )
-    paths = split_of_scenes(split, seeds[:scenes])
-    checks: dict[str, TargetCheck] = {}
-    if cache_dir is None:
-        check_targets(paths, config.train_split, robot, collision, root)
-    else:
-        checks[config.train_split] = check_targets_once(
-            paths, config.train_split, robot, collision, root, cache_dir
-        )
-    normalization = fit_normalization(config, paths, robot, root)
-    tensors = _tensors(paths, normalization, device)
-    return TrainingData(
-        train=tensors,
-        validation=tensors,
-        validation_expert=paths_of_scenes(expert, seeds[:scenes]),
-        normalization=normalization,
-        dataset_version=paths.dataset_version,
         target_checks=checks,
     )
 

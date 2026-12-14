@@ -1,7 +1,7 @@
 """The benchmark: one query per scene, judged apart from the planner, and its metrics.
 
-Every compared method is measured in the same way (docs/PROJECT.md,
-"Evaluation"): a planner with the shared interface
+Every compared method is measured in the same way (docs/SPEC.md,
+"Evaluation protocol"): a planner with the shared interface
 ``plan(q_start, q_goal, scene, time_budget, seed=...)`` gets one query per
 scene with the same time limit (``run_benchmark``), and its result is judged
 here, not by the planner (``judge``). The judge has a collision model and a
@@ -23,12 +23,13 @@ evaluation, and it measures what it reports itself:
   at which the post-processing checked them.
 
 The margin is a property of samples: between two samples that keep it, a path
-or a spline can come a little closer (``docs/DECISIONS.md``, 2026-12-07). For
+or a spline can come a little closer
+(``docs/decisions/0004-one-shared-collision-checker.md``). For
 information the judge also checks the motion at its samples in time, which lie
 elsewhere and closer together, and reports whether they keep the margin and
 the smallest clearance among them; neither is part of a verdict.
 
-Timing follows the protocol of docs/PROJECT.md: the queries run one after the
+Timing follows the protocol of docs/SPEC.md, "Evaluation protocol": the queries run one after the
 other in one process, times are wall-clock times per query, and the first
 queries of a run are left out of the timing statistics. The planning time is
 the time to the geometric path, as the planner reports it, split into the
@@ -75,7 +76,7 @@ _REFINEMENT = 2
 _KEPT_STEP_SHARE = 0.5
 # The progress of a run is logged about this many times.
 _PROGRESS_REPORTS = 10
-# What IL-Hybrid reports of a query (movefree.hybrid; a test holds the names equal):
+# What MoveFree-IL-Hybrid reports of a query (movefree.hybrid; a test holds the names equal):
 # the last stage that ran, by the names of its steps, and how much was repaired.
 _STAGE = "stage"
 _STAGES = ("check", "repair", "fallback")
@@ -224,16 +225,16 @@ class EvaluationRecord:
         velocity_usage: Largest joint velocity of the trajectory as a share
             of its limit, measured by the evaluation.
         acceleration_usage: Largest joint acceleration as a share of its limit.
-        stage: For IL-Hybrid, the last stage that ran: ``check``,
+        stage: For MoveFree-IL-Hybrid, the last stage that ran: ``check``,
             ``repair`` or ``fallback`` (``PlanResult.details``); ``None`` for
             the other methods and without a result of the planner.
-        repaired_stretches: For IL-Hybrid, the colliding stretches that the
+        repaired_stretches: For MoveFree-IL-Hybrid, the colliding stretches that the
             repair replaced.
-        repaired_fraction: For IL-Hybrid, the share of the joint-space length
+        repaired_fraction: For MoveFree-IL-Hybrid, the share of the joint-space length
             of the path that RRT-Connect planned; ``None`` without a path.
-        repair_iterations: For IL-Hybrid, the samples of the searches of the
+        repair_iterations: For MoveFree-IL-Hybrid, the samples of the searches of the
             repair.
-        fallback_iterations: For IL-Hybrid, the samples of the search of the
+        fallback_iterations: For MoveFree-IL-Hybrid, the samples of the search of the
             fallback.
         clock_cut: Whether the clock may have cut a search, a shortcut, a
             check or a repair of the query short (``PlanResult.clock_cut``);
@@ -723,7 +724,7 @@ def summarize_evaluation(records: Iterable[EvaluationRecord]) -> dict[str, Any]:
           to keep the limits; and the largest use of the velocity and
           acceleration limits;
         * ``repairs``, for a method that reports the stage of its queries
-          (IL-Hybrid), else ``None``: over the queries for which the
+          (MoveFree-IL-Hybrid), else ``None``: over the queries for which the
           planner returned a result (warm-up queries included, queries
           without a scene and queries whose planner raised left out), how
           many ended in each stage (``by_stage``), how many ran

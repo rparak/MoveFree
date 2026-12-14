@@ -1,18 +1,17 @@
-"""The verdicts on the success criteria C1 to C5 from stored runs, by the rules of the owner.
+"""The verdicts on the success criteria C1 to C5 from stored runs.
 
-The rules (``docs/DECISIONS.md``, 2026-12-08, "The end of phase 4, and how
-phase 5 judges C1 to C5" and "The verdicts on C3, C4 and C5"):
+The rules (``docs/decisions/0009-how-results-are-judged.md``):
 
 * every criterion is reported for each of the three model seeds and as their
   mean, and passes only if it passes for all three (C5 aside);
-* **C1:** the success rate of IL-Hybrid of each model seed is at least a share
+* **C1:** the success rate of MoveFree-IL-Hybrid of each model seed is at least a share
   (99 %) of the mean success rate of RRT-Connect over its planner seeds, on
   the final test set;
 * **C2:** the mean of the median planning times of RRT-Connect over its
-  planner seeds, divided by the median planning time of IL-Hybrid of each
+  planner seeds, divided by the median planning time of MoveFree-IL-Hybrid of each
   model seed, is at least a factor (5); the timed runs are made twice and C2
   passes only if it passes in both;
-* **C3:** the success rate of pure IL with N = 16 of each model seed is at
+* **C3:** the success rate of MoveFree-IL with N = 16 of each model seed is at
   least a rate (80 %), with its Wilson interval reported;
 * **C4:** the worst CVAE seed beats the best MSE seed, strictly, both in the
   per-sample success rate and in the class coverage;
@@ -27,7 +26,7 @@ without stored runs; ``scripts/report_final.py`` reads the runs.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -46,6 +45,7 @@ from movefree.bench.runs import (
 )
 from movefree.bench.stored import StoredQuery
 from movefree.config.evaluation import LEARNED_METHODS
+from movefree.config.report import FinalReportConfig
 from movefree.learning import rate_with_interval
 
 VERDICT_FIELDS = (
@@ -98,19 +98,19 @@ def verdict_c1(
     share: float,
     confidence: float,
 ) -> dict[str, Any]:
-    """C1: the success rate of IL-Hybrid of every model against that of RRT-Connect.
+    """C1: the success rate of MoveFree-IL-Hybrid of every model against that of RRT-Connect.
 
     The rates are compared as exact fractions of their counts, so that a rate on
     the threshold passes whatever the rounding of floating point.
 
     Args:
-        hybrid: The run of IL-Hybrid of every model, by its name.
+        hybrid: The run of MoveFree-IL-Hybrid of every model, by its name.
         rrt: The run of RRT-Connect of every planner seed, by its name.
         share: Share of the mean success rate of RRT-Connect to reach.
         confidence: Level of the Wilson intervals.
     """
     if not hybrid or not rrt:
-        raise ReportError("C1 needs runs of IL-Hybrid and of RRT-Connect")
+        raise ReportError("C1 needs runs of MoveFree-IL-Hybrid and of RRT-Connect")
     reference = sum((Fraction(run.count, run.total) for _, run in rrt), Fraction(0)) / len(rrt)
     if reference == 0:
         raise ReportError("C1: RRT-Connect solved no query, so there is no rate to compare with")
@@ -137,23 +137,25 @@ def verdict_c2(
     timings: Sequence[tuple[Sequence[tuple[str, float]], Sequence[tuple[str, float]]]],
     speedup: float,
 ) -> dict[str, Any]:
-    """C2: the median planning time of IL-Hybrid against that of RRT-Connect, in every timing.
+    """C2: the median planning time of MoveFree-IL-Hybrid against RRT-Connect, in every timing.
 
     Args:
         timings: For every timed set of runs, the median planning time of
-            IL-Hybrid of every model and of RRT-Connect of every planner seed,
+            MoveFree-IL-Hybrid of every model and of RRT-Connect of every planner seed,
             each by the name of its run [s].
-        speedup: The factor by which IL-Hybrid must be faster.
+        speedup: The factor by which MoveFree-IL-Hybrid must be faster.
     """
     if not timings:
         raise ReportError("C2 needs at least one timing")
     rounds = []
     for hybrid, rrt in timings:
         if not hybrid or not rrt:
-            raise ReportError("C2 needs runs of IL-Hybrid and of RRT-Connect in every timing")
+            raise ReportError(
+                "C2 needs runs of MoveFree-IL-Hybrid and of RRT-Connect in every timing"
+            )
         reference = _mean([median for _, median in rrt])
         if any(median <= 0.0 for _, median in hybrid):
-            raise ReportError("C2: a median planning time of IL-Hybrid is not positive")
+            raise ReportError("C2: a median planning time of MoveFree-IL-Hybrid is not positive")
         seeds = [
             {
                 "run": name,
@@ -182,9 +184,9 @@ def verdict_c2(
 def verdict_c3(
     il: Sequence[tuple[str, Successes]], rate: float, confidence: float
 ) -> dict[str, Any]:
-    """C3: the success rate of pure IL of every model against a rate, as exact fractions."""
+    """C3: the success rate of MoveFree-IL of every model against a rate, as exact fractions."""
     if not il:
-        raise ReportError("C3 needs runs of pure IL")
+        raise ReportError("C3 needs runs of MoveFree-IL")
     seeds = [
         {
             "run": name,
@@ -250,19 +252,60 @@ def same_stored(first: StoredQuery, repeat: StoredQuery) -> bool:
     )
 
 
+def same_bits(first: np.ndarray | None, repeat: np.ndarray | None) -> bool:
+    """Whether two arrays are the same bit for bit: dtype, shape and bytes; or both missing.
+
+    Stricter than ``np.array_equal``, which takes ``-0.0`` for ``0.0`` and
+    compares values across dtypes.
+    """
+    if first is None or repeat is None:
+        return first is None and repeat is None
+    return (
+        first.dtype == repeat.dtype
+        and first.shape == repeat.shape
+        and first.tobytes() == repeat.tobytes()
+    )
+
+
+def same_stored_bits(first: StoredQuery, repeat: StoredQuery) -> bool:
+    """Whether two stored queries have the same path and timed trajectory, bit for bit.
+
+    Every array of the path and of the trajectory must pass ``same_bits``,
+    and the time scales must have the same bits.
+    """
+    if not same_bits(first.path, repeat.path):
+        return False
+    if first.trajectory is None or repeat.trajectory is None:
+        return first.trajectory is None and repeat.trajectory is None
+    one, other = first.trajectory, repeat.trajectory
+    pairs = (
+        (one.spline.parameters, other.spline.parameters),
+        (one.spline.knots, other.spline.knots),
+        (one.gridpoints, other.gridpoints),
+        (one.path_velocities, other.path_velocities),
+    )
+    if np.float64(one.time_scale).tobytes() != np.float64(other.time_scale).tobytes():
+        return False
+    return all(same_bits(np.asarray(a), np.asarray(b)) for a, b in pairs)
+
+
 def reproduction(
     first: Sequence[Mapping[str, Any]],
     repeat: Sequence[Mapping[str, Any]],
     first_paths: Mapping[int, StoredQuery],
     repeat_paths: Mapping[int, StoredQuery],
+    same: Callable[[StoredQuery, StoredQuery], bool] = same_stored,
 ) -> dict[str, Any]:
-    """C5 (b) for one method: a run and its repeat from the same commit.
+    """C5(b) for one method: a run and its repeat.
 
     Args:
         first: The query records of the first run (``queries.jsonl``).
         repeat: Those of the repeat.
         first_paths: The stored paths of the first run, by scene seed.
         repeat_paths: Those of the repeat.
+        same: Whether two stored queries count as the same path:
+            ``same_stored`` (equal values, the check of the final report) or
+            ``same_stored_bits`` (the same bits).
 
     Returns:
         The queries compared, those whose verdicts differ, those cut by the
@@ -289,7 +332,7 @@ def reproduction(
                 verdicts.append(seed)
             if one["clock_cut"] or other["clock_cut"]:
                 cut.append(seed)
-            elif not same_stored(first_paths[seed], repeat_paths[seed]):
+            elif not same(first_paths[seed], repeat_paths[seed]):
                 paths.append(seed)
     except KeyError as err:
         raise ReportError(f"a record of a reproduction run has no {err}") from err
@@ -420,3 +463,29 @@ def _trace_training(run_dir: Path, repo_root: Path) -> dict[str, Any]:
         else:
             problems.append(f"the training run {run_dir.name} names no dataset: empty file")
     return {"seed": seed, "dataset_hash": dataset_hash, "problems": problems}
+
+
+def named_runs(report: FinalReportConfig) -> list[str]:
+    """Every run that the report config names, once, in its order.
+
+    Args:
+        report: The config of the final report.
+
+    Returns:
+        The run folders of every role, in the order of the roles, each once.
+    """
+    names: list[str] = []
+    groups: list[Sequence[str]] = [
+        report.final_test.all(),
+        report.timing_repeat.all(),
+        *(ood.runs.all() for ood in report.ood_sets),
+        report.c4_cvae,
+        report.c4_mse,
+        report.coverage,
+        *((pair.first, pair.repeat) for pair in report.reproduction),
+        *(ablation.runs for ablation in report.ablations),
+        report.inference,
+    ]
+    for group in groups:
+        names.extend(name for name in group if name not in names)
+    return names

@@ -102,7 +102,7 @@ def measured_usage(trajectory: Trajectory, robot: RobotModel) -> tuple[float, fl
 def test_no_timed_trajectory_exceeds_a_limit(
     robot: RobotModel, config: TimeParametrizationConfig
 ) -> None:
-    """The check of the phase table: fails if a timed trajectory exceeds a limit."""
+    """The dense limit check: fails if a timed trajectory exceeds a limit."""
     for seed in range(PATHS):
         spline = random_spline(seed)
 

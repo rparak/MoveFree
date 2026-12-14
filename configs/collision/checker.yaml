@@ -1,14 +1,16 @@
 # Shared collision checker. Schema: movefree.config.CollisionConfig.
-# Units: rad, m. Used by the expert, the spline recheck, IL and IL-Hybrid.
+# Units: rad, m. Used by the expert, the spline recheck, MoveFree-IL and
+# MoveFree-IL-Hybrid.
 
 # Largest change of any joint between two checked configurations of a segment:
-# 0.5 deg (docs/PROJECT.md, expert pipeline, step 3).
+# 0.5 deg (docs/decisions/0004-one-shared-collision-checker.md).
 max_joint_step: 0.008726646259971648
 
 # Smallest allowed distance between the robot and the obstacles, the floor and
 # itself. Covers what the robot can move between two samples of a segment:
 # with 0.5 deg per joint a point at the wrist moves up to about 2 cm, so it can
-# dip about 1 cm between two free samples. Starting value, see docs/DECISIONS.md.
+# dip about 1 cm between two free samples
+# (docs/decisions/0004-one-shared-collision-checker.md).
 safety_margin: 0.01
 
 # Clearance is measured up to this distance; larger clearances are reported as

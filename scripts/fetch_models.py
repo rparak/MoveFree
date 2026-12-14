@@ -1,13 +1,22 @@
-"""Downloads the robot model named in a robot config into ``third_party/``.
+"""Downloads the robot model into ``third_party/``, or the archives of a release into ``runs/``.
 
-The model is not part of this repository: it keeps its own license and is
-fetched from its upstream GitHub repository at the commit pinned in the robot
-config (``model_source``). Every file is verified against the git blob hash
-reported by GitHub, and files that are already present and intact are skipped,
-so the script is safe to run repeatedly.
+The robot model is not part of this repository: it keeps its own license and
+is fetched from its upstream GitHub repository at the commit pinned in the
+robot config (``model_source``). Every file is verified against the git blob
+hash reported by GitHub, and files that are already present and intact are
+skipped, so the script is safe to run repeatedly.
+
+With ``--release``, it downloads archives of a release instead: by default the
+trained models, or any of ``models``, ``runs``, ``paths`` and ``report``
+(``configs/release/*.yaml``). Each archive is kept in
+``data/release/v<version>/``, checked against the SHA-256 that the release
+config pins, and unpacked into ``runs/``, next to the runs there; a file that
+exists already is never overwritten, and an archive unpacked before is
+skipped. ``--from-dir`` takes the archives from a folder instead of the web.
 
 Usage:
     python scripts/fetch_models.py [--robot-config configs/robots/ur5e.yaml]
+    python scripts/fetch_models.py --release configs/release/v1.0.0.yaml [--assets models runs]
 
 Set the ``GITHUB_TOKEN`` environment variable to raise the GitHub API rate limit
 (useful in CI).
@@ -26,14 +35,27 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from movefree.config import ConfigError, ModelSourceConfig, RobotConfig, load_config
+from movefree.bench.release import ReleaseError, archive_present, sha256_of, unpack_archive
+from movefree.config import (
+    ASSET_NAMES,
+    ConfigError,
+    ModelSourceConfig,
+    ReleaseConfig,
+    RobotConfig,
+    load_config,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 THIRD_PARTY_DIR = REPO_ROOT / "third_party"
 DEFAULT_ROBOT_CONFIG = REPO_ROOT / "configs" / "robots" / "ur5e.yaml"
+RUNS_DIR = REPO_ROOT / "runs"
+RELEASE_DIR = REPO_ROOT / "data" / "release"
+DEFAULT_RELEASE_ASSETS = ("models",)
+DOWNLOAD_CHUNK = 2**20
 
 GITHUB_API_URL = "https://api.github.com"
 GITHUB_RAW_URL = "https://raw.githubusercontent.com"
@@ -286,8 +308,118 @@ def fetch_model(
     return directory
 
 
+def _download_to(url: str, target: Path, sha256: str) -> None:
+    """Downloads a URL into a file, in chunks, with the retries of ``_http_get``.
+
+    The file is written next to its place and moved there only once its
+    SHA-256 is the one expected, so that a failure, a body cut short among
+    them, leaves no file; a body with another digest is fetched again.
+
+    Args:
+        url: HTTPS URL to download.
+        target: The file to write.
+        sha256: The SHA-256 that the file must have, in hex.
+
+    Raises:
+        FetchError: If the download fails for good, or its digest differs
+            in every attempt.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.tmp")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            with (
+                urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_S) as response,
+                temporary.open("wb") as sink,
+            ):
+                while chunk := response.read(DOWNLOAD_CHUNK):
+                    sink.write(chunk)
+            # A connection that drops may end the body early without an error.
+            actual = sha256_of(temporary)
+            if actual == sha256:
+                os.replace(temporary, target)
+                return
+            temporary.unlink()
+            if attempt == MAX_ATTEMPTS:
+                raise FetchError(f"{url}: sha256 {actual} in every attempt, expected {sha256}")
+            logger.warning("%s: sha256 %s, retrying (%d/%d)", url, actual, attempt, MAX_ATTEMPTS)
+        except urllib.error.HTTPError as err:
+            temporary.unlink(missing_ok=True)
+            if err.code < HTTP_SERVER_ERROR_MIN or attempt == MAX_ATTEMPTS:
+                raise FetchError(f"{url}: HTTP {err.code} {err.reason}") from err
+            logger.warning("%s: HTTP %d, retrying (%d/%d)", url, err.code, attempt, MAX_ATTEMPTS)
+        except (OSError, http.client.HTTPException) as err:
+            temporary.unlink(missing_ok=True)
+            if attempt == MAX_ATTEMPTS:
+                raise FetchError(f"{url}: {type(err).__name__}: {err}") from err
+            logger.warning("%s: %r, retrying (%d/%d)", url, err, attempt, MAX_ATTEMPTS)
+        except FetchError:
+            raise
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        time.sleep(RETRY_DELAY_S)
+    raise AssertionError("unreachable: the loop returns or raises")
+
+
+def fetch_release(
+    config: ReleaseConfig,
+    assets: Sequence[str],
+    runs_dir: Path,
+    release_dir: Path,
+    from_dir: Path | None = None,
+) -> list[Path]:
+    """Downloads archives of a release, checks them and unpacks them into the runs.
+
+    Args:
+        config: The release.
+        assets: The archives, among ``ASSET_NAMES``.
+        runs_dir: Folder of all runs.
+        release_dir: Folder of all releases; an archive is kept in
+            ``v<version>`` in it, and taken from there if it is there.
+        from_dir: A folder to take the archives from instead of the web.
+
+    Returns:
+        The files written into the runs.
+
+    Raises:
+        FetchError: If the config pins no digest for an archive, an archive
+            cannot be had, or its digest differs.
+        ReleaseError: If an archive cannot be unpacked, such as when one of
+            its files exists already with other bytes.
+    """
+    written: list[Path] = []
+    for name in assets:
+        asset = getattr(config.assets, name)
+        if asset.sha256 is None:
+            raise FetchError(f"{asset.file}: the release config pins no sha256 yet")
+        if from_dir is not None:
+            path = from_dir / asset.file
+            if not path.is_file():
+                raise FetchError(f"{path} does not exist")
+        else:
+            path = release_dir / f"v{config.version}" / asset.file
+            if not path.is_file():
+                logger.info("downloading %s", asset.file)
+                _download_to(f"{config.download_url}/{asset.file}", path, asset.sha256)
+        actual = sha256_of(path)
+        if actual != asset.sha256:
+            raise FetchError(
+                f"{path}: sha256 {actual}, the release pins {asset.sha256}; "
+                f"delete the file and fetch it again"
+            )
+        if archive_present(path, runs_dir):
+            logger.info("%s: every file is in %s already", asset.file, runs_dir)
+            continue
+        files = unpack_archive(path, runs_dir)
+        logger.info("%s: %d files unpacked into %s", asset.file, len(files), runs_dir)
+        written += files
+    return written
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Fetches the model of one robot config.
+    """Fetches the model of one robot config, or archives of a release.
 
     Args:
         argv: Command-line arguments; defaults to ``sys.argv[1:]``.
@@ -296,14 +428,39 @@ def main(argv: list[str] | None = None) -> int:
         Process exit code: 0 on success, 1 on failure.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
         "--robot-config",
         type=Path,
         default=DEFAULT_ROBOT_CONFIG,
         help="robot config with the model_source to fetch (default: %(default)s)",
     )
+    source.add_argument("--release", type=Path, help="release config: fetch its archives")
+    parser.add_argument(
+        "--assets",
+        nargs="+",
+        choices=ASSET_NAMES,
+        help="with --release: archives of the release to fetch (default: models)",
+    )
+    parser.add_argument("--from-dir", type=Path, help="with --release: folder of the archives")
+    parser.add_argument("--runs-dir", type=Path, help="with --release: folder of all runs (runs/)")
     args = parser.parse_args(argv)
+    release_options = [args.assets, args.from_dir, args.runs_dir]
+    if args.release is None and any(option is not None for option in release_options):
+        parser.error("--assets, --from-dir and --runs-dir go with --release")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    if args.release is not None:
+        assets = args.assets or list(DEFAULT_RELEASE_ASSETS)
+        runs_dir = args.runs_dir or RUNS_DIR
+        try:
+            release = load_config(args.release, ReleaseConfig)
+            fetch_release(release, assets, runs_dir, RELEASE_DIR, args.from_dir)
+        except (ConfigError, FetchError, ReleaseError, OSError) as err:
+            logger.error("error: %s", err)
+            return 1
+        logger.info("release %s ready in %s", release.version, runs_dir)
+        return 0
 
     try:
         robot = load_config(args.robot_config, RobotConfig)

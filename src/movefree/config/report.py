@@ -1,14 +1,14 @@
 """Configuration schema of the final report (``configs/report/*.yaml``).
 
-The report names the run folders of phase 5 by their role, under ``runs/``:
+The report names the run folders of the final runs by their role, under ``runs/``:
 the final test set, the repeat of the timed runs, the final OOD sets, the
 runs of C4 and of the coverage, the reproduction pairs, the ablations and the
 timing of the inference. It is written after the runs, so that every number
-of the report traces to a run that it names (``docs/DECISIONS.md``,
-2026-12-08). It also says what every role expects: the evaluation config of a
-scene set, the settings, the models and the numbers of samples and scenes, so
-that a run in the wrong place is refused and a criterion whose runs are not
-all there is reported as incomplete.
+of the report traces to a run that it names
+(``docs/decisions/0009-how-results-are-judged.md``). It also says what every
+role expects: the evaluation config of a scene set, the settings, the models
+and the numbers of samples and scenes, so that a run in the wrong place is
+refused and a criterion whose runs are not all there is reported as incomplete.
 """
 
 from __future__ import annotations
@@ -23,14 +23,14 @@ from movefree.config.training import NAME
 
 @dataclass(frozen=True)
 class CriteriaConfig:
-    """The thresholds of the criteria (``docs/PROJECT.md``, "Success Criteria").
+    """The thresholds of the criteria (``docs/SPEC.md``, "Success criteria").
 
     Attributes:
-        c1_share: Share of the success rate of RRT-Connect that IL-Hybrid
+        c1_share: Share of the success rate of RRT-Connect that MoveFree-IL-Hybrid
             must reach (C1).
-        c2_speedup: Factor by which the median planning time of IL-Hybrid
+        c2_speedup: Factor by which the median planning time of MoveFree-IL-Hybrid
             must be lower than that of RRT-Connect (C2).
-        c3_rate: Success rate that pure IL must reach (C3).
+        c3_rate: Success rate that MoveFree-IL must reach (C3).
         confidence_level: Level of the Wilson intervals of the rates.
     """
 
@@ -50,7 +50,7 @@ class CriteriaConfig:
 
 @dataclass(frozen=True)
 class RolesConfig:
-    """What the runs of every role must be (owner, ``docs/DECISIONS.md``, 2026-12-08).
+    """What the runs of every role must be (``docs/decisions/0009-how-results-are-judged.md``).
 
     Attributes:
         final_test: Evaluation config of the final test set, relative to
@@ -58,8 +58,8 @@ class RolesConfig:
             ablations must have measured its scenes with its judge.
         rrt_connect: The settings of RRT-Connect on the final test, one per
             planner seed, in this order.
-        il: The setting of pure IL whose runs judge C3.
-        il_hybrid: The setting of IL-Hybrid whose runs judge C1 and C2.
+        il: The setting of MoveFree-IL whose runs judge C3.
+        il_hybrid: The setting of MoveFree-IL-Hybrid whose runs judge C1 and C2.
         models: The models of the learned methods, one run per model, in
             this order; the CVAE models of C4 and of the coverage.
         mse_models: The MSE models of C4, in this order.
@@ -101,8 +101,8 @@ class MethodRuns:
 
     Attributes:
         rrt_connect: The runs of RRT-Connect, one per planner seed.
-        il: The runs of pure IL, one per model, in the order of the models.
-        il_hybrid: The runs of IL-Hybrid, one per model, in that order.
+        il: The runs of MoveFree-IL, one per model, in the order of the models.
+        il_hybrid: The runs of MoveFree-IL-Hybrid, one per model, in that order.
     """
 
     rrt_connect: tuple[str, ...] = ()
@@ -175,7 +175,7 @@ class FinalReportConfig:
             on the test split (C4).
         c4_mse: Those of the MSE models (C4).
         coverage: Those of the CVAE models with the N of the coverage.
-        reproduction: The pairs of C5 (b), one per method.
+        reproduction: The pairs of C5(b), one per method.
         ablations: Tables of runs on the final test reported without a
             criterion.
         inference: The runs of ``scripts/measure_inference.py``.

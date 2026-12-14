@@ -2,7 +2,7 @@
 
 A run is a new folder ``runs/<YYYY-MM-DD_HHMM>_<name>/`` that holds the resolved
 configuration, the git commit, the environment and the results
-(docs/PROJECT_STRUCTURE.md). An existing run is never overwritten. A script
+(AGENTS.md, "Runs and results"). An existing run is never overwritten. A script
 writes ``metrics.json`` last; a run without it did not finish.
 """
 
@@ -15,7 +15,7 @@ import os
 import platform
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -46,7 +46,8 @@ stores their values."""
 _RUN_NAME = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
 # A run folder is named by the minute it was started in and the name of the run.
 _STAMP_FORMAT = "%Y-%m-%d_%H%M"
-_STAMPED_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}_(?P<name>[a-z0-9]+(_[a-z0-9]+)*)")
+# What _STAMP_FORMAT writes.
+_STAMP_PATTERN = r"\d{4}-\d{2}-\d{2}_\d{4}"
 _LINUX_CPU_INFO = Path("/proc/cpuinfo")
 _BYTES_PER_GIB = 2**30
 _WORK_TREE_CLEAN = "work tree clean"
@@ -56,6 +57,38 @@ _DIGEST_PREFIX = "digest of the differences: "
 
 class RunError(RuntimeError):
     """Raised when a run folder cannot be created or its provenance cannot be read."""
+
+
+def new_run_dir(runs_dir: Path, before: Set[Path], name: str) -> Path:
+    """Finds the folder that a script has just made for a run of a name.
+
+    For a caller that starts a script in another process: the script names its
+    folder by the minute it starts, which the caller does not know.
+
+    Args:
+        runs_dir: Directory that holds all runs.
+        before: The entries of ``runs_dir`` before the script started.
+        name: Name of the run.
+
+    Returns:
+        The one new folder ``<runs_dir>/<YYYY-MM-DD_HHMM>_<name>``.
+
+    Raises:
+        RunError: If there is not exactly one such new folder, for example
+            because another process made one of the same name meanwhile.
+    """
+    pattern = re.compile(f"{_STAMP_PATTERN}_{re.escape(name)}")
+    found = sorted(
+        path
+        for path in set(Path(runs_dir).iterdir()) - set(before)
+        if path.is_dir() and pattern.fullmatch(path.name)
+    )
+    if len(found) != 1:
+        raise RunError(
+            f"expected one new folder <YYYY-MM-DD_HHMM>_{name} in {runs_dir}, "
+            f"found {[path.name for path in found]}"
+        )
+    return found[0]
 
 
 def create_run(
@@ -107,28 +140,6 @@ def create_run(
     _write_new(run_dir / GIT_COMMIT_FILE, commit_text)
     write_json(run_dir / ENVIRONMENT_FILE, described)
     return run_dir
-
-
-def runs_named(runs_dir: Path, name: str) -> list[Path]:
-    """Finds the run folders of a runs directory that have a given name.
-
-    Args:
-        runs_dir: Directory that holds all runs; it need not exist.
-        name: Name of the runs, as it was given to ``create_run``.
-
-    Returns:
-        The folders ``<time stamp>_<name>`` of the directory, with exactly
-        this name, sorted by their time stamp; finished or not.
-    """
-    runs_dir = Path(runs_dir)
-    if not runs_dir.is_dir():
-        return []
-    found = []
-    for path in sorted(runs_dir.iterdir()):
-        match = _STAMPED_NAME.fullmatch(path.name)
-        if match is not None and match["name"] == name and path.is_dir():
-            found.append(path)
-    return found
 
 
 @dataclass(frozen=True)
@@ -264,8 +275,8 @@ def thread_environment() -> dict[str, str | None]:
 def load_average() -> dict[str, float]:
     """Reads the load average of the machine.
 
-    The timing protocol of docs/PROJECT.md asks for the load of the machine to
-    be noted with every reported time.
+    The timing protocol (docs/SPEC.md, "Evaluation protocol") asks for the load
+    of the machine to be noted with every reported time.
 
     Returns:
         The average number of processes that ran or waited to run over the

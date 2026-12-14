@@ -129,12 +129,9 @@ def render_data() -> dict:
             "obstacle_edge": "#f3aaa1",
             "ghost": "#dbe6f5",
             "ghost_opacity": 0.34,
-            "path": "#8fe3a0",
-            "waypoint": "#55cc85",
+            "methods": {"rrt_connect": "#257de0", "il": "#f47230", "il_hybrid": "#00b894"},
+            "marks": "#e6e9ef",
             "raw_path": "#8a96a8",
-            "direct_path": "#e6c86e",
-            "direct_ghost_opacity": 0.22,
-            "direct_obstacle_opacity": 0.45,
             "passages": {
                 "left": "#338ced",
                 "right": "#e76624",
@@ -148,26 +145,11 @@ def render_data() -> dict:
             "emission": 0.3,
             "path_radius": 0.006,
             "raw_path_radius": 0.0025,
-            "waypoint_radius": 0.02,
             "start_ring_radius": 0.06,
             "goal_marker_radius": 0.026,
-            "arrow_length": 0.16,
-            "arrow_radius": 0.016,
             "obstacle_edge_radius": 0.0035,
-            "direct_path_radius": 0.003,
-            "direct_path_dash": 0.03,
         },
         "playback": {"joint_speed": 2.0, "frames_per_second": 10, "hold_time": 0.2},
-        "plots": {
-            "passages": {
-                "left": "#257de0",
-                "right": "#f47230",
-                "over": "#00b894",
-                "under": "#f2a600",
-            },
-            "neutral": "#5f6368",
-            "neutral_light": "#9aa0a6",
-        },
     }
 
 

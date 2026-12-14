@@ -7,13 +7,11 @@ from pathlib import Path
 import pytest
 
 from movefree.config import (
-    ClassSpreadConfig,
     CollisionConfig,
     ConfigError,
     InferenceTimingConfig,
     ModelAnalysisConfig,
-    OverfitCheckConfig,
-    TrainingConfig,
+    PathQualityConfig,
     from_dict,
     load_config,
 )
@@ -23,8 +21,6 @@ def analysis(**changes: object) -> dict:
     return {
         "confidence_level": 0.9,
         "clearance_edges": [-0.02, 0.0],
-        "candidate_counts": [1, 4, 16],
-        "training_scenes": 700,
     } | changes
 
 
@@ -33,8 +29,6 @@ def test_valid_analysis_config_is_loaded() -> None:
 
     assert config.confidence_level == 0.9
     assert config.clearance_edges == (-0.02, 0.0)
-    assert config.candidate_counts == (1, 4, 16)
-    assert config.training_scenes == 700
 
 
 @pytest.mark.parametrize(
@@ -45,11 +39,6 @@ def test_valid_analysis_config_is_loaded() -> None:
         ({"clearance_edges": []}, "at least one finite edge"),
         ({"clearance_edges": [0.0, -0.01]}, "must ascend"),
         ({"clearance_edges": [0.0, 0.0]}, "must ascend"),
-        ({"candidate_counts": []}, "candidate_counts must list ascending numbers"),
-        ({"candidate_counts": [0, 2]}, "candidate_counts must list ascending numbers"),
-        ({"candidate_counts": [4, 2]}, "candidate_counts must list ascending numbers"),
-        ({"candidate_counts": [2, 2]}, "candidate_counts must list ascending numbers"),
-        ({"training_scenes": 0}, "training_scenes must be at least 1"),
     ],
 )
 def test_invalid_values_are_rejected(changes: dict, message: str) -> None:
@@ -62,90 +51,12 @@ def test_shipped_analysis_config_fits_the_checker_of_the_evaluation(repo_root: P
     config = load_config(configs / "analysis" / "model.yaml", ModelAnalysisConfig)
     collision = load_config(configs / "collision" / "checker.yaml", CollisionConfig)
 
-    # Wilson intervals at 95 %, as the owner asked for.
+    # Wilson intervals at 95 % (docs/SPEC.md, "Evaluation protocol").
     assert config.confidence_level == 0.95
     # The bins end below the safety margin, and tell a penetration from a near miss.
     assert config.clearance_edges[-1] < collision.safety_margin
     assert 0.0 in config.clearance_edges
     assert config.clearance_edges[0] < 0.0
-
-
-def overfit(**changes: object) -> dict:
-    data = {
-        "training": "training/mse.yaml",
-        "analysis": "analysis/model.yaml",
-        "scenes": 32,
-        "expert_classes": 1,
-        "epochs": 2000,
-        "validation_every_epochs": 250,
-    }
-    return data | changes
-
-
-def test_overfit_check_config_is_loaded_and_checked() -> None:
-    config = from_dict(OverfitCheckConfig, overfit())
-
-    assert config.training == Path("training/mse.yaml")
-    assert (config.scenes, config.expert_classes, config.epochs) == (32, 1, 2000)
-    for field in ("scenes", "expert_classes", "epochs", "validation_every_epochs"):
-        with pytest.raises(ConfigError, match=f"{field} must be at least 1"):
-            from_dict(OverfitCheckConfig, overfit(**{field: 0}))
-
-
-def test_shipped_overfit_check_learns_scenes_of_one_class_of_the_baseline(repo_root: Path) -> None:
-    configs = repo_root / "configs"
-    config = load_config(configs / "analysis" / "overfit.yaml", OverfitCheckConfig)
-
-    # One class per scene, so that nothing can be averaged within a scene.
-    assert (config.scenes, config.expert_classes) == (32, 1)
-    assert (configs / config.training).is_file()
-    assert (configs / config.analysis).is_file()
-    assert load_config(configs / config.training, TrainingConfig).model == "mse"
-    # A pass after the last epoch at least, which is the one that is judged.
-    assert config.validation_every_epochs <= config.epochs
-
-
-def class_spread(**changes: object) -> dict:
-    return {
-        "robot": "robots/ur5e.yaml",
-        "collision": "collision/checker.yaml",
-        "analysis": "analysis/model.yaml",
-        "dataset": "2026-12-01_1514_development",
-        "splits": ["train", "validation"],
-        "waypoints": 16,
-    } | changes
-
-
-def test_shipped_class_spread_measures_every_split_at_the_waypoints_of_the_training(
-    repo_root: Path,
-) -> None:
-    configs = repo_root / "configs"
-
-    config = load_config(configs / "analysis" / "class_spread.yaml", ClassSpreadConfig)
-
-    training = load_config(configs / "training" / "mse.yaml", TrainingConfig)
-    # The targets that are averaged are those a model is trained on: same dataset, same K.
-    assert config.dataset == training.data.dataset
-    assert config.waypoints == training.data.waypoints
-    assert config.collision == training.collision
-    assert config.splits == ("train", "validation", "test")
-    for path in (config.robot, config.collision, config.analysis):
-        assert (configs / path).is_file()
-
-
-@pytest.mark.parametrize(
-    ("changes", "message"),
-    [
-        ({"splits": []}, "at least one split and none twice"),
-        ({"splits": ["train", "train"]}, "at least one split and none twice"),
-        ({"splits": ["train", "../test"]}, "splits must hold names"),
-        ({"dataset": "data/development"}, "dataset must hold names"),
-        ({"waypoints": 1}, "waypoints must be at least 2"),
-    ],
-)
-def test_invalid_class_spread_config_is_rejected(changes: dict, message: str) -> None:
-    with pytest.raises(ConfigError, match=message):
-        from_dict(ClassSpreadConfig, class_spread(**changes))
 
 
 def test_shipped_inference_timing_measures_the_cpu_with_one_thread_and_the_gpu(
@@ -155,8 +66,8 @@ def test_shipped_inference_timing_measures_the_cpu_with_one_thread_and_the_gpu(
         repo_root / "configs" / "analysis" / "inference.yaml", InferenceTimingConfig
     )
 
-    # IL inference on the CPU and on the GPU of the Mac (owner, docs/DECISIONS.md,
-    # 2026-12-08); one thread on the CPU, as in every timed run of the learned planners.
+    # MoveFree-IL inference on the CPU and on the GPU of the Mac (docs/SPEC.md,
+    # "Evaluation protocol"); one thread on the CPU, as in every timed run of the learned planners.
     assert config.devices == ("cpu", "mps")
     assert config.cpu_threads == 1
 
@@ -176,3 +87,64 @@ def test_invalid_inference_timing_config_is_rejected(changes: dict, message: str
     data = {"devices": ["cpu", "mps"], "cpu_threads": 1} | changes
     with pytest.raises(ConfigError, match=message):
         from_dict(InferenceTimingConfig, data)
+
+
+def path_quality(**changes: object) -> dict:
+    examples = {
+        "table": "final_test",
+        "model": "s0",
+        "planner_seed": 0,
+        "passages": ["left", "under"],
+        "levels": [["rrt_connect", "il", "il_hybrid"], ["rrt_connect"]],
+        "ood_table": "ood_size_yaw",
+        "ood_stage": "repair",
+    }
+    data = {
+        "report_run": "2026-12-11_1224_final_report",
+        "sets": ["final_test", "ood_size_yaw"],
+        "percentile": 95,
+        "examples": examples,
+    }
+    example_changes = changes.pop("examples", {})
+    return data | changes | {"examples": examples | example_changes}
+
+
+def test_shipped_path_quality_config_compares_the_final_sets_of_the_final_report(
+    repo_root: Path,
+) -> None:
+    path = repo_root / "configs" / "analysis" / "path_quality.yaml"
+    config = load_config(path, PathQualityConfig)
+
+    assert config.report_run == "2026-12-11_1224_final_report"
+    assert config.sets == ("final_test", "ood_size_yaw", "ood_place")
+    assert config.percentile == 95.0
+    assert config.examples.passages == ("left", "right", "over", "under")
+    assert config.examples.levels[0] == ("rrt_connect", "il", "il_hybrid")
+    assert (config.examples.model, config.examples.planner_seed) == ("s0", 0)
+    assert (config.examples.ood_table, config.examples.ood_stage) == ("ood_size_yaw", "repair")
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"report_run": "runs/2026-12-11_1224_final_report"}, "run folder name"),
+        ({"report_run": ""}, "run folder name"),
+        ({"sets": []}, "sets must name a table"),
+        ({"sets": ["final_test", "final_test"]}, "sets must name a table"),
+        ({"percentile": 50}, "percentile must lie in"),
+        ({"percentile": 100}, "percentile must lie in"),
+        ({"examples": {"table": "ood_place"}}, "example scenes come from the sets"),
+        ({"examples": {"ood_table": "ood_place"}}, "example scenes come from the sets"),
+        ({"examples": {"passages": []}}, "passages must name a class"),
+        ({"examples": {"passages": ["left", "left"]}}, "passages must name a class"),
+        ({"examples": {"levels": []}}, "at least one level"),
+        ({"examples": {"levels": [[]]}}, "a level must name a method"),
+        ({"examples": {"levels": [["il", "il"]]}}, "a level must name a method"),
+        ({"examples": {"levels": [["prm"]]}}, "a level names methods among"),
+        ({"examples": {"planner_seed": -1}}, "planner_seed must not be negative"),
+        ({"examples": {"ood_stage": "sampling"}}, "ood_stage must be one of"),
+    ],
+)
+def test_invalid_path_quality_config_is_rejected(changes: dict, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        from_dict(PathQualityConfig, path_quality(**changes))

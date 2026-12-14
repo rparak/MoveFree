@@ -2,10 +2,10 @@
 
 ``RRTConnectPlannerConfig`` (``configs/planners/rrt_connect.yaml``): the RRT-Connect
 planner, the expert of the dataset and the classical baseline of the benchmark.
-``ILPlannerConfig`` (``configs/planners/il.yaml``): pure IL, the candidates of a
-trained model with their check (``docs/PROJECT.md``, "IL-Hybrid", steps 1 and 2).
-``ILHybridPlannerConfig`` (``configs/planners/il_hybrid.yaml``): IL-Hybrid, which
-adds the local repair and the fallback (steps 3 and 4).
+``ILPlannerConfig`` (``configs/planners/il.yaml``): MoveFree-IL, the candidates of a
+trained model with their check (``docs/SPEC.md``, "MoveFree-IL-Hybrid", steps 1 and 2).
+``ILHybridPlannerConfig`` (``configs/planners/il_hybrid.yaml``): MoveFree-IL-Hybrid,
+which adds the local repair and the fallback (steps 3 and 4).
 
 Units: angles in radians, time in seconds.
 """
@@ -81,7 +81,7 @@ class RRTConnectPlannerConfig:
 
 @dataclass(frozen=True)
 class ILPlannerConfig:
-    """Parameters of pure IL: the candidates of a trained model, checked shortest first.
+    """Parameters of MoveFree-IL: the candidates of a trained model, checked shortest first.
 
     Attributes:
         time_limit: Planning time limit per query of the benchmark [s].
@@ -93,7 +93,8 @@ class ILPlannerConfig:
             a deterministic model returns fewer.
         torch_threads: Number of threads of PyTorch, set for the whole process
             when the planner is built. One for every timed run, like the
-            collision checks (``docs/DECISIONS.md``, 2026-12-07).
+            collision checks
+            (``docs/decisions/0005-expert-pipeline-and-fair-comparison.md``).
     """
 
     time_limit: float
@@ -108,7 +109,7 @@ class ILPlannerConfig:
 
 @dataclass(frozen=True)
 class ILHybridPlannerConfig:
-    """Parameters of IL-Hybrid: pure IL, then a local repair, then a full fallback.
+    """Parameters of MoveFree-IL-Hybrid: MoveFree-IL, then a local repair, then a full fallback.
 
     Attributes:
         time_limit: Planning time limit per query of the benchmark [s]; the

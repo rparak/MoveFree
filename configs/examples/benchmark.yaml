@@ -1,0 +1,38 @@
+# A small benchmark for examples/benchmark.py: the three compared methods on the first
+# 20 scenes of the final test (configs/evaluation/final_test.yaml), with the released
+# model of MoveFree-IL and MoveFree-IL-Hybrid. Timings depend on the machine and on
+# what else runs on it.
+# Schema: movefree.config.EvaluationConfig. Paths are relative to configs/.
+# Run by: python examples/benchmark.py
+
+method: rrt_connect
+
+robot: robots/ur5e.yaml
+scenes: scenes/train.yaml
+first_scene_seed: 121000
+scene_count: 20
+
+collision: collision/checker.yaml
+
+planner: planners/rrt_connect.yaml
+postprocessing: planners/postprocessing.yaml
+
+planner_seed: 0
+
+# Planning times of the first queries are left out of the summary: they include
+# the start-up of the libraries.
+warmup_queries: 2
+
+goal_tolerance: 1.0e-9
+
+trajectory_check_time_step: 0.00037
+
+# The released CVAE model of training seed 0 (scripts/fetch_models.py --release
+# configs/release/v1.0.0.yaml --assets models); replace it by a training run of your own.
+models:
+  - {name: cvae, training_run: runs/2026-12-06_1632_final_cvae_s0_base_s0}
+
+settings:
+  - {name: rrt_connect, method: rrt_connect, planner: planners/rrt_connect.yaml}
+  - {name: il, method: il, planner: planners/il.yaml}
+  - {name: il_hybrid, method: il_hybrid, planner: planners/il_hybrid.yaml}

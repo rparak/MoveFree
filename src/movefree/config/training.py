@@ -34,14 +34,14 @@ class TrainingDataConfig:
 
     Attributes:
         dataset: Name of the folder of the dataset in the data directory, for
-            example ``2026-12-01_1514_development``.
+            example ``2026-12-06_0818_final``.
         train_split: Name of the split that the model is fitted to.
         validation_split: Name of the split that the model is validated on.
         waypoints: Number K of waypoints of a path. A model predicts the
             K - 2 inner ones; the first and the last are the start and the
             goal of its input.
         selection: Which paths of a scene are used. ``all``, the default of
-            both models since phase 3, step 6: every path. ``one_per_class``:
+            both models: every path. ``one_per_class``:
             one path per homotopy class, the one with the lowest planner
             seed. ``shortest_per_class``: one path per homotopy class, the
             shortest in joint space, on a tie the one with the lowest planner
@@ -306,7 +306,7 @@ class TrainingConfig:
                 f"the section cvae belongs to the model cvae and to no other: the model is "
                 f"{self.model!r} and the section is {'present' if self.cvae else 'missing'}"
             )
-        # Decided by the owner (docs/DECISIONS.md, 2026-12-05): a warm-up shorter than the
+        # docs/decisions/0001-imitation-learning-with-a-cvae.md: a warm-up shorter than the
         # training, so that the training goes on after it and the model is not just the
         # one of the last epoch, which always has a pass.
         if (

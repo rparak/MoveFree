@@ -16,7 +16,7 @@ import pytest
 from movefree.bench.homotopy import Passage
 from movefree.config import RenderConfig, RobotConfig, from_dict
 from movefree.scenes import Obstacle, Scene
-from movefree.viz import GhostOverlay, SceneRenderer, planned_path_overlay
+from movefree.viz import SceneRenderer, planned_path_overlay
 
 BOX = Obstacle(position=(0.8, 0.0, 0.5), size=(0.01, 0.2, 0.2), yaw=math.pi / 2)
 SCENE = Scene(q_start=(-0.5, 0.0, 0.0), q_goal=(0.5, 0.2, 0.0), obstacles=(BOX,))
@@ -80,7 +80,7 @@ def test_ghost_and_path_are_drawn_over_the_scene(
 ) -> None:
     # Thicker than the configured line, which is thinner than a pixel of this small image.
     overlay = dataclasses.replace(
-        planned_path_overlay(render, LINE, LINE, Passage.LEFT), radius=0.03, waypoint_radius=0.05
+        planned_path_overlay(render, LINE, "il_hybrid", Passage.LEFT), radius=0.03
     )
     with SceneRenderer(arm3, SCENE, render, fixtures_root) as renderer:
         plain = renderer.render(START)
@@ -90,7 +90,8 @@ def test_ghost_and_path_are_drawn_over_the_scene(
     # The ghost adds a see-through arm: it changes pixels, but only lightly tinted ones.
     ghost_pixels = difference(with_ghost, plain) > VISIBLE
     assert 0.002 < ghost_pixels.mean() < 0.2
-    # The path adds pixels in the one path colour, a pastel green, whatever its label.
+    # The path adds pixels in the colour of its method, the green of MoveFree-IL-Hybrid,
+    # whatever its label.
     path_pixels = difference(with_path, plain) > VISIBLE
     assert path_pixels.sum() > 50
     red, green, blue = (with_path[path_pixels][:, channel].mean() for channel in range(3))
@@ -112,13 +113,11 @@ def test_renderer_can_be_closed_and_used_again(
     renderer.close()
 
 
-@pytest.mark.parametrize("as_goal_ghost", [True, False], ids=["ghost", "more_ghosts"])
 @pytest.mark.parametrize("smoothed", [False, True], ids=["plain", "smoothed"])
 def test_edge_of_the_box_does_not_show_through_a_ghost_in_front_of_it(
     arm3: RobotConfig,
     render_config_data: Callable[[], dict],
     fixtures_root: Path,
-    as_goal_ghost: bool,
     smoothed: bool,
 ) -> None:
     # The ghost reaches past the box on the side of the camera, at the height of its
@@ -135,10 +134,7 @@ def test_edge_of_the_box_does_not_show_through_a_ghost_in_front_of_it(
             data["image"]["supersampling"] = 2
         config = from_dict(RenderConfig, data)
         with SceneRenderer(arm3, SCENE, config, fixtures_root) as renderer:
-            if as_goal_ghost:
-                return renderer.render(START), renderer.render(START, in_front)
-            other = GhostOverlay(configuration=in_front, color="#e6c86e", opacity=0.3)
-            return renderer.render(START), renderer.render(START, more_ghosts=[other])
+            return renderer.render(START), renderer.render(START, in_front)
 
     plain, with_ghost = images("#f3aaa1")
     plain_green, with_ghost_green = images("#00ff00")

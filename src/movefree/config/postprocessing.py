@@ -2,9 +2,9 @@
 
 Every compared method hands its geometric path to the same post-processing: a
 cubic spline that is rechecked for collisions, and a time parametrization
-within the velocity and acceleration limits of the robot (docs/PROJECT.md,
-expert pipeline, steps 4 and 5). Its parameters therefore have a config of
-their own, apart from those of any one planner.
+within the velocity and acceleration limits of the robot
+(docs/decisions/0005-expert-pipeline-and-fair-comparison.md). Its parameters
+therefore have a config of their own, apart from those of any one planner.
 
 Units: time in seconds.
 """

@@ -1,0 +1,34 @@
+# The quality of the paths and trajectories of the final runs, compared between the
+# methods from their stored paths: the duration of the trajectory, the arc length of
+# the tool center point and in joint space along the executed spline, and the number of
+# waypoints. Nothing is planned again; the runs are those of the tables of the report.
+# Schema: movefree.config.PathQualityConfig.
+# Run by: python scripts/analyze_path_quality.py --config configs/analysis/path_quality.yaml
+#   --name path_quality
+
+# The final report whose tables name the runs.
+report_run: 2026-12-11_1224_final_report
+# The final test and the two final out-of-distribution sets.
+sets: [final_test, ood_size_yaw, ood_place]
+# Reported next to the median.
+percentile: 95
+
+# The example scenes, also those of the animation of the README. One scene per
+# homotopy class from the final test, with model s0 and planner seed p0, among the
+# scenes that all three methods solved: the lowest seed at the first level that has
+# one. One scene of "OOD size and yaw": the lowest seed that RRT-Connect solved,
+# MoveFree-IL did not, and MoveFree-IL-Hybrid solved by repair.
+examples:
+  table: final_test
+  model: s0
+  planner_seed: 0
+  passages: [left, right, over, under]
+  # All three methods pass the box in the class; if no scene has that (it may not
+  # for "under"), RRT-Connect and MoveFree-IL-Hybrid; then RRT-Connect alone. In
+  # every level all three methods solved the scene.
+  levels:
+    - [rrt_connect, il, il_hybrid]
+    - [rrt_connect, il_hybrid]
+    - [rrt_connect]
+  ood_table: ood_size_yaw
+  ood_stage: repair

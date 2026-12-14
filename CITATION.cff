@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use MoveFree in your work, please cite it as below."
+type: software
+title: "MoveFree: imitation learning for collision-free motion planning in MuJoCo"
+abstract: >-
+  MoveFree plans collision-free motions of a UR5e robot arm in MuJoCo. A conditional
+  variational autoencoder trained on the paths of RRT-Connect proposes 16 candidate
+  paths in one pass; when none is collision-free, RRT-Connect repairs the colliding
+  stretches or plans the whole path.
+authors:
+  - family-names: Parak
+    given-names: Roman
+    email: roman.parak@outlook.com
+version: 1.0.0
+date-released: "2026-12-14"
+license: Apache-2.0
+repository-code: "https://github.com/rparak/MoveFree"
+url: "https://github.com/rparak/MoveFree"
+keywords:
+  - robotics
+  - motion planning
+  - imitation learning
+  - MuJoCo
+  - UR5e

@@ -1,7 +1,7 @@
 """The RRT-Connect planner behind the interface that all compared methods share.
 
 ``plan(q_start, q_goal, scene, time_budget, seed=...)`` runs the expert
-pipeline of docs/PROJECT.md in one of two modes:
+pipeline of docs/SPEC.md, "Expert pipeline and dataset", in one of two modes:
 
 * **dataset mode** (no post-processing config): the RRT-Connect search, then
   shortcut and prune (steps 2 and 3). The result is a geometric path;
@@ -85,7 +85,7 @@ class PlanResult:
         postprocessing: Outcome of the post-processing, with the spline and
             the use of the limits; ``None`` in dataset mode and without a path.
         details: Measurements of the query that belong to one method, by
-            name, as plain values; empty for RRT-Connect and pure IL. IL-Hybrid
+            name, as plain values; empty for RRT-Connect and MoveFree-IL. MoveFree-IL-Hybrid
             reports how it came to its path here.
         clock_cut: Whether the clock may have changed the outcome of the
             query: true whenever the time budget of a search, a shortcut, a

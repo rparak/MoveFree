@@ -3,7 +3,7 @@
 A benchmark run measures one method on one set of scenes: the scenes of a
 scene config with a range of scene seeds, one query per scene. Every method is
 measured on the same sets with the same configs, so their runs can be compared
-(docs/PROJECT.md, "Evaluation").
+(docs/SPEC.md, "Evaluation protocol").
 
 An evaluation config may also name planner settings and trained models. A run
 then measures one setting, with one model for a learned method, in place of
@@ -21,12 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 METHODS = ("rrt_connect", "il", "il_hybrid")
-"""The methods that can be measured: RRT-Connect, pure IL and IL-Hybrid."""
+"""The methods that can be measured: RRT-Connect, MoveFree-IL and MoveFree-IL-Hybrid."""
 
 LEARNED_METHODS = ("il", "il_hybrid")
 """The methods that plan with a trained model."""
 
-# The names of the methods for readers (owner, docs/DECISIONS.md, 2026-12-11); the
+# The names of the methods for readers (docs/decisions/0002-compared-methods.md); the
 # learned methods are named with the kind of their model. The keys above stay in code,
 # configs and runs.
 _DISPLAY_NAMES = {
@@ -77,7 +77,7 @@ class PlannerSetting:
         planner: Config of the planner of the method, relative to ``configs/``.
         candidates: N of a learned method in place of that of its planner
             config; ``None`` keeps it.
-        repair_budget: Repair budget of IL-Hybrid in place of that of its
+        repair_budget: Repair budget of MoveFree-IL-Hybrid in place of that of its
             planner config [s]; ``None`` keeps it.
         planner_seed: Seed of every query in place of that of the evaluation
             config; ``None`` keeps it. It lets one config hold several
@@ -104,7 +104,9 @@ class PlannerSetting:
             raise ValueError(f"setting {self.name}: candidates must be at least 1")
         if self.repair_budget is not None:
             if self.method != "il_hybrid":
-                raise ValueError(f"setting {self.name}: only IL-Hybrid has a repair budget")
+                raise ValueError(
+                    f"setting {self.name}: only MoveFree-IL-Hybrid has a repair budget"
+                )
             if not (math.isfinite(self.repair_budget) and self.repair_budget > 0.0):
                 raise ValueError(f"setting {self.name}: repair_budget must be positive")
         if self.planner_seed is not None and self.planner_seed < 0:

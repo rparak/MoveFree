@@ -1,0 +1,41 @@
+# A small MoveFree-IL (MSE) model for examples/train_model.py --model mse, trained on a
+# dataset of examples/make_dataset.py in a few seconds. The keys are those of
+# configs/training/mse.yaml, which explains each of them; only the sizes and the
+# schedule are smaller.
+# Schema: movefree.config.TrainingConfig. Paths are relative to configs/.
+# Run by: python examples/train_model.py --model mse, which names the dataset.
+
+model: mse
+
+robot: robots/ur5e.yaml
+collision: collision/checker.yaml
+
+data:
+  # Replaced by the dataset that the example trains on.
+  dataset: example
+  train_split: train
+  validation_split: validation
+  waypoints: 16
+  selection: all
+  planner_seeds: 2
+  train_scene_fraction: 1.0
+  target: absolute
+  hide_obstacles: false
+  encoding: base
+  tool_frame_min_horizontal_distance: 0.01
+
+seed: 0
+device: cpu
+
+network:
+  hidden_sizes: [128, 128]
+
+optimization:
+  learning_rate: 1.0e-3
+  batch_size: 16
+  epochs: 60
+
+validation:
+  samples: 8
+  every_epochs: 5
+  selection_start: after_warmup

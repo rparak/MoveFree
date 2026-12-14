@@ -22,7 +22,7 @@ def resample_path(path: np.ndarray, count: int) -> np.ndarray:
 
     Placing the waypoints at equal distances along the whole path instead
     would cut its corners. For paths that were shortened until they pass
-    their obstacle closely, most such paths collide (docs/DECISIONS.md).
+    their obstacle closely, most such paths collide.
 
     Args:
         path: Waypoints of shape ``(n, dof)`` with ``n >= 1`` [rad], joined by

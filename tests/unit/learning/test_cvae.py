@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import itertools
 import math
 from pathlib import Path
 
@@ -12,11 +11,9 @@ import pytest
 import torch
 
 from movefree.config import (
-    CollisionConfig,
     CvaeConfig,
     NetworkConfig,
     OptimizationConfig,
-    RobotConfig,
     TrainingConfig,
     TrainingDataConfig,
     ValidationConfig,
@@ -27,30 +24,24 @@ from movefree.learning import (
     CheckpointError,
     CvaeModel,
     EpochRecord,
-    ExpertPaths,
     MseModel,
     Normalization,
     PathNetwork,
-    PosteriorMeans,
     PosteriorNetwork,
     SceneOutcome,
     TensorSplit,
     TrainingData,
     TrainingResult,
     ValidationReport,
-    Validator,
     build_cvae_model,
     build_model,
     build_mse_model,
     kl_weight,
     load_checkpoint,
-    path_distances,
     paths_from_outputs,
     save_checkpoint,
     selectable,
     stream_seed,
-    summarize_kl,
-    summarize_sample_spread,
     train,
 )
 from movefree.scenes import encoding_size
@@ -66,7 +57,6 @@ CVAE = CvaeConfig(
 )
 OPTIMIZATION = OptimizationConfig(learning_rate=1e-3, batch_size=8, epochs=12)
 VALIDATION = ValidationConfig(samples=3, every_epochs=6)
-EVALUATION = CollisionConfig(max_joint_step=0.01, safety_margin=0.01, clearance_cutoff=1.0)
 UNSOLVED = ValidationReport(
     requested_samples=1,
     scenes=(SceneOutcome(0, (False,), ("left",), ("left",), (), None, None),),
@@ -509,202 +499,6 @@ def test_stored_cvae_gives_the_same_samples_without_the_dataset(
         load_checkpoint(tmp_path / "broken.pt", CPU)
 
 
-def test_kl_by_dimension_tells_a_used_dimension_from_one_at_the_prior(
-    arm3_training_data: TrainingData,
-) -> None:
-    model = new_model(arm3_training_data)
-    fit(model, arm3_training_data)
-    paths = arm3_training_data.train.paths
-
-    summary = summarize_kl(model, paths)
-
-    split = arm3_training_data.train
-    with torch.no_grad():
-        expected = model.kl_per_dimension(split.inputs, split.targets).mean(dim=0)
-    assert summary["paths"] == len(paths.targets)
-    assert summary["per_dimension_nats"] == pytest.approx(expected.tolist(), rel=1e-5)
-    assert summary["total_nats"] == pytest.approx(expected.sum().item(), rel=1e-5)
-    assert summary["largest_share"] == pytest.approx(
-        expected.max().item() / expected.sum().item(), rel=1e-5
-    )
-    assert not model.training
-    # A dimension whose posterior is the prior for every path has no divergence: the rows
-    # of the last layer that give its mean and its log variance are zero.
-    with torch.no_grad():
-        for row in (0, LATENT):
-            model.encoder.layers[-1].weight[row].zero_()
-            model.encoder.layers[-1].bias[row].zero_()
-    silenced = summarize_kl(model, paths)
-    assert silenced["per_dimension_nats"][0] == 0.0
-    assert silenced["per_dimension_nats"][1:] == pytest.approx(
-        summary["per_dimension_nats"][1:], rel=1e-5
-    )
-    # All of them at the prior: collapsed, and no share to name.
-    with torch.no_grad():
-        model.encoder.layers[-1].weight.zero_()
-        model.encoder.layers[-1].bias.zero_()
-    collapsed = summarize_kl(model, paths)
-    assert collapsed["total_nats"] == 0.0 and collapsed["largest_share"] is None
-
-
-class Spread:
-    """A model whose samples are a stored path of the scene, pushed apart by ``step``."""
-
-    def __init__(self, data: TrainingData, step: float) -> None:
-        self.paths = data.train.paths
-        self.step = step
-
-    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
-        row = int(np.flatnonzero((self.paths.inputs == x).all(axis=1))[0])
-        samples = np.repeat(self.paths.targets[row][None], n, axis=0)
-        # Sample i has its inner waypoints shifted by i steps in the first joint.
-        samples[:, 1:-1, 0] += self.step * np.arange(n)[:, None]
-        return samples
-
-
-def test_spread_of_the_samples_of_a_scene_stands_next_to_that_of_the_expert(
-    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
-) -> None:
-    paths = arm3_training_data.train.paths
-    expert = ExpertPaths(
-        inputs=paths.inputs,
-        passages=paths.passages,
-        scene_seeds=paths.scene_seeds,
-        planner_seeds=paths.planner_seeds,
-        lengths=np.ones(len(paths.scene_seeds)),
-        dataset_version=paths.dataset_version,
-    )
-    validator = Validator(expert, arm3, EVALUATION, fixtures_root, samples=3, seed=0)
-    model = Spread(arm3_training_data, step=0.01)
-    report = validator(model)
-
-    summary = summarize_sample_spread(validator, model, report, paths)
-
-    scenes = len(validator.scene_seeds)
-    assert (summary["scenes"], summary["scenes_with_one_path"]) == (scenes, 0)
-    # Three samples 0.01 rad apart in one joint: pairs at 0.01, 0.02 and 0.01, mean 0.04 / 3,
-    # and the same in joint space, in every scene.
-    for name in ("mean_largest_joint_difference_rad", "mean_largest_waypoint_distance_rad"):
-        of_samples = summary[name]["samples"]
-        assert of_samples["min"] == pytest.approx(0.04 / 3.0)
-        assert of_samples["max"] == pytest.approx(0.04 / 3.0)
-    # The expert by hand, scene by scene: the mean over the pairs of its stored paths.
-    means, ratios = [], []
-    for seed in validator.scene_seeds:
-        stored = paths.targets[paths.scene_seeds == seed]
-        pairs = list(itertools.combinations(range(len(stored)), 2))
-        if pairs:
-            means.append(np.mean([path_distances(stored[a], stored[b])[0] for a, b in pairs]))
-            ratios.append(0.04 / 3.0 / means[-1])
-    of_expert = summary["mean_largest_joint_difference_rad"]
-    assert of_expert["expert"]["median"] == pytest.approx(np.median(means))
-    assert of_expert["ratio_of_samples_to_expert"]["median"] == pytest.approx(np.median(ratios))
-    # The classes: those of the samples as the pass labels them, those of the expert.
-    by_scene = [len(set(outcome.sample_classes)) for outcome in report.scenes]
-    assert summary["mean_sample_classes"] == pytest.approx(np.mean(by_scene))
-    assert sum(summary["sample_classes_per_scene"].values()) == scenes
-    assert summary["mean_expert_classes"] == pytest.approx(
-        np.mean([len(outcome.expert_classes) for outcome in report.scenes])
-    )
-    assert summary["scenes_left_out"] == 0
-    # The classes among the successful samples are those of free paths, as the expert's are.
-    successful = [
-        len({name for name, ok in zip(o.sample_classes, o.sample_success, strict=True) if ok})
-        for o in report.scenes
-    ]
-    assert summary["mean_successful_sample_classes"] == pytest.approx(np.mean(successful))
-    assert sum(summary["successful_sample_classes_per_scene"].values()) == scenes
-    # A model that returns the same path every time: every scene has one path only.
-    same = Spread(arm3_training_data, step=0.0)
-    collapsed = summarize_sample_spread(validator, same, validator(same), paths)
-    assert collapsed["scenes_with_one_path"] == scenes
-    assert collapsed["mean_largest_joint_difference_rad"]["samples"]["max"] == 0.0
-    # One sample per scene: no spread to measure.
-    single = Validator(expert, arm3, EVALUATION, fixtures_root, samples=1, seed=0)
-    alone = summarize_sample_spread(single, same, single(same), paths)
-    assert alone["scenes"] == 0
-    assert alone["mean_largest_joint_difference_rad"]["samples"] is None
-
-
-class Broken(Spread):
-    """Samples with a value that is not a number in the scenes of ``seeds``."""
-
-    def __init__(self, data: TrainingData, seeds: tuple[int, ...]) -> None:
-        super().__init__(data, step=0.01)
-        self.seeds = seeds
-
-    def sample(self, x: np.ndarray, n: int, seed: int) -> np.ndarray:
-        samples = super().sample(x, n, seed)
-        row = int(np.flatnonzero((self.paths.inputs == x).all(axis=1))[0])
-        if int(self.paths.scene_seeds[row]) in self.seeds:
-            samples[0, 2, 0] = np.nan
-        return samples
-
-
-def test_spread_leaves_out_what_cannot_be_measured_and_says_so(
-    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
-) -> None:
-    paths = arm3_training_data.train.paths
-    expert = ExpertPaths(
-        inputs=paths.inputs,
-        passages=paths.passages,
-        scene_seeds=paths.scene_seeds,
-        planner_seeds=paths.planner_seeds,
-        lengths=np.ones(len(paths.scene_seeds)),
-        dataset_version=paths.dataset_version,
-    )
-    validator = Validator(expert, arm3, EVALUATION, fixtures_root, samples=3, seed=0)
-    first, second, third = validator.scene_seeds[:3]
-    scenes = len(validator.scene_seeds)
-    # Scene one: a sample that is not finite. It is left out of the spread and counted,
-    # and its sample without a label is no class of its own.
-    model = Broken(arm3_training_data, seeds=(first,))
-    report = validator(model)
-    # Scene two: one stored expert path only. Scene three: its expert paths all the same.
-    in_second = np.flatnonzero(paths.scene_seeds == second)
-    in_third = np.flatnonzero(paths.scene_seeds == third)
-    keep = np.ones(len(paths.scene_seeds), dtype=bool)
-    keep[in_second[1:]] = False
-    targets = paths.targets.copy()
-    targets[in_third] = targets[in_third[0]]
-    stored = dataclasses.replace(
-        paths,
-        inputs=paths.inputs[keep],
-        targets=targets[keep],
-        passages=paths.passages[keep],
-        scene_seeds=paths.scene_seeds[keep],
-        planner_seeds=paths.planner_seeds[keep],
-    )
-
-    summary = summarize_sample_spread(validator, model, report, stored)
-
-    assert (summary["scenes"], summary["scenes_left_out"]) == (scenes - 1, 1)
-    distances = summary["mean_largest_joint_difference_rad"]
-    # The expert has a spread in every measured scene but the one with a single path, and
-    # a ratio in every one of those but the one whose paths are all the same.
-    assert distances["expert"]["min"] == 0.0
-    assert distances["ratio_of_samples_to_expert"]["max"] < math.inf
-    measured = [seed for seed in validator.scene_seeds if seed != first]
-    with_expert = [seed for seed in measured if seed != second]
-    expected = []
-    for seed in with_expert:
-        of_scene = stored.targets[stored.scene_seeds == seed]
-        pairs = itertools.combinations(range(len(of_scene)), 2)
-        expected.append(np.mean([path_distances(of_scene[a], of_scene[b])[0] for a, b in pairs]))
-    assert distances["expert"]["median"] == pytest.approx(np.median(expected))
-    ratios = [0.04 / 3.0 / value for value in expected if value > 0.0]
-    assert len(ratios) == len(expected) - 1
-    assert distances["ratio_of_samples_to_expert"]["median"] == pytest.approx(np.median(ratios))
-    # The scene with the broken sample: its two labelled samples count, the third does not.
-    broken = next(outcome for outcome in report.scenes if outcome.scene_seed == first)
-    assert broken.sample_classes[0] == "not_labelled"
-    by_scene = [
-        len({name for name in outcome.sample_classes if name != "not_labelled"})
-        for outcome in report.scenes
-    ]
-    assert summary["mean_sample_classes"] == pytest.approx(np.mean(by_scene))
-
-
 def test_model_and_its_kl_weight_must_belong_together(arm3_training_data: TrainingData) -> None:
     baseline = build_mse_model(NETWORK, WAYPOINTS, arm3_training_data.normalization, 0, CPU)
     cvae = new_model(arm3_training_data)
@@ -786,43 +580,6 @@ def test_paths_are_decoded_from_the_mean_of_their_posterior(
         model.reconstruct(x[:-1], paths.targets[rows])
 
 
-def test_decoder_at_the_posterior_mean_is_validated_like_a_model(
-    arm3_training_data: TrainingData, arm3: RobotConfig, fixtures_root: Path
-) -> None:
-    model = new_model(arm3_training_data)
-    fit(model, arm3_training_data)
-    paths = arm3_training_data.train.paths
-    expert = ExpertPaths(
-        inputs=paths.inputs,
-        passages=paths.passages,
-        scene_seeds=paths.scene_seeds,
-        planner_seeds=paths.planner_seeds,
-        lengths=np.ones(len(paths.scene_seeds)),
-        dataset_version=paths.dataset_version,
-    )
-    validator = Validator(expert, arm3, EVALUATION, fixtures_root, samples=8, seed=0)
-    sampler = PosteriorMeans(model, paths)
-
-    report = validator(sampler)
-
-    # One path per expert path of the scene, each the reconstruction of that path, whatever
-    # the seed; of more expert paths than are asked for, the first ones.
-    for outcome in report.scenes:
-        rows = np.flatnonzero(paths.scene_seeds == outcome.scene_seed)
-        x = paths.inputs[rows[0]]
-        assert len(outcome.sample_success) == len(rows)
-        expected = model.reconstruct(x, paths.targets[rows])
-        assert np.array_equal(sampler.sample(x, 8, seed=1), expected)
-        assert np.array_equal(sampler.sample(x, 8, seed=2), expected)
-        # The same path from a smaller batch, up to the rounding of float32.
-        assert np.allclose(sampler.sample(x, 1, seed=0), expected[:1], atol=1e-5)
-    # A scene that the paths do not hold has no reconstruction.
-    unknown = paths.inputs[0].copy()
-    unknown[0] += 0.5
-    assert sampler.sample(unknown, 8, seed=0).shape == (0, WAYPOINTS, DOF)
-    assert 0.0 <= report.per_sample_success <= report.any_of_n_success <= 1.0
-
-
 def test_models_of_offsets_train_sample_and_come_back_from_a_checkpoint(
     arm3_training_data: TrainingData, tmp_path: Path
 ) -> None:
@@ -895,12 +652,6 @@ def test_models_of_offsets_train_sample_and_come_back_from_a_checkpoint(
                 normalization.normalize_joints(paths.targets[rows][:, 1:-1]), dtype=torch.float32
             )
             assert not torch.allclose(as_angles, offsets, atol=1e-3)
-            # The divergence is that of the training tensors, which hold offsets.
-            with torch.no_grad():
-                expected = model.kl_per_dimension(data.train.inputs, data.train.targets)
-            assert summarize_kl(model, paths)["total_nats"] == pytest.approx(
-                expected.sum(dim=1).mean().item(), rel=1e-5
-            )
     # A model of joint angles has no such statistics in its file, as before.
     plain = build_mse_model(NETWORK, WAYPOINTS, arm3_training_data.normalization, 0, CPU)
     save_checkpoint(tmp_path / "absolute.pt", plain, **STORED)

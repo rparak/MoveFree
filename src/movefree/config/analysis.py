@@ -7,14 +7,22 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from pathlib import Path
 
-from movefree.config.training import NAME, Device
+from movefree.config.evaluation import METHODS
+from movefree.config.training import Device
+
+HYBRID_STAGES = ("check", "repair", "fallback")
+"""The stages at which MoveFree-IL-Hybrid ends a query: a candidate passed the
+check, a candidate was repaired, or full RRT-Connect found the path."""
+
+# The percentiles of the median and of the largest value.
+_MEDIAN = 50.0
+_ALL = 100.0
 
 
 @dataclass(frozen=True)
 class ModelAnalysisConfig:
-    """How the paths of a stored model are analyzed.
+    """How the paths of a stored model are reported.
 
     Attributes:
         confidence_level: Level of the Wilson interval that is reported with
@@ -25,20 +33,10 @@ class ModelAnalysisConfig:
             below the first edge, between two neighbouring edges, and from
             the last edge up to the safety margin of the checker, which the
             last edge must stay below.
-        candidate_counts: The numbers N of candidate paths per scene for
-            which the any-of-N success rate of a model with several paths per
-            scene is reported, with the time of their check; ascending, at
-            least 1. The model is asked once for the largest number of paths.
-        training_scenes: Largest number of scenes that a model was trained on
-            for which its rates on training scenes are measured: those with
-            the lowest seeds, which models trained on nested shares of a
-            split have in common. At least 1.
     """
 
     confidence_level: float
     clearance_edges: tuple[float, ...]
-    candidate_counts: tuple[int, ...]
-    training_scenes: int
 
     def __post_init__(self) -> None:
         if not 0.0 < self.confidence_level < 1.0:
@@ -48,108 +46,11 @@ class ModelAnalysisConfig:
             raise ValueError(f"clearance_edges must list at least one finite edge, got {edges}")
         if any(low >= high for low, high in zip(edges[:-1], edges[1:], strict=True)):
             raise ValueError(f"clearance_edges must ascend, got {list(edges)}")
-        counts = self.candidate_counts
-        if (
-            not counts
-            or counts[0] < 1
-            or any(low >= high for low, high in zip(counts[:-1], counts[1:], strict=True))
-        ):
-            raise ValueError(
-                f"candidate_counts must list ascending numbers of at least 1, got {list(counts)}"
-            )
-        if self.training_scenes < 1:
-            raise ValueError(f"training_scenes must be at least 1, got {self.training_scenes}")
-
-
-# A target has a start and a goal.
-_MIN_WAYPOINTS = 2
-
-
-@dataclass(frozen=True)
-class ClassSpreadConfig:
-    """A measurement of what the mean of two expert paths of one scene is worth.
-
-    Every pair of stored paths of a scene is averaged waypoint by waypoint and
-    the mean path is judged, apart for the pairs within one homotopy class
-    and for those across classes.
-
-    Attributes:
-        robot: Robot config, as a path relative to ``configs/``.
-        collision: Collision checker config of the evaluation, relative to
-            ``configs/``; the mean paths are judged with it.
-        analysis: Model analysis config, relative to ``configs/``: the level
-            of the intervals and the bins of the failures are taken from it.
-        dataset: Name of the folder of the dataset in the data directory.
-        splits: Names of the splits that are measured, each reported apart;
-            at least one, and none twice.
-        waypoints: Number K of waypoints of the targets that are averaged.
-    """
-
-    robot: Path
-    collision: Path
-    analysis: Path
-    dataset: str
-    splits: tuple[str, ...]
-    waypoints: int
-
-    def __post_init__(self) -> None:
-        for field, value in (
-            ("dataset", self.dataset),
-            *(("splits", name) for name in self.splits),
-        ):
-            if not NAME.fullmatch(value):
-                raise ValueError(
-                    f"{field} must hold names of letters, digits, underscores and hyphens, "
-                    f"got {value!r}"
-                )
-        if not self.splits or len(set(self.splits)) != len(self.splits):
-            raise ValueError(
-                f"splits must name at least one split and none twice, got {list(self.splits)}"
-            )
-        if self.waypoints < _MIN_WAYPOINTS:
-            raise ValueError(f"waypoints must be at least {_MIN_WAYPOINTS}, got {self.waypoints}")
-
-
-@dataclass(frozen=True)
-class OverfitCheckConfig:
-    """A check that the way from the dataset to the judge is sound: learn a few scenes by heart.
-
-    A model is trained on a few training scenes without any selection and is
-    then validated on the same scenes. It must pass there; if it does not, the
-    fault is between the dataset and the judge, not in the model.
-
-    Attributes:
-        training: Training config of the model, as a path relative to
-            ``configs/``: its dataset, number of waypoints, path selection,
-            network, learning rate, batch size and seed are used.
-        analysis: Model analysis config, relative to ``configs/``: the level
-            of the intervals and the bins of the failures are taken from it.
-        scenes: Number of training scenes that are learned, those with the
-            lowest seeds among the scenes that qualify.
-        expert_classes: A scene qualifies if the expert found exactly this
-            many homotopy classes in it among all its stored paths.
-        epochs: Number of epochs, enough for the training loss to stop falling.
-        validation_every_epochs: A validation pass on the learned scenes runs
-            after every this many epochs and after the last one, to show
-            when the paths start to pass.
-    """
-
-    training: Path
-    analysis: Path
-    scenes: int
-    expert_classes: int
-    epochs: int
-    validation_every_epochs: int
-
-    def __post_init__(self) -> None:
-        for field in ("scenes", "expert_classes", "epochs", "validation_every_epochs"):
-            if getattr(self, field) < 1:
-                raise ValueError(f"{field} must be at least 1, got {getattr(self, field)}")
 
 
 @dataclass(frozen=True)
 class InferenceTimingConfig:
-    """The timing of the inference of a model on the CPU and on a GPU (``docs/PROJECT.md``).
+    """The timing of the inference of a model on the CPU and on a GPU (``docs/SPEC.md``).
 
     The model is asked for its candidates of every scene of an evaluation
     config once per device; the time of each call is measured. It is the time
@@ -178,3 +79,83 @@ class InferenceTimingConfig:
             raise ValueError(f"the first device must be cpu, got {list(self.devices)}")
         if self.cpu_threads < 1:
             raise ValueError(f"cpu_threads must be at least 1, got {self.cpu_threads}")
+
+
+@dataclass(frozen=True)
+class ExampleScenesConfig:
+    """The rule that chooses the example scenes of the methods, from stored runs.
+
+    For every homotopy class, the scene is chosen among the scenes of ``table``
+    that all three methods solved, with the model ``model`` and the planner
+    seed ``planner_seed``: the first level of ``levels`` whose methods all
+    pass the box in the class in some scene, and of those scenes the one with
+    the lowest seed. One more scene comes from ``ood_table``: the lowest seed
+    that RRT-Connect solved, MoveFree-IL did not, and MoveFree-IL-Hybrid
+    solved at the stage ``ood_stage``.
+
+    Attributes:
+        table: The table of the report of the class scenes.
+        model: The model of the learned methods.
+        planner_seed: The planner seed of RRT-Connect.
+        passages: The homotopy classes, one scene each, in order.
+        levels: The levels of the rule in order: for each, the methods that
+            must pass the box in the class.
+        ood_table: The table of the report of the out-of-distribution scene.
+        ood_stage: The stage at which MoveFree-IL-Hybrid solved that scene.
+    """
+
+    table: str
+    model: str
+    planner_seed: int
+    passages: tuple[str, ...]
+    levels: tuple[tuple[str, ...], ...]
+    ood_table: str
+    ood_stage: str
+
+    def __post_init__(self) -> None:
+        if not self.passages or len(set(self.passages)) != len(self.passages):
+            raise ValueError(f"passages must name a class and none twice, got {self.passages}")
+        if not self.levels:
+            raise ValueError("levels must list at least one level")
+        for methods in self.levels:
+            if not methods or len(set(methods)) != len(methods):
+                raise ValueError(f"a level must name a method and none twice, got {methods}")
+            unknown = [method for method in methods if method not in METHODS]
+            if unknown:
+                raise ValueError(f"a level names methods among {METHODS}, got {unknown}")
+        if self.planner_seed < 0:
+            raise ValueError(f"planner_seed must not be negative, got {self.planner_seed}")
+        if self.ood_stage not in HYBRID_STAGES:
+            raise ValueError(f"ood_stage must be one of {HYBRID_STAGES}, got {self.ood_stage!r}")
+
+
+@dataclass(frozen=True)
+class PathQualityConfig:
+    """The comparison of the quality of the paths of the methods, from stored runs.
+
+    Every number comes from the paths and trajectories that the runs of a
+    final report stored; nothing is planned again.
+
+    Attributes:
+        report_run: Run folder of ``scripts/report_final.py`` whose tables
+            name the runs, under the folder of all runs.
+        sets: The tables of the report that are compared, each a scene set.
+        percentile: The high percentile reported next to the median, in (50, 100).
+        examples: The rule of the example scenes.
+    """
+
+    report_run: str
+    sets: tuple[str, ...]
+    percentile: float
+    examples: ExampleScenesConfig
+
+    def __post_init__(self) -> None:
+        if not self.report_run or "/" in self.report_run:
+            raise ValueError(f"report_run must be a run folder name, got {self.report_run!r}")
+        if not self.sets or len(set(self.sets)) != len(self.sets):
+            raise ValueError(f"sets must name a table and none twice, got {self.sets}")
+        if not _MEDIAN < self.percentile < _ALL:
+            raise ValueError(f"percentile must lie in (50, 100), got {self.percentile}")
+        for name in (self.examples.table, self.examples.ood_table):
+            if name not in self.sets:
+                raise ValueError(f"the example scenes come from the sets {self.sets}, not {name}")

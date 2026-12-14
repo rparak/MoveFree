@@ -14,7 +14,7 @@ venv/
 .coverage
 htmlcov/
 
-# Downloaded and generated artifacts (see docs/PROJECT_STRUCTURE.md)
+# Downloaded and generated artifacts (see CONTRIBUTING.md)
 third_party/
 data/
 runs/
@@ -27,6 +27,6 @@ MUJOCO_LOG.TXT
 .idea/
 .vscode/
 
-# Claude Code local settings and the worktrees of its agents
-.claude/settings.local.json
-.claude/worktrees/
+# Local settings and private rules of coding agents
+.claude/
+CLAUDE.local.md

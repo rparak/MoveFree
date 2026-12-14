@@ -2,15 +2,15 @@
 # generalization test. Schema: movefree.config.SceneConfig. Units: m, rad.
 # The in-distribution scenes of train.yaml, value for value, with the box placed
 # nearer to the start or to the goal than in training. It measures the
-# generalization in the place of the box on its own (owner, docs/DECISIONS.md,
-# 2026-12-04). The place survey of phase 3, step 7 measured these places
+# generalization in the place of the box on its own
+# (docs/decisions/0003-scene-generation.md). A place survey measured these places
 # (runs/2026-12-04_1310_survey_place_0p1_0p2 and
 # runs/2026-12-04_1318_survey_place_0p8_0p9): every scene solved, but over 60 %
 # of the pairs that get a box are given up there and the kept boxes are smaller.
 
 obstacle:
   # A plate: extent along the direction it faces, across it, and vertically. Sizes of
-  # the earlier in-distribution plates; the box may float.
+  # the in-distribution plates; the box may float.
   thickness: [{min: 0.02, max: 0.10}]
   width: [{min: 0.20, max: 0.50}]
   height: [{min: 0.20, max: 0.50}]

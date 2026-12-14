@@ -1,0 +1,42 @@
+# The final MSE baseline, training seed 2.
+# The resolved training config of the stored run
+#   2026-12-06_1941_final_mse_s2_base_s2;
+# tests/integration/test_final_training_configs.py checks that they match.
+# data.dataset is the folder of the final dataset (configs/datasets/final.yaml);
+# --dataset names another folder of the same dataset.
+# Schema: movefree.config.TrainingConfig. Paths are relative to configs/.
+# Run by: python scripts/train.py --config configs/training/final/mse_s2.yaml
+#   --name final_mse_s2 [--dataset <folder>]
+
+model: mse
+robot: robots/ur5e.yaml
+collision: collision/checker.yaml
+data:
+  dataset: 2026-12-06_0818_final
+  train_split: train
+  validation_split: validation
+  waypoints: 16
+  selection: all
+  train_scene_fraction: 1.0
+  target: absolute
+  hide_obstacles: false
+  encoding: base
+  tool_frame_min_horizontal_distance: 0.01
+  planner_seeds: 20
+seed: 2
+device: cpu
+network:
+  hidden_sizes:
+  - 512
+  - 512
+  - 512
+optimization:
+  learning_rate: 0.001
+  batch_size: 128
+  epochs: 300
+validation:
+  samples: 8
+  every_epochs: 12
+  scenes: 300
+  selection_start: after_warmup
+cvae: null

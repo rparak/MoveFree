@@ -1,5 +1,5 @@
 # Post-processing of a geometric path, the same for every compared method
-# (docs/PROJECT.md, expert pipeline, steps 4 and 5): a cubic spline with a
+# (docs/decisions/0005-expert-pipeline-and-fair-comparison.md): a cubic spline with a
 # collision recheck, then a time parametrization with TOPP-RA.
 # Schema: movefree.config.PostProcessingConfig. Units: s.
 
@@ -26,13 +26,13 @@ time_parametrization:
   gridpoints: 400
   # TOPP-RA plans for this much less than the velocity and acceleration limits
   # of the robot config. Between two gridpoints a trajectory needs more than at
-  # them: on 240 shortened UR5e paths, which have few waypoints (throwaway
-  # measurement), at most 0.1 % more acceleration with the knots as gridpoints,
+  # them: on 240 shortened UR5e paths, which have few waypoints (a
+  # measurement not stored as a run), at most 0.1 % more acceleration with the knots as gridpoints,
   # and up to 2.6 % more without them. The reserve covers that with room to
   # spare; each percent of it makes a trajectory about half a percent longer.
   # It does not cover every path: paths of 40 waypoints with a jitter of 2 mrad
-  # needed up to 2.9 % more than the limit on the UR5e limits (throwaway
-  # measurement of a review), and such a trajectory is slowed down.
+  # needed up to 2.9 % more than the limit on the UR5e limits (a
+  # measurement not stored as a run), and such a trajectory is slowed down.
   limit_margin: 0.02
   # Every timed trajectory is sampled at this time step and checked against the
   # full limits of the robot config. One that exceeds a limit is slowed down as

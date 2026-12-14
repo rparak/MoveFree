@@ -1,10 +1,10 @@
 """The post-processing that every compared method applies to its geometric path.
 
 A path of straight joint-space segments becomes a timed trajectory in two
-steps (docs/PROJECT.md, expert pipeline, steps 4 and 5): a cubic spline that
-the shared collision checker accepts, and a time parametrization within the
-velocity and acceleration limits of the robot. RRT-Connect, IL and IL-Hybrid
-call the same function, so their trajectories can be compared.
+steps (docs/SPEC.md, "Expert pipeline and dataset", steps 4 and 5): a cubic
+spline that the shared collision checker accepts, and a time parametrization
+within the velocity and acceleration limits of the robot. RRT-Connect,
+MoveFree-IL and MoveFree-IL-Hybrid call the same function, so their trajectories can be compared.
 
 If a step fails, the outcome says which one and holds no trajectory. The
 geometric path is not changed by any of this: it stays the collision-free

@@ -11,7 +11,10 @@ import math
 from dataclasses import dataclass
 
 MAX_OBSTACLES = 3
-"""Number of obstacle slots of the scene encoding (docs/DECISIONS.md)."""
+"""Number of obstacle slots of the scene encoding.
+
+See docs/decisions/0006-homotopy-classes-and-scene-encoding.md.
+"""
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to MoveFree are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-14
+
+The first release. MoveFree was developed from 2026-11-27 in six phases; the last five were merged into `main` through pull requests. The merge of the last phase, `17a6776`, is the last development state; the git history up to it holds the full record, and every stored run names the commit it was made from.
+
+### Added
+
+- **Scenes and collision checking** (phase 1): the UR5e from MuJoCo Menagerie with pinned joint and acceleration limits; a scene generator that places one box on the direct motion from start to goal, with two out-of-distribution sets; a scene encoding of fixed size; one shared collision checker with exact distances, a safety margin and its own test for a capsule through a box.
+- **Expert, dataset and benchmark** (phase 2): RRT-Connect with shortcut and prune; homotopy labels (left, right, over, under); parallel dataset generation with a manifest; one post-processing for every method (a spline with its recheck, then TOPP-RA); the benchmark, which judges every result itself; scene rendering and replay.
+- **Learned models** (phase 3): MoveFree-IL (MSE), a regression baseline, and MoveFree-IL (CVAE), which samples 16 candidate paths in one pass; training with selection by validation success; the dataset of 20,000 training scenes with every path of 20 planner seeds.
+- **MoveFree-IL-Hybrid (CVAE)** (phase 4): the shortest free candidate, else a local RRT-Connect repair of the colliding stretches, else a full RRT-Connect fallback; N = 16 and a repair budget of 0.05 s chosen on validation scenes by a stated rule.
+- **Evaluation** (phase 5): the final runs on the final test and both out-of-distribution sets with three model seeds, the ablations of N, of the dataset size and of the MSE baseline, the reproduction check, and the final report, in which all five success criteria C1–C5 pass.
+- **The release:** `movefree.setup.load_setup()` for planning in a few lines; four examples with tests (`plan_scene.py`, `benchmark.py`, `make_dataset.py`, `train_model.py`); the guides for the benchmark, training and reproduction; the analysis of path quality from the stored runs; the specification, the decision records, the known issues and the model card.
+- **Release assets:** the six final models (CVAE and MSE, seeds 0–2), the stored runs of the final report, their paths, and the report itself, each checked against a pinned SHA-256 by `scripts/fetch_models.py --release`.
+
+### Results
+
+- MoveFree-IL-Hybrid (CVAE) solved all 1,000 queries of the final test, as RRT-Connect (baseline) did, with a median planning time of 17.4 ms against 280 ms, 16 times lower.
+- MoveFree-IL (CVAE) solved 86.5 % of the final test, 47.4 % of "OOD size and yaw" and 69.0 % of "OOD place".
+- Every number, interval and run is in [docs/SPEC.md](docs/SPEC.md#results).
+
+[Unreleased]: https://github.com/rparak/MoveFree/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/rparak/MoveFree/releases/tag/v1.0.0

@@ -1,0 +1,41 @@
+# The release v1.0.0 of the stored runs.
+# Schema: movefree.config.ReleaseConfig.
+# scripts/package_release.py packs the archives into data/release/v1.0.0/;
+# scripts/fetch_models.py --release downloads them, checks each against its sha256
+# below and unpacks it into runs/, next to the runs already there.
+version: 1.0.0
+download_url: https://github.com/rparak/MoveFree/releases/download/v1.0.0
+
+# The config of the final report: every run it names goes into an archive.
+report_config: configs/report/final.yaml
+report_run: 2026-12-11_1224_final_report
+figures_run: 2026-12-13_1211_results_figures
+path_quality_run: 2026-12-13_0812_path_quality
+
+# The final models: CVAE and MSE, model seeds 0, 1 and 2.
+models:
+  - 2026-12-06_1632_final_cvae_s0_base_s0
+  - 2026-12-06_1711_final_cvae_s1_base_s1
+  - 2026-12-06_1751_final_cvae_s2_base_s2
+  - 2026-12-06_1830_final_mse_s0_base_s0
+  - 2026-12-06_1906_final_mse_s1_base_s1
+  - 2026-12-06_1941_final_mse_s2_base_s2
+
+# The model after the last epoch of a training run: no planner and no result reads it.
+left_out: [checkpoint_last.pt]
+
+# The sha256 of every archive, as package_release.py packed it at e57e205
+# (data/release/v1.0.0/SHA256SUMS); a download is checked against it.
+assets:
+  models:
+    file: movefree-v1.0.0-models.zip
+    sha256: 2621d8a04ef48a42e6205021d412fc02951931dd847910b7399a03831fc8235b
+  runs:
+    file: movefree-v1.0.0-runs.zip
+    sha256: ff6da0fe8ef32bd5262a67cdacad3e41d244b0d590f076dd57dcea5fc3db596f
+  paths:
+    file: movefree-v1.0.0-paths.zip
+    sha256: d412c3777169f25a18eb31117eecac31e5c88e32b877e0541cbd37f471d10c16
+  report:
+    file: movefree-v1.0.0-report.zip
+    sha256: 217974824ae92398f04de87c5fc02969246b3655148ab2f7752d7d94f6368637

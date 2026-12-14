@@ -1,4 +1,4 @@
-"""Tests of pure IL on the analytic test arm, with a stand-in for the trained model.
+"""Tests of MoveFree-IL on the analytic test arm, with a stand-in for the trained model.
 
 A trained model is read from a run of the training script in
 tests/integration/test_train.py.

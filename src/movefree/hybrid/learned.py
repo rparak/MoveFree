@@ -1,7 +1,7 @@
-"""Pure IL behind the interface that all compared methods share.
+"""MoveFree-IL behind the interface that all compared methods share.
 
 ``plan(q_start, q_goal, scene, time_budget, seed=...)`` runs steps 1 and 2 of
-IL-Hybrid (docs/PROJECT.md, "IL-Hybrid"):
+MoveFree-IL-Hybrid (docs/SPEC.md, "MoveFree-IL-Hybrid"):
 
 1. **Sampling:** the scene of the query is encoded as the model was trained
    on it, and the model returns N candidate paths. Every candidate starts at
@@ -13,7 +13,7 @@ IL-Hybrid (docs/PROJECT.md, "IL-Hybrid"):
    that passes is the path of the query, and the shortest collision-free one.
 
 A query without a collision-free candidate fails with ``NO_FREE_CANDIDATE``;
-pure IL does not repair (``docs/DECISIONS.md``, 2026-11-27). In full mode the
+MoveFree-IL does not repair (``docs/decisions/0002-compared-methods.md``). In full mode the
 path gets the post-processing that every method shares.
 
 **What is timed.** The planning time runs from the encoding of the scene to the
@@ -22,7 +22,8 @@ The model is loaded once, when the planner is built (``load_model``), and
 the collision model of a scene is built once per scene; neither is part of the
 planning time, and the first queries of a benchmark run, which pay for what
 PyTorch sets up on its first call, are left out of its timing statistics
-(``docs/DECISIONS.md``, 2026-12-07). The post-processing is timed apart.
+(``docs/decisions/0005-expert-pipeline-and-fair-comparison.md``). The
+post-processing is timed apart.
 
 Units: angles in radians, lengths in meters, time in seconds.
 """
@@ -331,7 +332,7 @@ class ILPlanner(CandidatePlanner):
             robot: Robot config, the one the model was trained with.
             collision: Parameters of the shared collision checker; the
                 candidates are checked with its safety margin.
-            planner: Parameters of pure IL.
+            planner: Parameters of MoveFree-IL.
             root: Directory that ``robot.mjcf_path`` is relative to.
             model: The trained model; ``sample(x, n, seed)`` returns at most
                 ``n`` paths of shape ``(K, dof)`` for one raw scene encoding.
@@ -458,12 +459,12 @@ def load_il_planner(
     root: Path,
     postprocessing: PostProcessingConfig | None = None,
 ) -> ILPlanner:
-    """Builds pure IL with the model of a training run (``load_model``).
+    """Builds MoveFree-IL with the model of a training run (``load_model``).
 
     Args:
         robot: Robot config; it must be the one the run stored.
         collision: Parameters of the shared collision checker.
-        planner: Parameters of pure IL, with the training run and its model.
+        planner: Parameters of MoveFree-IL, with the training run and its model.
         root: Root of the repository: ``planner.training_run`` and
             ``robot.mjcf_path`` are relative to it.
         postprocessing: Parameters of the post-processing; ``None`` for

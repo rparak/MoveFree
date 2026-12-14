@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import logging
@@ -14,7 +15,8 @@ from types import ModuleType
 
 import pytest
 
-from movefree.config import ModelSourceConfig
+from movefree.bench.release import Member, sha256_of, write_archive
+from movefree.config import ModelSourceConfig, ReleaseConfig, load_config
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 SOURCE = ModelSourceConfig(repository="owner/models", commit=COMMIT, directory="arm")
@@ -456,3 +458,243 @@ def test_main_fails_on_an_invalid_config(fetch_models: ModuleType, workspace: Pa
     config.write_text("name: arm\n", encoding="utf-8")
 
     assert fetch_models.main(["--robot-config", str(config)]) == 1
+
+
+# The archives of a release.
+
+RUN = "2026-01-01_0000_final_cvae_s0"
+RELEASE_FILES = {f"{RUN}/checkpoint.pt": b"model" * 1000, f"{RUN}/config.yaml": b"script: x\n"}
+
+
+def write_archive_of(folder: Path, files: dict[str, bytes]) -> Path:
+    source = folder / "source"
+    for name, data in files.items():
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_bytes(data)
+    archive = folder / "assets" / "models.zip"
+    write_archive(archive, [Member(name, source / name) for name in files])
+    return archive
+
+
+def write_release(tmp_path: Path, pinned: bool = True) -> tuple[Path, Path]:
+    """An archive of models in a folder, and a release config that pins it (or not)."""
+    archive = write_archive_of(tmp_path, RELEASE_FILES)
+    digest = sha256_of(archive) if pinned else None
+    assets = {
+        name: {"file": f"{name}.zip", "sha256": digest if name == "models" else None}
+        for name in ("models", "runs", "paths", "report")
+    }
+    config = {
+        "version": "1.0.0",
+        "download_url": "https://example.invalid/download/v1.0.0",
+        "report_config": "configs/report/final.yaml",
+        "report_run": "2026-01-03_0000_final_report",
+        "figures_run": "2026-01-03_0100_results_figures",
+        "path_quality_run": "2026-01-03_0200_path_quality",
+        "models": [RUN],
+        "left_out": ["checkpoint_last.pt"],
+        "assets": assets,
+    }
+    path = tmp_path / "release.yaml"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path, archive.parent
+
+
+def release_args(config: Path, runs: Path, *more: str) -> list[str]:
+    return ["--release", str(config), "--runs-dir", str(runs), *more]
+
+
+@pytest.fixture
+def release_dir(fetch_models: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    folder = tmp_path / "data" / "release"
+    monkeypatch.setattr(fetch_models, "RELEASE_DIR", folder)
+    return folder
+
+
+def test_main_unpacks_the_models_of_a_release_from_a_folder_and_skips_them_after(
+    fetch_models: ModuleType, release_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config, folder = write_release(tmp_path)
+    runs = tmp_path / "runs"
+
+    assert fetch_models.main(release_args(config, runs, "--from-dir", str(folder))) == 0
+    for name, data in RELEASE_FILES.items():
+        assert (runs / name).read_bytes() == data
+    # The archive taken from a folder is not copied; a second fetch finds the files there.
+    assert not release_dir.exists()
+    with caplog.at_level(logging.INFO):
+        assert fetch_models.main(release_args(config, runs, "--from-dir", str(folder))) == 0
+    assert "already" in caplog.text
+
+
+def test_an_archive_that_is_not_pinned_is_refused(
+    fetch_models: ModuleType, release_dir: Path, tmp_path: Path
+) -> None:
+    config, folder = write_release(tmp_path, pinned=False)
+
+    with pytest.raises(fetch_models.FetchError, match="pins no sha256"):
+        fetch_models.fetch_release(
+            load_config(config, ReleaseConfig), ["models"], tmp_path / "runs", release_dir, folder
+        )
+
+
+def test_a_valid_archive_with_another_digest_is_refused_and_not_unpacked(
+    fetch_models: ModuleType, release_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config, _ = write_release(tmp_path / "pinned")
+    other = write_archive_of(tmp_path / "other", RELEASE_FILES | {f"{RUN}/config.yaml": b"y"})
+    runs = tmp_path / "runs"
+
+    with caplog.at_level(logging.ERROR):
+        assert fetch_models.main(release_args(config, runs, "--from-dir", str(other.parent))) == 1
+    assert "sha256" in caplog.text
+    assert not runs.exists()
+    assert fetch_models.main(release_args(config, runs, "--from-dir", str(tmp_path))) == 1
+
+
+def test_a_kept_archive_with_another_digest_is_refused_without_a_download(
+    fetch_models: ModuleType,
+    release_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config, _ = write_release(tmp_path / "pinned")
+    other = write_archive_of(tmp_path / "other", RELEASE_FILES | {f"{RUN}/config.yaml": b"y"})
+    (release_dir / "v1.0.0").mkdir(parents=True)
+    (release_dir / "v1.0.0" / "models.zip").write_bytes(other.read_bytes())
+    monkeypatch.setattr(fetch_models, "_download_to", pytest.fail)
+
+    assert fetch_models.main(release_args(config, tmp_path / "runs")) == 1
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.parametrize("mine", [b"mine", b"script: y\n"], ids=["other size", "same size"])
+def test_main_never_overwrites_a_file_of_a_run(
+    fetch_models: ModuleType, release_dir: Path, tmp_path: Path, mine: bytes
+) -> None:
+    config, folder = write_release(tmp_path)
+    runs = tmp_path / "runs"
+    (runs / RUN).mkdir(parents=True)
+    (runs / RUN / "config.yaml").write_bytes(mine)
+
+    assert fetch_models.main(release_args(config, runs, "--from-dir", str(folder))) == 1
+    assert (runs / RUN / "config.yaml").read_bytes() == mine
+    assert not (runs / RUN / "checkpoint.pt").exists()
+
+
+def test_main_downloads_an_archive_once_and_keeps_it(
+    fetch_models: ModuleType,
+    release_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config, folder = write_release(tmp_path)
+    calls: list[tuple[str, str]] = []
+
+    def download(url: str, target: Path, sha256: str) -> None:
+        calls.append((url, sha256))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((folder / "models.zip").read_bytes())
+
+    monkeypatch.setattr(fetch_models, "_download_to", download)
+
+    assert fetch_models.main(release_args(config, tmp_path / "runs")) == 0
+    assert fetch_models.main(release_args(config, tmp_path / "again")) == 0
+    assert calls == [
+        ("https://example.invalid/download/v1.0.0/models.zip", sha256_of(folder / "models.zip"))
+    ]
+    assert (release_dir / "v1.0.0" / "models.zip").is_file()
+    assert (tmp_path / "again" / RUN / "checkpoint.pt").is_file()
+
+
+class StreamResponse:
+    """A response that is read in chunks, then ends early or fails if told so."""
+
+    def __init__(self, body: bytes, failure: BaseException | None = None) -> None:
+        self._body = body
+        self._failure = failure
+
+    def __enter__(self) -> StreamResponse:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def read(self, size: int) -> bytes:
+        chunk, self._body = self._body[:size], self._body[size:]
+        if not chunk and self._failure is not None:
+            raise self._failure
+        return chunk
+
+
+BODY = b"x" * (2 * 2**20 + 5)
+BODY_SHA256 = hashlib.sha256(BODY).hexdigest()
+
+
+def test_download_retries_a_failed_or_cut_short_body_and_keeps_only_the_whole_one(
+    fetch_models: ModuleType, monkeypatch: pytest.MonkeyPatch, sleeps: list[float], tmp_path: Path
+) -> None:
+    broken = StreamResponse(b"partial", http.client.IncompleteRead(b"", 10))
+    # A connection that drops may end a body early without an error.
+    short = StreamResponse(BODY[:100])
+    urlopen = install_urlopen(
+        fetch_models, monkeypatch, [http_error(503), broken, short, StreamResponse(BODY)]
+    )
+    monkeypatch.setattr(fetch_models, "MAX_ATTEMPTS", 4)
+    target = tmp_path / "v1" / "models.zip"
+
+    fetch_models._download_to("https://example.invalid/models.zip", target, BODY_SHA256)
+
+    assert target.read_bytes() == BODY
+    assert sorted(path.name for path in target.parent.iterdir()) == ["models.zip"]
+    assert len(urlopen.requests) == 4
+    assert len(sleeps) == 3
+
+
+def test_download_that_never_has_the_digest_leaves_nothing(
+    fetch_models: ModuleType, monkeypatch: pytest.MonkeyPatch, sleeps: list[float], tmp_path: Path
+) -> None:
+    attempts = fetch_models.MAX_ATTEMPTS
+    install_urlopen(fetch_models, monkeypatch, [StreamResponse(b"short")] * attempts)
+    target = tmp_path / "v1" / "models.zip"
+
+    with pytest.raises(fetch_models.FetchError, match="in every attempt"):
+        fetch_models._download_to("https://example.invalid/models.zip", target, BODY_SHA256)
+    assert list(target.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [http_error(404), StreamResponse(b"part", KeyboardInterrupt())],
+    ids=["client error", "interrupted"],
+)
+def test_download_that_stops_leaves_nothing(
+    fetch_models: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    sleeps: list[float],
+    tmp_path: Path,
+    outcome: object,
+) -> None:
+    install_urlopen(fetch_models, monkeypatch, [outcome])
+    target = tmp_path / "v1" / "models.zip"
+
+    with pytest.raises((fetch_models.FetchError, KeyboardInterrupt)):
+        fetch_models._download_to("https://example.invalid/models.zip", target, BODY_SHA256)
+    assert list(target.parent.iterdir()) == []
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--release", "a.yaml", "--robot-config", "b.yaml"],
+        ["--from-dir", "x"],
+        ["--assets", "runs"],
+        ["--runs-dir", "runs"],
+    ],
+)
+def test_release_options_go_with_release_only(
+    fetch_models: ModuleType, arguments: list[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        fetch_models.main(arguments)

@@ -5,12 +5,8 @@
 # places of training. Start and goal come from the same ranges of the robot
 # config. The other OOD set, "OOD place", is configs/scenes/ood_place.yaml.
 #
-# The box ranges were confirmed by the owner (docs/DECISIONS.md, 2026-11-30); the
-# place was changed to that of training after the place survey of phase 3,
-# step 7 (docs/DECISIONS.md, 2026-12-04), so that this set differs from training
-# in the size and the yaw of the box only. Before, it was placed nearer the
-# start or the goal (0.20-0.35 or 0.65-0.80); its stored surveys and runs keep
-# that definition.
+# The box is at the places of training, so that this set differs from training in
+# the size and the yaw of the box only (docs/decisions/0003-scene-generation.md).
 
 obstacle:
   # Every extent outside its in-distribution range.

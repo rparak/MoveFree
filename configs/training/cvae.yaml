@@ -1,9 +1,15 @@
-# Training of the CVAE. Schema: movefree.config.TrainingConfig.
-# Paths are relative to configs/. Each model has its own file in this folder.
-# Run by: python scripts/train.py --config configs/training/cvae.yaml --name train_cvae_development
-# The data, the seed, the device, the optimization and the validation are those
-# of the MSE baseline (configs/training/mse.yaml), so that the two models
-# differ in the model only; see that file for what the values mean.
+# Training of the model of MoveFree-IL (CVAE) and MoveFree-IL-Hybrid (CVAE): the
+# starting point for a model of your own. Schema: movefree.config.TrainingConfig.
+# Paths are relative to configs/. The values are those of the published model of
+# training seed 0 (configs/training/final/cvae_s0.yaml); a unit test keeps the
+# two equal. The keys shared with configs/training/mse.yaml are commented there.
+# Run by: python scripts/train.py --config configs/training/cvae.yaml --name cvae_s0
+#   [--dataset <folder>]
+# On the final dataset a run takes roughly 23 min on an Apple M2 Pro, after a
+# check of every training target of about 2 h. Later runs reuse a passed check
+# while the paths used (waypoints, selection, planner_seeds,
+# train_scene_fraction), the robot and checker configs, the library versions
+# and the movefree code are unchanged.
 
 # The conditional variational autoencoder: several different paths per scene,
 # one per draw of its latent variable z from a standard normal prior.
@@ -13,12 +19,12 @@ robot: robots/ur5e.yaml
 collision: collision/checker.yaml
 
 data:
-  dataset: 2026-12-01_1514_development
+  dataset: 2026-12-06_0818_final
   train_split: train
   validation_split: validation
   waypoints: 16
   selection: all
-  planner_seeds: null
+  planner_seeds: 20
   train_scene_fraction: 1.0
   target: absolute
   hide_obstacles: false
@@ -28,33 +34,26 @@ data:
 seed: 0
 device: cpu
 
-# The decoder: the network of the MSE baseline with z appended to its input.
-# The same size as the baseline, so that the first comparison is at equal size.
+# The decoder: the network of MoveFree-IL (MSE) with z appended to its input, at
+# the same size.
 network:
   hidden_sizes: [512, 512, 512]
 
 optimization:
   learning_rate: 1.0e-3
   batch_size: 128
-  epochs: 300
+  epochs: 75
 
 # In every validation scene the model is asked for `samples` paths (N), each
 # from its own draw of z; the model with the highest any-of-N success rate is
 # stored.
 validation:
   samples: 8
-  every_epochs: 10
-  scenes: null
-  # From which pass on a model can be selected: after_warmup, only once the
-  # weight of the KL term has reached beta (the CVAE; the baseline has no
-  # warm-up), or first_pass, from the first pass on, as every run before this
-  # option (docs/DECISIONS.md, 2026-12-05).
+  every_epochs: 3
+  scenes: 300
+  # Selected only once the weight of the KL term has reached beta.
   selection_start: after_warmup
 
-# Tuned in phase 3, step 6; the defaults decided by the owner after it
-# (docs/DECISIONS.md, 2026-12-04): beta 0.1, latent size 4, the decoder above,
-# 300 epochs, every stored path of a scene, the model selected by its any-of-8
-# rate on the selection scenes.
 cvae:
   # Dimensions of z. The expert passes a box in four ways (left, right, over,
   # under), and the paths of one way differ too.
@@ -67,11 +66,11 @@ cvae:
   # the latent dimensions and D = (K - 2) * 6 = 84 predicted values per path.
   # weight = 2 * variance is the bound of a decoder with normal noise of that
   # variance in normalized units; 0.1 stands for a standard deviation of 0.22,
-  # near the error that the baseline is left with on its training paths after
-  # its last epoch (0.076 per value, a standard deviation of 0.28). Chosen in
-  # step 6: a grid over 0.02, 0.1, 0.5 and 2.0, then three seeds of the starting
-  # values and the best two.
+  # near the error that MoveFree-IL (MSE) is left with on its training paths
+  # after its last epoch (0.082 per value, a standard deviation of 0.29, for
+  # the published model). Chosen by a grid over 0.02, 0.1, 0.5 and 2.0 on an
+  # earlier dataset (docs/decisions/0001-imitation-learning-with-a-cvae.md).
   beta: 0.1
   # The weight rises linearly to beta over the first epochs, so that the
   # decoder learns to use z before the KL term pulls the posterior to the prior.
-  beta_warmup_epochs: 50
+  beta_warmup_epochs: 13

@@ -126,29 +126,21 @@ def test_invalid_values_are_rejected(path: tuple[str, ...], value: object, messa
         from_dict(TrainingConfig, with_value(path, value))
 
 
-def test_shipped_mse_config_holds_the_decided_defaults(repo_root: Path) -> None:
-    configs = repo_root / "configs"
-    config = load_config(configs / "training" / "mse.yaml", TrainingConfig)
+@pytest.mark.parametrize("model", ["mse", "cvae"])
+def test_documented_config_is_the_published_model_of_seed_0(repo_root: Path, model: str) -> None:
+    # The commented config that a user starts from trains the published model of
+    # training seed 0, whose resolved config is configs/training/final/<model>_s0.yaml.
+    training = repo_root / "configs" / "training"
+    documented = load_config(training / f"{model}.yaml", TrainingConfig)
 
-    # The owner's starting values (docs/DECISIONS.md, 2026-12-02): the development
-    # dataset, K = 16, all training scenes, the CPU; every stored path of a scene
-    # since step 6 (docs/DECISIONS.md, 2026-12-04).
-    assert config.data.dataset == "2026-12-01_1514_development"
-    assert (config.data.train_split, config.data.validation_split) == ("train", "validation")
-    assert (config.data.waypoints, config.data.selection) == (16, "all")
-    assert config.data.train_scene_fraction == 1.0
-    assert config.device == "cpu"
-    assert config.model == "mse"
-    # Three hidden layers of 512, learning rate 1e-3, batches of 128, 300 epochs: the
-    # starting values that the owner confirmed.
-    assert config.network.hidden_sizes == (512, 512, 512)
-    assert config.optimization == OptimizationConfig(1e-3, 128, 300)
-    # N = 8 for the any-of-N success rate, and a validation pass at least every 10 epochs.
-    assert config.validation.samples == 8
-    assert config.validation.every_epochs <= 10
+    assert documented == load_config(training / "final" / f"{model}_s0.yaml", TrainingConfig)
+    assert documented.model == model
+    assert documented.data.dataset == "2026-12-06_0818_final"
+    assert documented.device == "cpu"
     # The targets are checked with the margin of the evaluation.
-    assert (configs / config.robot).is_file()
-    assert load_config(configs / config.collision, CollisionConfig).safety_margin == 0.01
+    assert (repo_root / "configs" / documented.robot).is_file()
+    collision = load_config(repo_root / "configs" / documented.collision, CollisionConfig)
+    assert collision.safety_margin == 0.01
 
 
 def test_cvae_has_a_section_of_its_own_and_the_baseline_has_none() -> None:
@@ -182,17 +174,25 @@ def test_invalid_values_of_the_cvae_are_rejected(changes: dict, message: str) ->
         from_dict(TrainingConfig, valid_training() | {"model": "cvae", "cvae": CVAE | changes})
 
 
-def test_shipped_cvae_differs_from_the_baseline_in_the_model_only(repo_root: Path) -> None:
+def test_documented_models_differ_in_the_model_and_its_schedule_only(repo_root: Path) -> None:
     training = repo_root / "configs" / "training"
 
     cvae = load_config(training / "cvae.yaml", TrainingConfig)
     baseline = load_config(training / "mse.yaml", TrainingConfig)
 
-    assert (cvae.model, baseline.model) == ("cvae", "mse")
     assert cvae.cvae is not None and baseline.cvae is None
-    # The same data, seed, device, decoder size, optimization and validation.
+    # The same data, seed, device, decoder size, learning rate, batches and validation
+    # samples; the CVAE takes fewer epochs, with its passes scaled to the same number.
     same = to_data(cvae) | {"model": "mse", "cvae": None}
+    same["optimization"]["epochs"] = baseline.optimization.epochs
+    same["validation"]["every_epochs"] = baseline.validation.every_epochs
     assert same == to_data(baseline)
+    # A pass runs every few epochs and after the last one: with whole intervals,
+    # the epochs over the interval.
+    for model in (cvae, baseline):
+        assert model.optimization.epochs % model.validation.every_epochs == 0
+    passes = cvae.optimization.epochs // cvae.validation.every_epochs
+    assert passes == baseline.optimization.epochs // baseline.validation.every_epochs
     # A KL weight that is not zero, reached after a warm-up within the training.
     assert cvae.cvae.beta > 0.0
     assert 0 < cvae.cvae.beta_warmup_epochs < cvae.optimization.epochs

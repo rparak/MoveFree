@@ -18,7 +18,7 @@
 #
 # The datasheet [1] states no acceleration limits (the robot is limited by joint
 # torque). 5.0 rad/s^2 is the conservative value Universal Robots uses for time
-# parametrization in [3]. See docs/DECISIONS.md.
+# parametrization in [3]. See docs/decisions/0010-pinned-versions-and-robot-limits.md.
 
 name: ur5e
 
@@ -43,14 +43,14 @@ collision:
   # It is checked as a capsule of the same radius and half length, which contains
   # the cylinder. MuJoCo's distance for capsules against boxes is verified in this
   # project and corrected where it is wrong; its distance for cylinders is not
-  # (docs/DECISIONS.md).
+  # (docs/decisions/0004-one-shared-collision-checker.md).
   cylinders_as_capsules: true
 
-# Test whether a goal can be reached at all (docs/DECISIONS.md): the free space
-# of the first joints alone is searched on a grid, from the start toward the
-# goal. The base and the
-# shoulder joint move the shoulder and the upper arm, the links that a plate
-# near the base stops for good. Cells of at most 1 deg: 360 per full turn.
+# Test whether a goal can be reached at all (docs/decisions/0003-scene-generation.md):
+# the free space of the first joints alone is searched on a grid, from the start
+# toward the goal. The base and the shoulder joint move the shoulder and the upper
+# arm, the links that a plate near the base stops for good. Cells of at most 1 deg:
+# 360 per full turn.
 reachability:
   joint_count: 2
   max_cell_size: 0.0175
@@ -59,7 +59,7 @@ end_effector_site: attachment_site
 
 # start_goal_min/max: range from which start and goal configurations are sampled.
 # Narrow enough that a motion is about avoiding the obstacle, not about large
-# base or wrist turns or a change of arm posture (docs/DECISIONS.md):
+# base or wrist turns or a change of arm posture (docs/decisions/0003-scene-generation.md):
 #   base        any direction
 #   shoulder    upper arm between level and upright, on the side of the tool
 #   elbow       one posture family, bent 0 to 150 deg
