@@ -103,7 +103,8 @@ The ranges are in `configs/scenes/train.yaml`, `ood.yaml` and `ood_place.yaml`, 
 
 - The expert planned every scene with 20 planner seeds, and every path it found is kept, resampled to K = 16 waypoints after shortcut and prune.
 - 22,000 scenes, 440,000 queries, 439,760 paths; 12 scenes have no path. The training split has 399,780 paths.
-- Classes of the paths: left 34.8 %, right 34.1 %, over 26.0 %, under 5.1 %.
+- Classes of the paths, all splits: left 34.8 %, right 34.1 %, over 26.0 %, under 5.1 %.
+- Classes of the 399,780 paths of the training split, which the released models learned from: left 34.7 %, right 34.1 %, over 26.1 %, under 5.1 %. In 84 % of the training scenes the paths pass the box on at least two sides.
 - Each dataset has a manifest with its content hash, generator config and git commit; every training run records the dataset it used.
 
 ## Models
