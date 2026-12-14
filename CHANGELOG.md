@@ -4,6 +4,8 @@ All notable changes to MoveFree are documented in this file. The format is based
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-14
+
 The first release. MoveFree was developed from 2026-11-27 in six phases; the last five were merged into `main` through pull requests. The merge of the last phase, `17a6776`, is the last development state; the git history up to it holds the full record, and every stored run names the commit it was made from.
 
 ### Added
@@ -22,4 +24,5 @@ The first release. MoveFree was developed from 2026-11-27 in six phases; the las
 - MoveFree-IL (CVAE) solved 86.5 % of the final test, 47.4 % of "OOD size and yaw" and 69.0 % of "OOD place".
 - Every number, interval and run is in [docs/SPEC.md](docs/SPEC.md#results).
 
-[Unreleased]: https://github.com/rparak/MoveFree/compare/17a6776d1cc3cfd6769fb1f1ebde9bb220b18dbd...HEAD
+[Unreleased]: https://github.com/rparak/MoveFree/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/rparak/MoveFree/releases/tag/v1.0.0

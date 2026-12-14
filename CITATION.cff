@@ -12,6 +12,7 @@ authors:
     given-names: Roman
     email: roman.parak@outlook.com
 version: 1.0.0
+date-released: "2026-12-14"
 license: Apache-2.0
 repository-code: "https://github.com/rparak/MoveFree"
 url: "https://github.com/rparak/MoveFree"
