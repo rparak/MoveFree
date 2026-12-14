@@ -19,6 +19,8 @@ Each query asks for a collision-free motion of the robot from a start to a goal 
 
 Why a generative model: in similar scenes the expert passes the box on different sides. A model that regresses one path learns their average, which goes through the box. The CVAE samples paths on each side instead.
 
+One training sample is a scene (a start, a goal and one box on their direct motion) with one path of the expert, stored as 16 waypoints in joint space. The released models learned from 399,780 such paths in 20,000 scenes, planned with 20 planner seeds per scene: 34.7 % pass the box on the left, 34.1 % on the right, 26.1 % over it and 5.1 % under it ([dataset](docs/SPEC.md#expert-pipeline-and-dataset), [model card](docs/MODEL_CARD.md#training-data)). Left and right are about equally common, so a regression averages them through the box, and "under" is so rare that the CVAE samples it least.
+
 | Method | How it plans | Fails when |
 | --- | --- | --- |
 | RRT-Connect (baseline) | The classical sampling planner. It grows two trees from the start and the goal until they meet, then shortens the path. It is also the expert whose paths the models learn from. | no path is found within 5 s |

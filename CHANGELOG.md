@@ -4,6 +4,10 @@ All notable changes to MoveFree are documented in this file. The format is based
 
 ## [Unreleased]
 
+### Documentation
+
+- The README says what the models were trained on: what one sample is, the 399,780 expert paths of 20,000 scenes, and the shares of the sides on which they pass the box. SPEC.md adds these shares for the training split.
+
 ## [1.0.0] - 2026-12-14
 
 The first release. MoveFree was developed from 2026-11-27 in six phases; the last five were merged into `main` through pull requests. The merge of the last phase, `17a6776`, is the last development state; the git history up to it holds the full record, and every stored run names the commit it was made from.
