@@ -6,6 +6,8 @@ MoveFree learns collision-free motions for a UR5e robot arm in MuJoCo by imitati
 
 MoveFree-IL-Hybrid (CVAE) on nine scenes chosen by a stated rule, including out-of-distribution scenes, two repairs and one fallback. See [docs/SPEC.md](docs/SPEC.md).
 
+Video: [MoveFree in 90 seconds on YouTube](https://www.youtube.com/watch?v=WFof_RmLTgs)
+
 ## How it works
 
 <picture>
