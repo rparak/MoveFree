@@ -30,7 +30,7 @@ pytest tests/integration                                      # checker, planner
 - **Quaternions:** MuJoCo's order w, x, y, z. The only one in the code is built from the box yaw in `movefree.scenes.model`; SciPy rotations are not used.
 - **Joint order:** the order of the MJCF and of `configs/robots/ur5e.yaml`: shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3. Every configuration, limit array, path and model tensor uses it.
 - **Time:** no physics is stepped and no controller runs; MuJoCo gives kinematics, distances and images. A path is checked for collisions at samples at most `max_joint_step` apart per joint (0.5°). A timed trajectory is checked for collisions on its spline, and against the velocity and acceleration limits every `check_time_step` (0.001 s) in the post-processing and every `trajectory_check_time_step` (0.00037 s) in the evaluation. A replay plays at 30 frames per second.
-- **Tests pin them:** the joint order in `tests/unit/test_ur5e_model.py`, the box yaw in `tests/unit/scenes/test_scene_and_model.py`, the conversions to degrees in `tests/unit/viz/test_camera.py` and `tests/unit/viz/test_scene.py`.
+- **Tests pin them:** the joint order and the forward kinematics against the published DH parameters in `tests/unit/test_ur5e_model.py`, the box yaw in `tests/unit/scenes/test_scene_and_model.py`, the conversions to degrees in `tests/unit/viz/test_camera.py` and `tests/unit/viz/test_scene.py`.
 
 ## Code
 

@@ -8,6 +8,10 @@ All notable changes to MoveFree are documented in this file. The format is based
 
 - Issue forms for bugs and proposals, and a pull-request template with its checklist. The Code of Conduct and the Security Policy are those of the account, in the repository `rparak/.github`, linked from the README, CONTRIBUTING.md and the pull-request template.
 
+### Tests
+
+- A test checks the forward kinematics of the UR5e model against the DH parameters that Universal Robots publishes, through the joint order and the tool site of the robot config.
+
 ### Documentation
 
 - The README says what the models were trained on: what one sample is, the 399,780 expert paths of 20,000 scenes, and the shares of the sides on which they pass the box. SPEC.md adds these shares for the training split.
