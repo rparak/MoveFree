@@ -1,0 +1,51 @@
+name: Proposal
+description: A scoped change, such as a feature, an option, a method or a fix of the documentation.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A proposal agrees on the approach before code is written. An idea that is not yet a concrete change goes to Discussions first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What a user cannot do today, or what goes wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: Proposed change
+      description: What would change, and where in the code, the configs or the docs.
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Effect on results
+      description: Does it touch the collision checker, a planner, the post-processing, the judge, a metric or a pinned version? Would a published number change, and which runs would be made again?
+    validations:
+      required: true
+  - type: textarea
+    id: measurement
+    attributes:
+      label: How it is tested and measured
+      description: The tests that show it works, and for a change that should improve a result, the runs and the scene sets that measure it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways you considered, and why this one.
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: Would you open the pull request?
+      options:
+        - "Yes"
+        - "Yes, with some help"
+        - "No"
+    validations:
+      required: true

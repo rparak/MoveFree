@@ -23,10 +23,18 @@ pytest tests/integration                                      # checker, planner
 | `tests/unit/`, `tests/integration/` | mirror `src/`, `scripts/` and `examples/` |
 | `data/`, `runs/` | datasets and stored runs, not in git |
 
+## Conventions
+
+- **Units:** SI; angles in radians, lengths in meters, times in seconds. In configs, degrees appear only in comments. MuJoCo takes the camera angles, the field of view and the light cone in degrees; they are converted in `movefree.viz.scene` alone.
+- **Frames:** one world frame, right-handed, z up; the floor is the plane z = 0. The robot base stands at the world origin (body `base`). The tool center point (TCP) is the site `attachment_site` of the Menagerie model. A box is given by its center in the world frame and its yaw about the world z-axis.
+- **Quaternions:** MuJoCo's order w, x, y, z. The only one in the code is built from the box yaw in `movefree.scenes.model`; SciPy rotations are not used.
+- **Joint order:** the order of the MJCF and of `configs/robots/ur5e.yaml`: shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3. Every configuration, limit array, path and model tensor uses it.
+- **Time:** no physics is stepped and no controller runs; MuJoCo gives kinematics, distances and images. A path is checked for collisions at samples at most `max_joint_step` apart per joint (0.5°). A timed trajectory is checked for collisions on its spline, and against the velocity and acceleration limits every `check_time_step` (0.001 s) in the post-processing and every `trajectory_check_time_step` (0.00037 s) in the evaluation. A replay plays at 30 frames per second.
+- **Tests pin them:** the joint order and the forward kinematics against the published DH parameters in `tests/unit/test_ur5e_model.py`, the box yaw in `tests/unit/scenes/test_scene_and_model.py`, the conversions to degrees in `tests/unit/viz/test_camera.py` and `tests/unit/viz/test_scene.py`.
+
 ## Code
 
 - Python 3.11, PEP 8, type hints on every signature, Google-style docstrings, Ruff, pytest.
-- Units: radians, meters, seconds.
 - No numeric parameter in code: it lives in `configs/` and reaches the code through a typed dataclass of `movefree.config`.
 - Every source of randomness takes an explicit seed; no global or unseeded generator.
 - Batch operations on arrays on a hot path, not loops over waypoints.
@@ -62,6 +70,7 @@ Do not break these; a change that needs to is a new decision, not a fix.
 2. `pytest tests/integration` passes when the change touches the checker, a planner, the post-processing or a script.
 3. The final report rebuilds from the released runs with `report.md` and `metrics.json` identical ([REPRODUCE.md](docs/REPRODUCE.md)).
 4. A change to what a planner computes also passes the C5(b) reproduction check: the same verdicts and bitwise identical paths.
+5. `CHANGELOG.md` has a line for the change under "Unreleased".
 
 ## Review checklist
 

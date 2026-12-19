@@ -40,6 +40,7 @@ def test_every_final_config_has_a_stored_run() -> None:
     assert sorted(path.stem for path in FINAL_CONFIGS.glob("*.yaml")) == sorted(STORED_RUNS)
 
 
+@pytest.mark.stored_runs
 @pytest.mark.parametrize("name", sorted(STORED_RUNS))
 def test_final_config_is_the_resolved_config_of_its_run(name: str) -> None:
     run_config = RUNS_DIR / STORED_RUNS[name] / "config.yaml"

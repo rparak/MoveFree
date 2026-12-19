@@ -5,8 +5,11 @@ name: CI
 #   pull request that is a draft         nothing
 #   pull request that is ready, and every later push to it,
 #   push to main, and a run by hand      Ruff and unit tests on Linux and macOS,
-#                                        and the integration tests (of pull requests,
+#                                        and the integration tests on Linux, with the
+#                                        rendering tests through OSMesa (of pull requests,
 #                                        only for those into main)
+# A weekly workflow tests main with the latest compatible dependencies
+# (latest-dependencies.yml).
 # The macOS minutes are billed at ten times the Linux minutes.
 on:
   push:
@@ -15,6 +18,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+# The token of every job can only read. Actions are pinned by the SHA of a commit, with its
+# release in a comment; Dependabot proposes their updates (.github/dependabot.yml).
 permissions:
   contents: read
 
@@ -46,9 +51,11 @@ jobs:
           || '["ubuntu-latest", "macos-15"]'
           ) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
         with:
           python-version: "3.11"
@@ -73,7 +80,7 @@ jobs:
           echo "cache-dir=${cache_dir}" >> "$GITHUB_OUTPUT"
 
       - name: Cache pip downloads and built wheels
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pip.outputs.cache-dir }}
           key: pip-${{ runner.os }}-${{ steps.pip.outputs.os-version }}-${{ runner.arch }}-python-${{ steps.python.outputs.python-version }}-${{ hashFiles('pyproject.toml') }}
@@ -124,10 +131,17 @@ jobs:
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # MuJoCo renders offscreen through OSMesa, on the CPU and without a display, so the
+    # rendering tests run here; with MUJOCO_GL set in CI, a missing context fails them.
+    env:
+      MUJOCO_GL: osmesa
+      PYOPENGL_PLATFORM: osmesa
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
         with:
           python-version: "3.11"
@@ -148,7 +162,7 @@ jobs:
           echo "cache-dir=${cache_dir}" >> "$GITHUB_OUTPUT"
 
       - name: Cache pip downloads and built wheels
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pip.outputs.cache-dir }}
           key: pip-${{ runner.os }}-${{ steps.pip.outputs.os-version }}-${{ runner.arch }}-python-${{ steps.python.outputs.python-version }}-${{ hashFiles('pyproject.toml') }}
@@ -173,7 +187,7 @@ jobs:
       # saves itself is visible only to later runs of the same pull request.
       - name: Restore robot model cache
         id: model-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party
           key: robot-model-${{ hashFiles('configs/robots/*.yaml') }}
@@ -187,10 +201,13 @@ jobs:
       # Saved right after the download, so a failing test does not lose the cache.
       - name: Save robot model cache
         if: steps.model-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party
           key: ${{ steps.model-cache.outputs.cache-primary-key }}
+
+      - name: Install OSMesa for offscreen rendering
+        run: sudo apt-get update && sudo apt-get install --yes libosmesa6
 
       - name: Integration tests
         run: pytest tests/integration

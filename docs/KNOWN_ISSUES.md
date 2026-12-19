@@ -26,7 +26,7 @@ The known limits of MoveFree v1.0. Planned work is listed under [Future work](SP
 
 ## Rendering and platforms
 
-- **Rendering tests need a graphics context.** They are skipped on a machine without one, which includes the Linux runners of CI; the macOS runner runs the unit tests only, so rendering is tested on a local Mac.
+- **Rendering tests need a graphics context.** They are skipped on a machine without one. On Linux without a display, MuJoCo renders through OSMesa (`sudo apt install libosmesa6`, `MUJOCO_GL=osmesa`), as the integration tests in CI do. The two rendering tests of the unit tests are skipped in the CI of pushes and pull requests, and run in the weekly workflow and on a local machine. Mesa no longer develops OSMesa, and on recent Ubuntu `libosmesa6` comes from a compatibility package. If it goes away, CI has to render through another backend, such as EGL.
 - **toppra 0.6.3 has no wheel for macOS or Linux** and is built from source, so an install needs a C compiler.
 - **The classic MuJoCo renderer has no soft shadows.** In the viewer window an edge of the box shows through the ghost of the robot in front of it. A window of another shape than 16:9 shows more or less at its sides than the framing assumes.
 - **The first image a renderer draws differs from later ones;** it is dropped, and images are compared with a small tolerance.

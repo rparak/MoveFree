@@ -26,6 +26,23 @@ Out of scope: grippers and manipulation, moving obstacles, cameras, multiple rob
 
 Units: angles in radians, lengths in meters, times in seconds.
 
+## Reference
+
+- **Package.** The library is the package `movefree` in `src/movefree/`. [AGENTS.md](../AGENTS.md) lists its subpackages, the scripts and the configs, and states the conventions: units, frames, quaternion order and joint order.
+- **Public API.** `movefree.setup`, the planner interface below, the command lines of `scripts/` and the configs. [CONTRIBUTING.md](../CONTRIBUTING.md#stability-and-versions) states the versioning and deprecation policy.
+- **Configs.** Every parameter is in `configs/`, listed in [configs/README.md](../configs/README.md). Each file names its schema, a dataclass of `movefree.config`.
+- **Versions.** MuJoCo 4.0.1, toppra 0.6.3 and torch 2.15.0, pinned in `pyproject.toml`, and the UR5e model of MuJoCo Menagerie at commit `fb36886b3023db08c198264e1e9956ab202c3e3b`, fetched by `scripts/fetch_models.py` and checked file by file ([ADR 0010](decisions/0010-pinned-versions-and-robot-limits.md)).
+
+**Interface.** Every planner has the same call:
+
+```python
+result = planner.plan(q_start, q_goal, scene, time_budget, seed=0)
+# result.status, result.path, result.planning_time, result.step_times,
+# result.trajectory, result.duration, result.min_clearance
+```
+
+The seed is a required argument of every query, because every method draws random numbers. `movefree.setup.load_setup()` builds the scenes and the planners from the configs of the repository ([examples/plan_scene.py](../examples/plan_scene.py)).
+
 ## Methods
 
 Every method is tested on the same scenes, with the same planning time limit of 5 s, and hands its geometric path to the same post-processing.
@@ -46,16 +63,6 @@ Every method is tested on the same scenes, with the same planning time limit of 
 The 5 s limit applies to this time. The post-processing (a spline with its recheck, then TOPP-RA) is the same step for every method; its time is measured and reported apart. Every method reports its planning time by step.
 
 The learned methods generate the whole path at once, K = 16 waypoints in one forward pass, not step by step. Their first and last waypoints are A and B, copied from the input, so every path reaches the goal by construction.
-
-**Interface.** Every planner has the same call:
-
-```python
-result = planner.plan(q_start, q_goal, scene, time_budget, seed=0)
-# result.status, result.path, result.planning_time, result.step_times,
-# result.trajectory, result.duration, result.min_clearance
-```
-
-The seed is a required argument of every query, because every method draws random numbers. `movefree.setup.load_setup()` builds the scenes and the planners from the configs of the repository ([examples/plan_scene.py](../examples/plan_scene.py)).
 
 ## Expert pipeline and dataset
 
@@ -188,7 +195,7 @@ How they are judged:
 
 ## Results
 
-All runs and numbers come from the final report, `runs/2026-12-11_1224_final_report`, which can be rebuilt from the release assets ([REPRODUCE.md](REPRODUCE.md)).
+All runs and numbers come from the final report, `runs/2026-12-11_1224_final_report`, which can be rebuilt from the release assets ([REPRODUCE.md](REPRODUCE.md)). Every run of the report was made with MuJoCo 4.0.1 and the UR5e model of MuJoCo Menagerie at commit `fb36886`. Results are compared only within these versions: another simulator or model version can change them.
 
 ### Verdicts
 
@@ -475,6 +482,16 @@ Every scene of the media was chosen by a stated rule from the stored final runs 
 ## Development
 
 MoveFree was developed in phases; the git history up to the merge commit `17a6776` holds that record, and every stored run names the commit it was made from.
+
+## Security considerations
+
+MoveFree plans motions in simulation and drives no real robot. It reads files that a user gives it or downloads, and treats each as untrusted:
+
+- **Configs and stored YAML** (the configs, and the `config.yaml` of stored runs and datasets) are read with a safe YAML loader, which builds no Python objects. The config loader also refuses duplicate keys.
+- **Model checkpoints** are loaded with `torch.load(..., weights_only=True)`, which loads tensors and plain data but runs no code.
+- **Release archives** are checked against the SHA-256 pinned in `configs/release/` before they are unpacked. An archive is unpacked only if every member is a plain file in a folder named like a run, with no absolute part, no `..` and no backslash, and lies inside `runs/`, also through links. A file that exists already is never overwritten, and a failed unpacking leaves nothing behind.
+
+Vulnerabilities are reported privately, as the [Security Policy](https://github.com/rparak/.github/blob/main/SECURITY.md) describes.
 
 ## Licensing
 

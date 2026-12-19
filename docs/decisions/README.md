@@ -14,3 +14,32 @@ Key design decisions of MoveFree, one file each. The full log with its rationale
 | 0008 | [Reproducibility](0008-reproducibility.md) | Required seeds, datasets with every path, splits by scene seed, untouched final sets, runs from a clean tree. |
 | 0009 | [How results are judged](0009-how-results-are-judged.md) | The benchmark judges every result itself, and C1 to C5 pass only by fixed rules on named runs. |
 | 0010 | [Pinned versions and robot limits](0010-pinned-versions-and-robot-limits.md) | MuJoCo 4.0.1, toppra 0.6.3, torch 2.15.0, a pinned UR5e model, 5.0 rad/s² and the elbow at ±180°. |
+
+## Writing a new ADR
+
+A decision that a reader of the code or of the results needs gets an ADR, added in the pull request that makes it, with a row in the table above. Process decisions, such as how branches or reviews work, go into [CONTRIBUTING.md](../../CONTRIBUTING.md) instead. The file is `NNNN-<title>.md` with the next number, about half a page:
+
+```markdown
+# NNNN. <Title>
+
+Status: Accepted | Superseded by NNNN
+Date: YYYY-MM-DD
+
+## Context
+
+Why a decision was needed.
+
+## Considered options
+
+Optional, for a choice between alternatives: each option with its main advantage and drawback, and the numbers that compared them, with the runs they come from.
+
+## Decision
+
+What was decided, with its numbers.
+
+## Consequences
+
+What follows from it, what it rules out and what it costs.
+```
+
+An ADR is not edited once it is accepted: a later decision that replaces it is a new ADR, and the old one gets the status "Superseded by NNNN". The ADRs 0001 to 0010 were written at the release of v1.0 and keep their form.

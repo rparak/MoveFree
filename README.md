@@ -46,6 +46,8 @@ MoveFree-IL and MoveFree-IL-Hybrid with the CVAE model. When a candidate passes 
 
 Success rates on 1,000 scenes per set. Learned methods: the mean over 3 model seeds. RRT-Connect: 3 planner seeds on the final test, planner seed 0 on the OOD sets. A planning time is the median of each run, averaged over the seeds before rounding. The speed-up is the ratio of these averages. On "OOD size and yaw" no method solved 9 scenes, so 99.1 % is the ceiling for every method.
 
+The command `python scripts/report_final.py --config configs/report/final.yaml --name final_report_check` rebuilds this table from the released runs. It took 6 s on the Apple M2 Pro below, after the 410 MB download ([REPRODUCE.md](docs/REPRODUCE.md), route A).
+
 The timings were measured on a MacBook Pro (16-inch, 2023), Apple M2 Pro, 12-core CPU (8 performance, 4 efficiency), 16 GB, macOS 26.6.2. Each run is one process, with PyTorch on one thread. The candidates are checked on one core, one after another and shortest first, until one is free. Most of the planning time, about 15 ms at the median, goes into proving that candidate free.
 
 <picture>
@@ -111,6 +113,10 @@ For depth: the specification with the methods, the evaluation protocol and every
 - The timings are those of one machine, with the models on its CPU.
 
 More in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to set up MoveFree, test a change and propose it. By contributing you agree to follow the [Code of Conduct](https://github.com/rparak/.github/blob/main/CODE_OF_CONDUCT.md). Report security issues privately as described in the [Security Policy](https://github.com/rparak/.github/blob/main/SECURITY.md).
 
 ## Author
 

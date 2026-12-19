@@ -1,4 +1,4 @@
-"""Smoke test: the downloaded UR5e model loads in MuJoCo and matches its config.
+"""The downloaded UR5e model loads in MuJoCo, matches its config and its published kinematics.
 
 The model is not committed. Run ``python scripts/fetch_models.py`` first; without
 the model these tests are skipped locally and fail in CI.
@@ -117,3 +117,61 @@ def test_visual_meshes_are_not_changed_by_the_collision_setting(
         if with_visuals.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
     ]
     assert len(visual) == sum(plain.geom_type == mujoco.mjtGeom.mjGEOM_MESH)
+
+
+# The DH parameters of the UR5e as Universal Robots publishes them, "DH parameters
+# for calculations of kinematics and dynamics":
+# https://www.universal-robots.com/articles/ur/application-installation/dh-parameters-for-calculations-of-kinematics-and-dynamics/
+UR5E_DH_D_M = (0.1625, 0.0, 0.0, 0.1333, 0.0997, 0.0996)
+UR5E_DH_A_M = (0.0, -0.425, -0.3922, 0.0, 0.0, 0.0)
+UR5E_DH_ALPHA_RAD = (np.pi / 2.0, 0.0, 0.0, np.pi / 2.0, -np.pi / 2.0, 0.0)
+# The Menagerie MJCF states the link offsets in whole millimeters: d1 0.163, a3 0.392,
+# d4 the sum of three offsets 0.138 - 0.131 + 0.127 = 0.134, d5 0.1 and d6 0.1
+# against the values above. The rotations agree exactly, so each difference moves
+# the tool by at most its own size, and the tool lies within their sum of the DH
+# position: 0.5 + 0.2 + 0.7 + 0.3 + 0.4 mm.
+MJCF_ROUNDING_BOUND_M = 0.0021
+# Both sides give exact rotations, so only floating-point round-off remains.
+ROTATION_TOLERANCE = 1e-9
+FK_CONFIGURATIONS = 50
+FK_SEED = 20261219
+
+
+def ur5e_dh_tool_pose(q: np.ndarray) -> np.ndarray:
+    """The pose of the tool flange in the base frame from the published DH table."""
+    pose = np.eye(4)
+    for theta, d, a, alpha in zip(q, UR5E_DH_D_M, UR5E_DH_A_M, UR5E_DH_ALPHA_RAD, strict=True):
+        ct, st, ca, sa = np.cos(theta), np.sin(theta), np.cos(alpha), np.sin(alpha)
+        pose = pose @ np.array(
+            [
+                [ct, -st * ca, st * sa, a * ct],
+                [st, ct * ca, -ct * sa, a * st],
+                [0.0, sa, ca, d],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        )
+    return pose
+
+
+def test_tool_pose_matches_the_published_dh_parameters(
+    model: mujoco.MjModel, ur5e: RobotConfig
+) -> None:
+    # The world frame is the DH base frame: z up, the base at the origin. The joint
+    # order of the config is the order of the DH table, and the TCP site is the
+    # DH tool flange, in position and orientation.
+    robot = RobotModel.from_model(model, ur5e)
+    data = mujoco.MjData(model)
+    rng = np.random.default_rng(FK_SEED)
+    configurations = [np.zeros(robot.dof)] + [
+        rng.uniform(robot.position_lower, robot.position_upper) for _ in range(FK_CONFIGURATIONS)
+    ]
+
+    for q in configurations:
+        robot.set_configuration(data, q)
+        mujoco.mj_kinematics(model, data)
+        expected = ur5e_dh_tool_pose(q)
+
+        position = data.site_xpos[robot.end_effector_site_id]
+        rotation = data.site_xmat[robot.end_effector_site_id].reshape(3, 3)
+        assert np.linalg.norm(position - expected[:3, 3]) <= MJCF_ROUNDING_BOUND_M, q
+        assert rotation == pytest.approx(expected[:3, :3], abs=ROTATION_TOLERANCE), q

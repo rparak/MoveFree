@@ -4,9 +4,33 @@ All notable changes to MoveFree are documented in this file. The format is based
 
 ## [Unreleased]
 
+### Added
+
+- Issue forms for bugs and proposals, and a pull-request template with its checklist. The Code of Conduct and the Security Policy are those of the account, in the repository `rparak/.github`, linked from the README, CONTRIBUTING.md and the pull-request template.
+
+### Continuous integration
+
+- The integration tests in CI render through OSMesa on Linux, so the rendering tests run there instead of being skipped. In CI a missing graphics context fails them.
+- A weekly workflow tests `main` every Monday with the newest versions of the dependencies that `pyproject.toml` allows.
+- The test markers `render` and `stored_runs` select the tests that need a graphics context or the stored runs of the release.
+
+### Security
+
+- CI pins every action by the SHA of its commit, checks out without keeping the credentials, and Dependabot proposes updates of the actions every week.
+
+### Tests
+
+- A test checks the forward kinematics of the UR5e model against the DH parameters that Universal Robots publishes, through the joint order and the tool site of the robot config.
+
 ### Documentation
 
 - The README says what the models were trained on: what one sample is, the 399,780 expert paths of 20,000 scenes, and the shares of the sides on which they pass the box. SPEC.md adds these shares for the training split.
+- The README names the command that rebuilds its results table from the released runs, with its measured time. REPRODUCE.md gives the same measured time for the rebuild in both routes.
+- SPEC.md has a section on security considerations: how configs, checkpoints and release archives are read, and where vulnerabilities are reported.
+- CONTRIBUTING.md describes the fork workflow, the tests and what CI runs, the tiers of a change, the checklist of a pull request, the policy on AI-assisted contributions, and the public API with its versioning and deprecation policy.
+- AGENTS.md states the conventions as the code uses them: units, frames, quaternion order, joint order and the time steps.
+- SPEC.md has a Reference section with the package, the public API, the configs, the pinned versions and the planner interface, and names the MuJoCo version and the Menagerie commit next to the results.
+- The index of the decision records has a template for new ones, with an optional section for the considered options.
 
 ## [1.0.0] - 2026-12-14
 

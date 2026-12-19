@@ -1,6 +1,6 @@
 # Reproduce the published results
 
-Every published number comes from a stored run, and the final report names them all. There are two routes: rebuild the report from the released runs in a few minutes, or make every run again from scratch. Times are rough: they come from stored runs on the machine of the published results, an Apple M2 Pro.
+Every published number comes from a stored run, and the final report names them all. There are two routes: rebuild the report from the released runs, which takes seconds after the download, or make every run again from scratch. The times are those of the machine of the published results, an Apple M2 Pro. The rebuild of the report was timed, the other times are rough: they come from stored runs.
 
 ## Route A: rebuild the report from the released runs
 
@@ -13,7 +13,7 @@ cmp $new/report.md runs/2026-12-11_1224_final_report/report.md
 cmp $new/metrics.json runs/2026-12-11_1224_final_report/metrics.json
 ```
 
-The four archives of the release, about 410 MB together, are checked against the SHA-256 in `configs/release/v1.0.0.yaml` and unpacked into `runs/`: the six final models, every evaluation and analysis run that the report reads, their stored paths, and the report itself with its figures. `report_final.py` checks every run against the role it plays and gives the verdicts on C1 to C5; both `cmp` commands print nothing when the rebuilt report is identical. This needs no planning and takes a few minutes after the download.
+The four archives of the release, about 410 MB together, are checked against the SHA-256 in `configs/release/v1.0.0.yaml` and unpacked into `runs/`: the six final models, every evaluation and analysis run that the report reads, their stored paths, and the report itself with its figures. `report_final.py` checks every run against the role it plays and gives the verdicts on C1 to C5; both `cmp` commands print nothing when the rebuilt report is identical. This needs no planning. The rebuild took 6 s, timed once with `/usr/bin/time` at a 1-minute load below 1.5, without the download and the unpacking.
 
 ## Check that the runs repeat
 
@@ -43,7 +43,7 @@ The same scripts made every published run, one at a time, from a clean work tree
 | 4. The ablations: N, the MSE planner, the dataset size | the same, with the settings `il_n8` to `il_hybrid_n64_b0p05`, `il_n1` with `mse_s*`, and `il_n16` and `il_hybrid_n16_b0p05` with `scenes5000_s*` and `scenes10000_s*` | 2.5 h |
 | 5. The model alone (C4) and the class coverage | `python scripts/evaluate_model.py --run runs/<model run> --dataset <dataset> --split test --samples 8 --name c4_<model>`, and `--samples 16` for the coverage | 35 min |
 | 6. The inference time | `python scripts/measure_inference.py --config configs/evaluation/final_test.yaml --setting il_n16 --model <model> --max-load 1.5 --name inference_<model>` | 10 min |
-| 7. The report | `python scripts/report_final.py --config <your report config> --name final_report` | 1 min |
+| 7. The report | `python scripts/report_final.py --config <your report config> --name final_report` | 6 s, timed as in route A |
 
 `configs/report/final.yaml` lists the run of every role. Your runs get other folder names: name them in a copy of that config. For the models of steps 3 to 6, see [Benchmark your own model](BENCHMARK.md#benchmark-your-own-model).
 

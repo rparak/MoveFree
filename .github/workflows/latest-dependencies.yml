@@ -1,0 +1,73 @@
+name: Latest dependencies
+
+# Every Monday at 06:00 UTC, and by hand: Ruff, the unit tests and the integration
+# tests of main with the newest versions that pyproject.toml allows. MuJoCo, toppra
+# and PyTorch stay at their pins (docs/decisions/0010-pinned-versions-and-robot-limits.md);
+# every other dependency, direct or not, is upgraded, including those that the PyTorch
+# index brought with torch. A pull request installs nearly the newest allowed versions;
+# this run catches a release that breaks main between pull requests, before a user meets
+# it. No cache is used, so that nothing older is restored.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: latest-dependencies
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Tests with the latest dependencies (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MUJOCO_GL: osmesa
+      PYOPENGL_PLATFORM: osmesa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install OSMesa for offscreen rendering
+        run: sudo apt-get update && sudo apt-get install --yes libosmesa6
+
+      # The CPU-only build of the pinned torch version, as in ci.yml.
+      - name: Install CPU-only PyTorch
+        shell: bash
+        run: |
+          torch_requirement="$(python scripts/pinned_requirement.py torch)"
+          python -m pip install "$torch_requirement" --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install MoveFree with the newest allowed dependencies
+        run: python -m pip install --upgrade --upgrade-strategy eager -e ".[dev]"
+
+      - name: Check that PyTorch is still the CPU-only build
+        run: python -c "import torch; assert torch.__version__.endswith('+cpu'), torch.__version__"
+
+      - name: List the installed versions
+        run: python -m pip list
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: Ruff format
+        run: ruff format --check .
+
+      - name: Fetch robot model
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/fetch_models.py
+
+      - name: Unit tests
+        run: pytest tests/unit
+
+      - name: Integration tests
+        run: pytest tests/integration
