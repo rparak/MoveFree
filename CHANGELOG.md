@@ -8,6 +8,10 @@ All notable changes to MoveFree are documented in this file. The format is based
 
 - Issue forms for bugs and proposals, and a pull-request template with its checklist. The Code of Conduct and the Security Policy are those of the account, in the repository `rparak/.github`, linked from the README, CONTRIBUTING.md and the pull-request template.
 
+### Security
+
+- CI pins every action by the SHA of its commit, checks out without keeping the credentials, and Dependabot proposes updates of the actions every week.
+
 ### Tests
 
 - A test checks the forward kinematics of the UR5e model against the DH parameters that Universal Robots publishes, through the joint order and the tool site of the robot config.
