@@ -25,7 +25,8 @@ All notable changes to MoveFree are documented in this file. The format is based
 ### Documentation
 
 - The README says what the models were trained on: what one sample is, the 399,780 expert paths of 20,000 scenes, and the shares of the sides on which they pass the box. SPEC.md adds these shares for the training split.
-- The README names the command that rebuilds its results table from the released runs, with its measured time.
+- The README names the command that rebuilds its results table from the released runs, with its measured time. REPRODUCE.md gives the same measured time for the rebuild in both routes.
+- SPEC.md has a section on security considerations: how configs, checkpoints and release archives are read, and where vulnerabilities are reported.
 - CONTRIBUTING.md describes the fork workflow, the tests and what CI runs, the tiers of a change, the checklist of a pull request, the policy on AI-assisted contributions, and the public API with its versioning and deprecation policy.
 - AGENTS.md states the conventions as the code uses them: units, frames, quaternion order, joint order and the time steps.
 - SPEC.md has a Reference section with the package, the public API, the configs, the pinned versions and the planner interface, and names the MuJoCo version and the Menagerie commit next to the results.

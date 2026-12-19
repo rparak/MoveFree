@@ -483,6 +483,16 @@ Every scene of the media was chosen by a stated rule from the stored final runs 
 
 MoveFree was developed in phases; the git history up to the merge commit `17a6776` holds that record, and every stored run names the commit it was made from.
 
+## Security considerations
+
+MoveFree plans motions in simulation and drives no real robot. It reads files that a user gives it or downloads, and treats each as untrusted:
+
+- **Configs and stored YAML** (the configs, and the `config.yaml` of stored runs and datasets) are read with a safe YAML loader, which builds no Python objects. The config loader also refuses duplicate keys.
+- **Model checkpoints** are loaded with `torch.load(..., weights_only=True)`, which loads tensors and plain data but runs no code.
+- **Release archives** are checked against the SHA-256 pinned in `configs/release/` before they are unpacked. An archive is unpacked only if every member is a plain file in a folder named like a run, with no absolute part, no `..` and no backslash, and lies inside `runs/`, also through links. A file that exists already is never overwritten, and a failed unpacking leaves nothing behind.
+
+Vulnerabilities are reported privately, as the [Security Policy](https://github.com/rparak/.github/blob/main/SECURITY.md) describes.
+
 ## Licensing
 
 - **MoveFree code and the released models:** Apache License 2.0 ([LICENSE](../LICENSE), [NOTICE](../NOTICE)).
