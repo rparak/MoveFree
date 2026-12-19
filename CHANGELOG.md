@@ -4,9 +4,17 @@ All notable changes to MoveFree are documented in this file. The format is based
 
 ## [Unreleased]
 
+### Added
+
+- Issue forms for bugs and proposals, and a pull-request template with its checklist. The Code of Conduct and the Security Policy are those of the account, in the repository `rparak/.github`, linked from the README, CONTRIBUTING.md and the pull-request template.
+
 ### Documentation
 
 - The README says what the models were trained on: what one sample is, the 399,780 expert paths of 20,000 scenes, and the shares of the sides on which they pass the box. SPEC.md adds these shares for the training split.
+- CONTRIBUTING.md describes the fork workflow, the tests and what CI runs, the tiers of a change, the checklist of a pull request, the policy on AI-assisted contributions, and the public API with its versioning and deprecation policy.
+- AGENTS.md states the conventions as the code uses them: units, frames, quaternion order, joint order and the time steps.
+- SPEC.md has a Reference section with the package, the public API, the configs, the pinned versions and the planner interface, and names the MuJoCo version and the Menagerie commit next to the results.
+- The index of the decision records has a template for new ones, with an optional section for the considered options.
 
 ## [1.0.0] - 2026-12-14
 

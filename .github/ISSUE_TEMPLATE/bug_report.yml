@@ -1,0 +1,80 @@
+name: Bug report
+description: Something in MoveFree does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Questions go to Discussions, and a security vulnerability is reported privately as the [Security Policy](https://github.com/rparak/.github/blob/main/SECURITY.md) describes, never here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact commands, with every option and config file, from a fresh clone if you can.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: seeds
+    attributes:
+      label: Seeds
+      description: Every seed involved, such as the scene seed, the planner seed and the model seed.
+      placeholder: "scene 121006, planner seed 0, model s0"
+    validations:
+      required: true
+  - type: input
+    id: movefree-version
+    attributes:
+      label: MoveFree version or commit
+      placeholder: "1.0.0, or the output of git rev-parse --short HEAD"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and CPU
+      placeholder: "macOS 26.6 on an Apple M2 Pro, or Ubuntu 24.04 on x86-64"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "3.11.2"
+    validations:
+      required: true
+  - type: input
+    id: mujoco
+    attributes:
+      label: MuJoCo version
+      description: "The output of: python -c \"import mujoco; print(mujoco.__version__)\""
+      placeholder: "4.0.1"
+    validations:
+      required: true
+  - type: textarea
+    id: other-versions
+    attributes:
+      label: Other versions
+      description: "The output of: pip list | grep -iE \"^(numpy|scipy|toppra|torch|pyyaml) \""
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Output or log
+      description: The full error message or log, as text.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the open and closed issues and the known issues (docs/KNOWN_ISSUES.md).
+          required: true
+        - label: "python scripts/fetch_models.py ran without an error in this checkout."

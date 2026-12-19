@@ -112,6 +112,10 @@ For depth: the specification with the methods, the evaluation protocol and every
 
 More in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to set up MoveFree, test a change and propose it. By contributing you agree to follow the [Code of Conduct](https://github.com/rparak/.github/blob/main/CODE_OF_CONDUCT.md). Report security issues privately as described in the [Security Policy](https://github.com/rparak/.github/blob/main/SECURITY.md).
+
 ## Author
 
 **Roman Parak, Ph.D.** · [roman.parak@outlook.com](mailto:roman.parak@outlook.com) · [GitHub](https://github.com/rparak)
