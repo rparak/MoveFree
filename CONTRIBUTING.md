@@ -41,11 +41,14 @@ pytest tests/integration   # about 7 minutes
 | Ruff | lint and format | CI, on every push and pull request |
 | Unit tests | the library, the scripts and the examples, and the commands and links of the README and the guides | CI, on every push on Linux, on pull requests and on `main` also on macOS |
 | Integration tests | the checker against independent geometry, the planners, dataset generation, training, evaluation and the report on small inputs | CI, on pull requests into `main`, on `main` and by hand, on Linux |
-| Rendering tests | images of scenes and replays | locally, with a graphics context; skipped without one |
+| Rendering tests (marker `render`) | images of scenes and replays | CI, in the integration tests on Linux through OSMesa. The two in the unit tests are skipped in the CI of pushes and pull requests, and run in the weekly workflow and locally with a graphics context |
+| Stored-run checks (marker `stored_runs`) | the final training configs against the runs they made | locally, after `python scripts/fetch_models.py --release configs/release/v1.0.0.yaml --assets models runs`, skipped without the runs |
 | Report rebuild | the final report from the released runs, identical byte for byte | locally ([REPRODUCE.md](docs/REPRODUCE.md), route A) |
 | C5(b) reproduction | the same verdicts and bitwise identical paths on 50 scenes per method | by the maintainer, on the machine of the published results |
 
 - The times are rough, on an Apple M2 Pro.
+- `pytest -m "not render"` leaves out the tests that need a graphics context. On Linux without a display, install OSMesa (`sudo apt install libosmesa6`) and set `MUJOCO_GL=osmesa` to run them.
+- Every Monday a workflow tests `main` with the newest versions of the dependencies that `pyproject.toml` allows.
 - CI runs nothing for a draft pull request. On a fork, the first run of a new contributor's pull request may wait for a maintainer's approval.
 - A test that writes files writes them into a temporary folder, never into `data/` or `runs/`.
 

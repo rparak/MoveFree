@@ -8,6 +8,12 @@ All notable changes to MoveFree are documented in this file. The format is based
 
 - Issue forms for bugs and proposals, and a pull-request template with its checklist. The Code of Conduct and the Security Policy are those of the account, in the repository `rparak/.github`, linked from the README, CONTRIBUTING.md and the pull-request template.
 
+### Continuous integration
+
+- The integration tests in CI render through OSMesa on Linux, so the rendering tests run there instead of being skipped. In CI a missing graphics context fails them.
+- A weekly workflow tests `main` every Monday with the newest versions of the dependencies that `pyproject.toml` allows.
+- The test markers `render` and `stored_runs` select the tests that need a graphics context or the stored runs of the release.
+
 ### Security
 
 - CI pins every action by the SHA of its commit, checks out without keeping the credentials, and Dependabot proposes updates of the actions every week.

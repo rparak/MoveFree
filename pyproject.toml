@@ -60,4 +60,8 @@ convention = "google"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --import-mode=importlib"
+addopts = "-q --import-mode=importlib --strict-markers"
+markers = [
+    "render: needs a graphics context for offscreen rendering (on Linux without a display: MUJOCO_GL=osmesa)",
+    "stored_runs: needs stored runs of the release in runs/ (scripts/fetch_models.py --release)",
+]

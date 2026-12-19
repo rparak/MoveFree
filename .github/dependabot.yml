@@ -1,6 +1,7 @@
 # Updates of the GitHub Actions that the workflows pin by commit SHA. Python
 # dependencies are not updated here: MuJoCo, toppra and PyTorch are pinned on
-# purpose (docs/decisions/0010-pinned-versions-and-robot-limits.md).
+# purpose (docs/decisions/0010-pinned-versions-and-robot-limits.md), and a weekly
+# workflow tests the latest compatible versions of the others.
 version: 2
 updates:
   - package-ecosystem: github-actions

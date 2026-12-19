@@ -5,8 +5,11 @@ name: CI
 #   pull request that is a draft         nothing
 #   pull request that is ready, and every later push to it,
 #   push to main, and a run by hand      Ruff and unit tests on Linux and macOS,
-#                                        and the integration tests (of pull requests,
+#                                        and the integration tests on Linux, with the
+#                                        rendering tests through OSMesa (of pull requests,
 #                                        only for those into main)
+# A weekly workflow tests main with the latest compatible dependencies
+# (latest-dependencies.yml).
 # The macOS minutes are billed at ten times the Linux minutes.
 on:
   push:
@@ -128,6 +131,11 @@ jobs:
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # MuJoCo renders offscreen through OSMesa, on the CPU and without a display, so the
+    # rendering tests run here; with MUJOCO_GL set in CI, a missing context fails them.
+    env:
+      MUJOCO_GL: osmesa
+      PYOPENGL_PLATFORM: osmesa
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,6 +205,9 @@ jobs:
         with:
           path: third_party
           key: ${{ steps.model-cache.outputs.cache-primary-key }}
+
+      - name: Install OSMesa for offscreen rendering
+        run: sudo apt-get update && sudo apt-get install --yes libosmesa6
 
       - name: Integration tests
         run: pytest tests/integration

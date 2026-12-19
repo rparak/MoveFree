@@ -21,6 +21,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES_ROOT = REPO_ROOT / "tests" / "fixtures"
 # Set by GitHub Actions; there the robot model must be present, so a skip would hide a failure.
 CI_ENV_VAR = "CI"
+# Set by a CI job that renders offscreen (to osmesa on Linux); there a rendering test
+# must run, so a missing graphics context fails it instead of skipping it.
+RENDERING_ENV_VAR = "MUJOCO_GL"
 
 
 def arm3_robot_data() -> dict:
@@ -348,6 +351,18 @@ def arm3_scenes() -> Callable[[], dict]:
     return arm3_scene_data
 
 
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Marks every test that renders offscreen with ``render``.
+
+    The marker follows from the fixture, so that no rendering test can miss it:
+    ``pytest -m "not render"`` leaves out exactly the tests that need a graphics
+    context.
+    """
+    for item in items:
+        if "offscreen_rendering" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.render)
+
+
 @pytest.fixture(scope="session")
 def offscreen_rendering() -> None:
     """Skips a test on a machine that cannot render offscreen.
@@ -360,7 +375,11 @@ def offscreen_rendering() -> None:
     )
     result = subprocess.run([sys.executable, "-c", probe], capture_output=True, check=False)
     if result.returncode != 0:
-        pytest.skip("no graphics context for offscreen rendering on this machine")
+        message = "no graphics context for offscreen rendering on this machine"
+        if os.environ.get(CI_ENV_VAR) and os.environ.get(RENDERING_ENV_VAR):
+            stderr = result.stderr.decode(errors="replace").strip()
+            pytest.fail(f"{message}, although {RENDERING_ENV_VAR} is set in CI: {stderr}")
+        pytest.skip(message)
 
 
 @pytest.fixture(scope="session")
